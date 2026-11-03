@@ -32,6 +32,9 @@ int __ctzsi2(u32);
 int __clzdi2(s64);
 int __ctzdi2(s64);
 
+#include "../wide_runtime.h"
+#include "../constant_arithmetic.h"
+
 static volatile u32 value32 = 0x12345678u;
 static volatile s32 signed32 = -100000;
 static volatile u64 value64 = 0x123456789abcdef0ull;
@@ -44,7 +47,7 @@ static volatile s32 native_signed_divisor32 = 300;
 static volatile u32 native_select_true = 1;
 static volatile u32 native_select_false = 0;
 static volatile u32 native_select_value = 0x76543210u;
-static volatile u32 native_rotate_input = 0x12345678u;
+static volatile u32 native_rotate_inputs[] = {0x12345678u, 0x81234567u};
 static volatile u32 native_pair_high = 0x81234567u;
 static volatile u32 native_pair_low = 0x89abcdefu;
 
@@ -126,22 +129,6 @@ static __attribute__((noinline)) int check_variable_shifts(u32 value)
     return 1;
 }
 
-struct native_rotate_case
-{
-    u32 count;
-    u32 left;
-    u32 right;
-};
-
-static const struct native_rotate_case native_rotate_cases[] =
-{
-    {0, 0x12345678u, 0x12345678u},
-    {1, 0x2468acf0u, 0x091a2b3cu},
-    {31, 0x091a2b3cu, 0x2468acf0u},
-    {32, 0x12345678u, 0x12345678u},
-    {33, 0x2468acf0u, 0x091a2b3cu},
-};
-
 static __attribute__((noinline)) u32 native_rotate_left(u32 value, u32 count)
 {
     return __builtin_rotateleft32(value, count);
@@ -150,6 +137,50 @@ static __attribute__((noinline)) u32 native_rotate_left(u32 value, u32 count)
 static __attribute__((noinline)) u32 native_rotate_right(u32 value, u32 count)
 {
     return __builtin_rotateright32(value, count);
+}
+
+static __attribute__((noinline)) u32 native_rotate_left_add(
+    u32 value, u32 count, u32 accumulator)
+{
+    return (accumulator + (value << count)) + (value >> (32u - count));
+}
+
+static __attribute__((noinline)) u32 native_rotate_right_add(
+    u32 value, u32 count, u32 accumulator)
+{
+    return (accumulator + (value >> count)) + (value << (32u - count));
+}
+
+static __attribute__((noinline)) int check_native_rotation32(u32 value)
+{
+    u32 left = value, right = value;
+    u32 accumulator = value ^ 0xa55a55a5u;
+    for (u32 count = 0; count < 34; ++count)
+    {
+        if (native_rotate_left(value, count) != left ||
+            native_rotate_right(value, count) != right ||
+            (count == 31 &&
+             (native_rotate_left(value, 0xffffffffu) != left ||
+              native_rotate_right(value, 0xffffffffu) != right)))
+            return 0;
+        if (count > 0 && count < 32 &&
+            (native_rotate_left_add(value, count, accumulator) !=
+                 accumulator + left ||
+             native_rotate_right_add(value, count, accumulator) !=
+                 accumulator + right))
+            return 0;
+
+        /* Volatile carry bits keep the one-bit reference independent. */
+        volatile u32 high_bit = left & 0x80000000u;
+        volatile u32 low_bit = right & 1u;
+        left += left;
+        if (high_bit)
+            left |= 1u;
+        right >>= 1;
+        if (low_bit)
+            right |= 0x80000000u;
+    }
+    return 1;
 }
 
 static __attribute__((noinline)) u32 native_mul_by_3(u32 value)
@@ -205,20 +236,10 @@ u16 rc32_test_builtins(void)
     if (paired_signed_quotient32 != -333 || paired_signed_remainder32 != -100)
         return 11;
 
-    u32 rotate_value = native_rotate_input;
-    u32 rotate_index;
-    const struct native_rotate_case *rotate_case;
-    for (rotate_index = 0;
-        rotate_index != sizeof(native_rotate_cases) /
-            sizeof(native_rotate_cases[0]); ++rotate_index)
-    {
-        rotate_case = &native_rotate_cases[rotate_index];
-        if (native_rotate_left(rotate_value, rotate_case->count) !=
-                rotate_case->left ||
-            native_rotate_right(rotate_value, rotate_case->count) !=
-                rotate_case->right)
+    for (unsigned i = 0; i < sizeof(native_rotate_inputs) /
+                              sizeof(native_rotate_inputs[0]); ++i)
+        if (!check_native_rotation32(native_rotate_inputs[i]))
             return 12;
-    }
 
     u32 pair_high = native_pair_high;
     u32 pair_low = native_pair_low;
@@ -317,6 +338,14 @@ u16 rc32_test_builtins(void)
         (u64)__ashrdi3((s64)u64_shift, 16) != 0xffff800100020004ull ||
         (u64)__ashrdi3((s64)u64_shift, 63) != 0xffffffffffffffffull)
         return 5;
+
+    if (!check_wide_runtime())
+        return 17;
+    {
+        u16 detail = check_constant_arithmetic();
+        if (detail)
+            return detail;
+    }
 
     if (__udivdi3(u64_value, 65537) != 0x0000123444445678ull ||
         __umoddi3(u64_value, 65537) != 0x8878ull ||

@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,12 +15,34 @@ static int format_with_va(char *out, size_t size, const char *format, ...)
     return result;
 }
 
+static void check_decimal(unsigned long value)
+{
+    char text[11];
+    unsigned long parsed = 0;
+    int count = snprintf(text, sizeof(text), "%lu", value);
+    int i;
+
+    CHECK(count > 0 && count <= 10 && !text[count], 16);
+    CHECK(count == 1 || text[0] != '0', 17);
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int digit = (unsigned char)text[i] - '0';
+        CHECK(digit < 10, 18);
+        CHECK(parsed < 429496729UL ||
+            (parsed == 429496729UL && digit <= 5), 19);
+        parsed = parsed * 10UL + digit;
+    }
+    CHECK(parsed == value, 20);
+}
+
 int main(void)
 {
     char small[6];
     char full[32];
     char untouched = 'x';
     char one = 'x';
+    unsigned long power = 1;
+    unsigned int i;
 
     CHECK(snprintf(small, sizeof(small), "%05d %s", -12, "xy") == 8, 1);
     CHECK(!strcmp(small, "-0012"), 2);
@@ -42,5 +65,27 @@ int main(void)
         !strcmp(full, "0000"),
         10);
     CHECK(snprintf(&one, 1, "x") == 1 && !one, 11);
+    CHECK(snprintf(full, sizeof(full), "A%cB", 0) == 3 &&
+        full[0] == 'A' && !full[1] && full[2] == 'B' && !full[3], 12);
+    CHECK(snprintf(full, sizeof(full), "%ld/%lu", LONG_MIN, ULONG_MAX) ==
+        22 && !strcmp(full, "-2147483648/4294967295"), 13);
+    CHECK(snprintf(full, sizeof(full), "%5s", (char *)0) == 6 &&
+        !strcmp(full, "(null)"), 14);
+    CHECK(snprintf(full, sizeof(full), "%-6d", -12) == 6 &&
+        !strcmp(full, "-12   "), 15);
+
+    /* Decimal boundaries and correction cases, checked without division. */
+    for (i = 0; i < 10; ++i)
+    {
+        check_decimal(power - 1);
+        check_decimal(power);
+        check_decimal(power + 1);
+        power *= 10UL;
+    }
+    check_decimal(0x55555555UL);
+    check_decimal(0xaaaaaaaaUL);
+    check_decimal(0x80000000UL);
+    check_decimal(ULONG_MAX - 1);
+    check_decimal(ULONG_MAX);
     pass();
 }

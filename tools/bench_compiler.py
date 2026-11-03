@@ -130,6 +130,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, required=True)
     parser.add_argument("--xlen", type=int, required=True)
     parser.add_argument("--profile", required=True)
+    parser.add_argument("--mulhu", action="store_true",
+                        help="record paired multiply-high/low in this comparison")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not args.core and not args.native_core:
@@ -178,6 +180,7 @@ def main() -> int:
     document = {
         "xlen": args.xlen,
         "profile": args.profile,
+        "target_features": ["mulhu"] if args.mulhu else [],
         "max_cycles": args.max_cycles,
         "status": "PASS" if failures == 0 else "FAIL",
         "failures": failures,

@@ -2,15 +2,20 @@
 #include <stdint.h>
 
 #include "internal.h"
+#include "arithmetic.h"
+#include "shift.h"
 
-static uint16_t significand_bit(
+static uint16_t significand_pair(
     const riscc_math_uint *significand, int position)
 {
     if (position < 0)
-        return 0;
-    return (significand->word[(uint16_t)position / 16] >>
-               ((uint16_t)position % 16)) &
-        1;
+        return position == -1 ? (significand->word[0] << 1) & 2 : 0;
+    unsigned int index = (unsigned int)position / 16;
+    unsigned int shift = (unsigned int)position % 16;
+    uint16_t pair = significand->word[index] >> shift;
+    if (shift == 15)
+        pair |= significand->word[index + 1] << 1;
+    return pair & 3;
 }
 
 static void scaled_square_root(const riscc_math_uint *significand,
@@ -20,8 +25,8 @@ static void scaled_square_root(const riscc_math_uint *significand,
     int zero_bits = (int)precision - 1;
     int pair;
 
-    *root = (riscc_math_uint){{0}};
-    *remainder = (riscc_math_uint){{0}};
+    *root = (riscc_math_uint){.limb = {0}};
+    *remainder = (riscc_math_uint){.limb = {0}};
 
     /*
      * Compute floor(sqrt(significand << zero_bits)) one base-four digit at
@@ -30,19 +35,24 @@ static void scaled_square_root(const riscc_math_uint *significand,
     for (pair = (int)precision - 1; pair >= 0; --pair)
     {
         riscc_math_uint trial;
-        int low_position = pair * 2;
         uint16_t input_pair =
-            significand_bit(significand, low_position - zero_bits) |
-            (significand_bit(
-                 significand, low_position + 1 - zero_bits) << 1);
+            significand_pair(significand, pair * 2 - zero_bits);
 
         __riscc_math_shift_left_two(remainder, words);
         remainder->word[0] |= (uint16_t)input_pair;
-        __riscc_math_shift_left_one(root, words);
-
-        trial = *root;
-        __riscc_math_shift_left_one(&trial, words);
-        trial.word[0] |= 1;
+        /* Double the partial root and form 4*old_root+1 together.  The
+         * initial incoming limb supplies the trial's low bit without
+         * affecting the doubled root. */
+        unsigned int previous = 1u << (8u * sizeof(unsigned int) - 2);
+        for (unsigned int i = 0; i != words; ++i)
+        {
+            unsigned int current = root->limb[i];
+            root->limb[i] = (current << 1) |
+                (previous >> (8u * sizeof(unsigned int) - 1));
+            trial.limb[i] = (current << 2) |
+                (previous >> (8u * sizeof(unsigned int) - 2));
+            previous = current;
+        }
         if (__riscc_math_compare(remainder, &trial, words) >= 0)
         {
             __riscc_math_subtract(remainder, &trial, words);
@@ -58,7 +68,7 @@ float sqrtf(float value)
     uint32_t fraction = shape.bits & UINT32_C(0x007fffff);
     unsigned int exponent = (shape.word[1] >> 7) & 0xff;
     uint32_t significand;
-    riscc_math_uint input = {{0}};
+    riscc_math_uint input = {.limb = {0}};
     riscc_math_uint root;
     riscc_math_uint remainder;
     int unbiased;
@@ -124,7 +134,7 @@ double sqrt(double value)
     uint16_t sign = shape.word[3] & UINT16_C(0x8000);
     uint16_t fraction_high = shape.word[3] & UINT16_C(0x000f);
     unsigned int exponent = (shape.word[3] >> 4) & 0x7ff;
-    riscc_math_uint input = {{0}};
+    riscc_math_uint input = {.limb = {0}};
     riscc_math_uint root;
     riscc_math_uint remainder;
     int unbiased;

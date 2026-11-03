@@ -120,13 +120,20 @@ def project_specs(root: Path, family: str):
              root / "rtl/riscc_fast.v",
              ["RISCC_FMAX_FAST32", "RISCC_FAST_SOFT_MUL"], top),
         ))
-    if family in ("other", "all"):
+    if family in ("cached", "other", "all"):
         for xlen in (16, 32):
             name = "cached32_dsp" if xlen == 32 else "cached_dsp"
             macros = ["RISCC_FMAX_CACHED32" if xlen == 32
                       else "RISCC_FMAX_CACHED"]
             specs.append((name, name, xlen, root / "rtl/riscc_cached.v",
                           macros, top))
+            if family == "cached":
+                for extension, mulh, vsh in (("mulh", 1, 0), ("vsh", 0, 1),
+                                             ("mulh-vsh", 1, 1)):
+                    specs.append((f"{name}_{extension}", name + "_" + extension,
+                                  xlen, root / "rtl/riscc_cached.v",
+                                  macros + [f"RISCC_FMAX_CACHED_MULH={mulh}",
+                                            f"RISCC_FMAX_CACHED_VSH={vsh}"], top))
     return specs
 
 
@@ -218,7 +225,7 @@ def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
             subprocess.run(command, cwd=directory, check=True,
                            stdout=log, stderr=subprocess.STDOUT)
     alms, fmax = parse_results(directory, name)
-    if profile in CACHED_RECIPES and fmax < CACHED_TARGET_MHZ:
+    if profile.startswith("cached") and fmax < CACHED_TARGET_MHZ:
         raise RuntimeError(f"{name}: {fmax:.2f} MHz misses the "
                            f"{CACHED_TARGET_MHZ:g} MHz Cached target")
     return name, profile, width, alms, fmax
@@ -235,7 +242,7 @@ def main():
               "0 selects one project per two --jobs threads, capped by "
               "available memory"))
     parser.add_argument("--family",
-                        choices=("rc16", "rc32", "wide", "other", "all"),
+                        choices=("rc16", "rc32", "wide", "cached", "other", "all"),
                         default="rc16")
     parser.add_argument("--only", action="append", default=[], metavar="NAME",
                         help="characterize only this configuration (repeatable)")

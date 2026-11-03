@@ -169,3 +169,5 @@ __riscc_lshrsi_return:
         .p2align 1
 __riscc_ashrsi_return:
         RET     S7
+
+#include "../builtins/rotate.inc"

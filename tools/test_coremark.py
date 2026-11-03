@@ -2,7 +2,15 @@
 """Guard CoreMark validation, source integrity and short-run reporting."""
 import unittest
 
-from run_coremark import CRCS, SHORT_WARNING, check_sources, parse_output, parse_rtl_output
+from run_coremark import (
+    CRCS,
+    FULL32_CONFIG,
+    SHORT_WARNING,
+    check_sources,
+    parse_full32_fixture,
+    parse_output,
+    parse_rtl_output,
+)
 
 
 def output(mode="performance", cycles=123456, iterations=100, hz=100000000):
@@ -28,21 +36,96 @@ def output(mode="performance", cycles=123456, iterations=100, hz=100000000):
 
 
 class CoreMarkTests(unittest.TestCase):
+    def test_full32_fixture_envelope(self):
+        text = (
+            FULL32_CONFIG + "\n" + output() +
+            "BENCHMARK_DONE core=rc32-full32 cycles=200000 result=0x600d\n"
+        )
+        result = parse_rtl_output(
+            text, "performance", 100, 100000000, False, False, "full32", 0
+        )
+        self.assertEqual(result["core_variant"], "Full32")
+        self.assertEqual(result["memory_data_bits"], 16)
+        self.assertEqual(result["btb_entries"], 0)
+        self.assertEqual(result["target_features"], [])
+        self.assertEqual(parse_full32_fixture(text)["fixture_cycles"], 200000)
+
+    def test_full32_cycle_base_is_uint64(self):
+        text = (
+            FULL32_CONFIG + "\n" + output() +
+            "BENCHMARK_DONE core=rc32-full32 cycles=200000 result=0x600d\n"
+        )
+        self.assertEqual(
+            parse_full32_fixture(text, 2**64 - 1)["fixture_cycles"], 200000
+        )
+        for invalid in (-1, 2**64):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_full32_fixture(text, invalid)
+
+    def test_full32_malformed_config_rejected(self):
+        text = (
+            FULL32_CONFIG.replace("mdu=0", "mdu=1") + "\n" + output() +
+            "BENCHMARK_DONE core=rc32-full32 cycles=200000 result=0x600d\n"
+        )
+        with self.assertRaises(ValueError):
+            parse_full32_fixture(text)
+
+    def test_full32_completion_and_status_rejected(self):
+        base = FULL32_CONFIG + "\n" + output()
+        done = "BENCHMARK_DONE core=rc32-full32 cycles=200000 result=0x600d\n"
+        for text in (base, base + done + done, base + done.replace("0x600d", "0xbad0")):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_full32_fixture(text)
+
+    def test_full32_feature_mismatch_and_counter_high(self):
+        done = "BENCHMARK_DONE core=rc32-full32 cycles=4295097296 result=0x600d\n"
+        text = FULL32_CONFIG + "\n" + output(cycles=2**32 + 123456) + done
+        result = parse_rtl_output(
+            text, "performance", 100, 100000000, False, False, "full32", 0
+        )
+        self.assertEqual(result["timed_cycles"], 2**32 + 123456)
+        with self.assertRaises(ValueError):
+            parse_full32_fixture(
+                FULL32_CONFIG + "\nCOREMARK_FEATURES mulhu=1\n" + output() + done
+            )
+
     def test_rtl_configuration(self):
         for cached in (False, True):
             config = f"COREMARK_CONFIG cached={int(cached)} btb_entries=32\n"
-            done = f"COREMARK_DONE cached={int(cached)} cycles=123456\n"
-            text = config + output() + done
+            done = f"COREMARK_DONE cached={int(cached)} cycles=200000\n"
+            text = config + "COREMARK_FEATURES mulhu=0 vsh=0\n" + output() + done
             result = parse_rtl_output(text, "performance", 100, 100000000, cached)
             self.assertEqual(result["btb_entries"], 32)
             for invalid in (
                 text.replace("btb_entries=32", "btb_entries=16"),
                 text.replace(config, ""), config + text, text.replace(done, ""),
+                text + done, text.replace("cycles=200000", "cycles=0"),
+                text.replace("cycles=200000", "cycles=123456"),
             ):
                 with self.assertRaises(ValueError):
                     parse_rtl_output(invalid, "performance", 100, 100000000, cached)
             with self.assertRaises(ValueError):
                 parse_rtl_output(text, "performance", 100, 100000000, not cached)
+
+    def test_comparison_feature_metadata(self):
+        config = "COREMARK_CONFIG cached=0 btb_entries=32\n"
+        done = "COREMARK_DONE cached=0 cycles=200000\n"
+        for mulhu in (False, True):
+            features = f"COREMARK_FEATURES mulhu={int(mulhu)} vsh=0\n"
+            text = config + features + output() + done
+            result = parse_rtl_output(
+                text, "performance", 100, 100000000, False, mulhu
+            )
+            self.assertEqual(result["target_features"], ["mulhu"] if mulhu else [])
+            self.assertEqual(result["rtl_parameters"], {"MULH": int(mulhu), "VSH": 0})
+            for invalid in (
+                text.replace(features, ""), text + features,
+                text.replace("vsh=0", "vsh=1"), text.replace(" vsh=0", ""),
+                text.replace(f"mulhu={int(mulhu)}", f"mulhu={int(not mulhu)}"),
+                text.replace(f"mulhu={int(mulhu)}", "mulhu=2"),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    parse_rtl_output(invalid, "performance", 100, 100000000, False, mulhu)
 
     def test_upstream_sources_unchanged(self):
         self.assertEqual(check_sources()["commit"], "1f483d5b8316753a742cbf5590caf5bd0a4e4777")

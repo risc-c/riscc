@@ -284,6 +284,26 @@
         NATIVE_RETURN
         .size __udivmodhi4, . - __udivmodhi4
 
+        // A native quotient/remainder pair fits the normal 32-bit return ABI.
+        FUNCTION __riscc_udivmodhi, 1
+#ifdef __RISCC_MDU__
+        MOV     r0, r2
+        BEQZ    .Lnative_pair_zero
+        LDI     r3, 0
+        DIVU    r3, r1, r2
+        MOV     r2, r3
+        NATIVE_RETURN
+.Lnative_pair_zero:
+        MOV     r2, r1
+        LDI     r1, 0
+#else
+        DIVIDE_NATIVE
+        MOV     r2, r1
+        MOV     r1, r4
+#endif
+        NATIVE_RETURN
+        .size __riscc_udivmodhi, . - __riscc_udivmodhi
+
 /*
  * Shared unsigned 32-bit quotient/remainder core.
  *

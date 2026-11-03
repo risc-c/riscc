@@ -183,8 +183,9 @@ static void sequential_benchmark(const char *name, bool writing, u32 words,
 
     const u32 bytes = passes * words * sizeof(u32);
     const u32 kib_per_second = (bytes / 1024u) * RISCC_TICK_HZ / ticks;
+    const u32 milliseconds = ticks * 1000u / RISCC_TICK_HZ;
     printf("%s: %u bytes / %u ms = %u KiB/s\n",
-           name, bytes, ticks, kib_per_second);
+           name, bytes, milliseconds, kib_per_second);
 }
 
 static void scattered_benchmark(const char *name, bool writing, u32 words,
@@ -216,7 +217,7 @@ static void scattered_benchmark(const char *name, bool writing, u32 words,
             }
         }
         accesses += kBenchBatch;
-        // Sample each batch so the 16-bit millisecond counter can wrap.
+        // Sample each batch so the 16-bit tick counter can wrap.
         const uint16_t now = riscc_ticks();
         ticks += static_cast<uint16_t>(now - previous);
         previous = now;
@@ -238,8 +239,9 @@ static void scattered_benchmark(const char *name, bool writing, u32 words,
 
     const u32 bytes = accesses * sizeof(u32);
     const u32 kib_per_second = (bytes / 1024u) * RISCC_TICK_HZ / ticks;
+    const u32 milliseconds = ticks * 1000u / RISCC_TICK_HZ;
     printf("%s: %u bytes / %u ms = %u KiB/s\n",
-           name, bytes, ticks, kib_per_second);
+           name, bytes, milliseconds, kib_per_second);
 }
 
 static void memory_benchmarks()
@@ -266,6 +268,8 @@ static void memory_benchmarks()
 
 int main()
 {
+    test_native_arithmetic();
+    puts("CPU ARITHMETIC PASS");
     test_cached_accesses();
     puts("CPU SDRAM CACHE CHECKS PASS");
     full_sdram_test();

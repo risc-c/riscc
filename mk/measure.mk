@@ -73,13 +73,25 @@ FAST_FMAX_OPTIONS_fast32_dsp := -abc2
 # Cached: highest MHz/LUT4 meeting the 66.67 MHz board clock at seed 1, including
 # both caches and the fixed distributed RF. Cache data uses two EBRs.
 CACHED_MULTIPLIERS := dsp
-CACHED_BLOCK_OPTIONS_cached_dsp := -abc9
-CACHED_LUTRAM_OPTIONS_cached_dsp := -abc2 -dff
-CACHED_FMAX_OPTIONS_cached_dsp := -abc9
-CACHED_BLOCK_OPTIONS_cached32_dsp := -dff
+CACHED_BLOCK_OPTIONS_cached_dsp := -dff
+CACHED_LUTRAM_OPTIONS_cached_dsp := -dff
+CACHED_FMAX_OPTIONS_cached_dsp := -dff
+CACHED_BLOCK_OPTIONS_cached32_dsp := -abc2 -dff
 CACHED_LUTRAM_OPTIONS_cached32_dsp := -abc2 -dff
 CACHED_FMAX_OPTIONS_cached32_dsp := -dff
 CACHED_MEASURE_RTL := $(abspath rtl/riscc_cached.v rtl/riscc_pipeline_shared.v)
+CACHED_EXTENSIONS := mulh vsh mulh-vsh
+CACHED_EXTENSION_AREA_OPTIONS_block := -dff
+CACHED_EXTENSION_AREA_OPTIONS_lutram := -abc2 -dff
+CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh := -abc2 -dff
+CACHED_EXTENSION_FMAX_OPTIONS_cached_vsh := -abc2
+CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh-vsh := -abc2 -dff
+CACHED_EXTENSION_FMAX_OPTIONS_cached32_mulh := -dff
+CACHED_EXTENSION_FMAX_OPTIONS_cached32_vsh := -dff
+CACHED_EXTENSION_FMAX_OPTIONS_cached32_mulh-vsh := -dff
+CACHED_EXTENSION_TIMING_WEIGHT := 60
+cached_mulh = $(if $(findstring mulh,$(1)),1,0)
+cached_vsh = $(if $(findstring vsh,$(1)),1,0)
 
 # Agilex tables consume only generated Quartus results. Published snapshots
 # belong in the hardware documentation, not in build logic.
@@ -332,12 +344,36 @@ $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \
     -DRISCC_ECP5 -DRISCC_FMAX_$(if $(filter cached32,$(pipeline)),CACHED32,CACHED) \
     $(FAST_DEFINES_$(multiplier)) $(CACHED_MEASURE_RTL), \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(CACHED_FMAX_OPTIONS_$(pipeline)_$(multiplier)),66.67,, \
+    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(CACHED_FMAX_OPTIONS_$(pipeline)_$(multiplier)),66.67,--placer-heap-timingweight 60, \
     chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) riscc_cached;))))
 
 # Match the tuner's source paths and order so both flows reproduce its netlist.
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
   build/fmax/ecp5/$(pipeline)/$(multiplier).mhz)): FMAX_TOP := $(abspath $(FMAX_TOP))
+
+# Optional arithmetic: timed mappings with routing at the same seed and
+# board clock as the base core. Area includes the fixed distributed RF.
+$(foreach pipeline,$(CACHED_PIPELINES),$(foreach extension,$(CACHED_EXTENSIONS), \
+  $(foreach memory,block lutram timed, \
+    $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-$(memory)/$(pipeline)/dsp-$(extension).resources, \
+      -DRISCC_ECP5 $(CACHED_MEASURE_RTL), \
+      $(if $(filter timed,$(memory)),$(CACHED_EXTENSION_FMAX_OPTIONS_$(pipeline)_$(extension)), \
+        $(CACHED_EXTENSION_AREA_OPTIONS_$(memory))),riscc_cached, \
+      chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) \
+        -set MULH $(call cached_mulh,$(extension)) -set VSH $(call cached_vsh,$(extension)) riscc_cached;))) \
+  $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/dsp-$(extension).mhz, \
+    -DRISCC_ECP5 -DRISCC_FMAX_$(if $(filter cached32,$(pipeline)),CACHED32,CACHED) \
+    -DRISCC_FMAX_CACHED_MULH=$(call cached_mulh,$(extension)) \
+    -DRISCC_FMAX_CACHED_VSH=$(call cached_vsh,$(extension)) $(CACHED_MEASURE_RTL), \
+    $(CACHED_EXTENSION_FMAX_OPTIONS_$(pipeline)_$(extension)),66.67,--placer-heap-timingweight $(CACHED_EXTENSION_TIMING_WEIGHT) --tmg-ripup))))
+
+CACHED_EXTENSION_FMAX := $(foreach pipeline,$(CACHED_PIPELINES), \
+  $(foreach extension,$(CACHED_EXTENSIONS),build/fmax/ecp5/$(pipeline)/dsp-$(extension).mhz))
+$(CACHED_EXTENSION_FMAX): FMAX_TOP := $(abspath $(FMAX_TOP))
+.PHONY: measure-cached-extensions
+measure-cached-extensions: $(CACHED_EXTENSION_FMAX) \
+  $(foreach pipeline,$(CACHED_PIPELINES),$(foreach extension,$(CACHED_EXTENSIONS), \
+    $(foreach memory,block lutram timed,build/area/ecp5-$(memory)/$(pipeline)/dsp-$(extension).resources)))
 
 RC16_FMAX_RESULTS := $(foreach profile,$(RC16_PROFILES), \
   $(foreach width,$(WIDTHS),build/fmax/ecp5/rc16/$(profile)/$(width).mhz))

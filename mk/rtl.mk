@@ -600,12 +600,17 @@ $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp,
 	test-cached-btb test-cached-iflush \
 	test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local bench-cached
 test-cached: build/test/$(call cached_family,$(XLEN))/$(MEMORY)/dsp.ok
-test-cached-all: test-cached-pipeline test-cached-btb test-cached-iflush test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
+test-cached-all: test-cached-extensions test-cached-latency test-cached-pipeline test-cached-btb test-cached-iflush test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
   build/test/$(call cached_family,$(xlen))/$(memory)/$(multiplier).ok)))
 test-cached-irq-all: $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
   build/test/$(call cached_family,$(xlen))/$(memory)/$(multiplier)-irq.ok)))
 test-cached-pipeline:
 	$(PYTHON) tools/test_cached_pipeline.py --verilator $(VERILATOR)
+.PHONY: test-cached-extensions test-cached-latency
+test-cached-extensions:
+	$(PYTHON) tools/test_cached_extensions.py --verilator $(VERILATOR)
+test-cached-latency:
+	$(PYTHON) tools/test_cached_latency.py --verilator $(VERILATOR)
 test-cached-btb:
 	$(PYTHON) tools/test_cached_btb.py --verilator $(VERILATOR)
 test-cached-iflush:
@@ -635,3 +640,16 @@ fuzz-cached32: $(RISCC_SIM) llvm-riscc
 	RISCC_SIM=$(abspath $(RISCC_SIM)) RISCC_LLVM_BIN=$(abspath $(LLVM_BIN)) $(PYTHON) tools/riscc_fuzz.py \
 	  --family rc32 --config full --cores cached32-dsp,cached32-agilex-dsp \
 	  --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) --jobs $(FUZZ_JOBS) --outdir build/fuzz/cached32
+
+.PHONY: fuzz-cached-extensions
+fuzz-cached-extensions: $(RISCC_SIM) llvm-riscc
+	@for config in full-mulh full-vsh full-mulh-vsh; do \
+	  for family in fast rc32; do \
+	    case $$family in fast) cores=cached-dsp,cached-agilex-dsp;; \
+	      rc32) cores=cached32-dsp,cached32-agilex-dsp;; esac; \
+	    RISCC_SIM=$(abspath $(RISCC_SIM)) RISCC_LLVM_BIN=$(abspath $(LLVM_BIN)) \
+	      $(PYTHON) tools/riscc_fuzz.py --family $$family --config $$config \
+	      --cores $$cores --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) \
+	      --jobs $(FUZZ_JOBS) --outdir build/fuzz/cached-extensions/$$family/$$config || exit; \
+	  done; \
+	done

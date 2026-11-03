@@ -1,5 +1,52 @@
 /* RC32 low 64 bits of a 64-by-64 product. */
 
+#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        .section .text.__muldi3,"ax",@progbits
+        .p2align 1
+        .global __muldi3
+        .hidden __muldi3
+        .type __muldi3,@function
+__muldi3:
+        /* Keep small multipliers cheap before the general partial products. */
+        LD      r0, [r7 + 4]
+        BNEZ    .Lmuldi_large
+        LD      r0, [r7 + 0]
+        BEQZ    .Lmuldi_zero
+        ADDI    r0, -1
+        BEQZ    .Lmuldi_one
+        ADDI    r0, -1
+        BEQZ    .Lmuldi_two
+        ADDI    r0, -1
+        BEQZ    .Lmuldi_three
+.Lmuldi_large:
+        LDPC    r0, .Lmuldi_target
+        JMP     r0
+.Lmuldi_zero:
+        LDI     r1, 0
+        LDI     r2, 0
+.Lmuldi_one:
+        RET     S7
+.Lmuldi_two:
+        FSL1    r2, r1
+        ADD     r1, r1, r1
+        RET     S7
+.Lmuldi_three:
+        MTS     s2, r2
+        MOV     r3, r1
+        FSL1    r2, r1
+        ADD     r1, r1, r1
+        MOV     r0, r1
+        ADD     r1, r1, r3
+        SLTU    r0, r1, r0
+        MFS     r3, s2
+        ADD     r2, r2, r3
+        ADD     r2, r2, r0
+        RET     S7
+        .p2align 2
+.Lmuldi_target:
+        .long   __riscc_muldi3_large
+        .size __muldi3, . - __muldi3
+#else
         .section .text.__muldi3,"ax",@progbits
         .p2align 1
         .global __muldi3
@@ -42,3 +89,6 @@ __muldi3:
         MFS     r6, s4
         RET     S7
         .size __muldi3, . - __muldi3
+#endif
+
+#include "../builtins/widen_mul.inc"

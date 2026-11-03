@@ -200,25 +200,27 @@ __udivmoddi4:
         LDI     r2, 0
 
 .Ludivdi_finish:
-        MFS     r0, s4
-        ANDI    r0, 4
-        BEQZ    .Ludivdi_remainder_sign_ready
-        LDI     r0, 0
-        SLTU    r5, r0, r3
-        SUB     r3, r0, r3
-        SUB     r4, r0, r4
-        SUB     r4, r4, r5
-.Ludivdi_remainder_sign_ready:
+        // Test both sign bits first: unsigned results need no corrections,
+        // while two negative inputs need only the remainder negated.
         MFS     r0, s4
         ANDI    r0, 12
         BEQZ    .Ludivdi_quotient_sign_ready
         CMPI    r0, 12
-        BEQZ    .Ludivdi_quotient_sign_ready
+        BEQZ    .Ludivdi_negate_remainder
         LDI     r0, 0
         SLTU    r5, r0, r1
         SUB     r1, r0, r1
         SUB     r2, r0, r2
         SUB     r2, r2, r5
+        MFS     r0, s4
+        ANDI    r0, 4
+        BEQZ    .Ludivdi_quotient_sign_ready
+.Ludivdi_negate_remainder:
+        LDI     r0, 0
+        SLTU    r5, r0, r3
+        SUB     r3, r0, r3
+        SUB     r4, r0, r4
+        SUB     r4, r4, r5
 .Ludivdi_quotient_sign_ready:
         MFS     r0, s4
         ANDI    r0, 3

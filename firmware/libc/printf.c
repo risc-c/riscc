@@ -19,57 +19,6 @@ static void put_repeat(format_put put, void *context, int character, int count,
         put_character(put, context, character, written);
 }
 
-static void put_number(format_put put, void *context, unsigned long value,
-    unsigned int base, int upper, int width, int left,
-    int zero, int negative, int *written)
-{
-    char digits[10];
-    unsigned int count = 0;
-    int padding;
-
-    do
-    {
-        unsigned int digit = (unsigned int)(value % base);
-        digits[count++] = (char)(digit < 10u ? '0' + digit
-            : (upper ? 'A' : 'a') + digit - 10u);
-        value /= base;
-    } while (value);
-    padding = width - (int)count - negative;
-    if (padding < 0)
-        padding = 0;
-    if (!left && !zero)
-        put_repeat(put, context, ' ', padding, written);
-    if (negative)
-        put_character(put, context, '-', written);
-    if (!left && zero)
-        put_repeat(put, context, '0', padding, written);
-    while (count)
-        put_character(put, context, digits[--count], written);
-    if (left)
-        put_repeat(put, context, ' ', padding, written);
-}
-
-static void put_string(format_put put, void *context, const char *string,
-    int width, int left, int *written)
-{
-    int length = 0;
-    int padding;
-
-    if (!string)
-        string = "(null)";
-    while (string[length])
-        ++length;
-    padding = width - length;
-    if (padding < 0)
-        padding = 0;
-    if (!left)
-        put_repeat(put, context, ' ', padding, written);
-    while (*string)
-        put_character(put, context, (unsigned char)*string++, written);
-    if (left)
-        put_repeat(put, context, ' ', padding, written);
-}
-
 static int vformat(format_put put, void *context, const char *format,
     va_list arguments)
 {
@@ -77,11 +26,18 @@ static int vformat(format_put put, void *context, const char *format,
 
     while (*format)
     {
+        char buffer[10];
+        const char *text = buffer;
+        unsigned int length = 0;
         int left = 0;
         int zero = 0;
         int width = 0;
         int is_long = 0;
         int conversion;
+        unsigned long number = 0;
+        unsigned int base = 10;
+        int upper = 0;
+        int negative = 0;
 
         if (*format != '%')
         {
@@ -98,9 +54,7 @@ static int vformat(format_put put, void *context, const char *format,
             ++format;
         }
         while (*format >= '0' && *format <= '9')
-        {
             width = width * 10 + *format++ - '0';
-        }
         if (*format == 'l')
         {
             is_long = 1;
@@ -115,73 +69,120 @@ static int vformat(format_put put, void *context, const char *format,
         {
         case '%':
         case 'c':
-        {
-            int character = conversion == '%' ? '%' : va_arg(arguments, int);
-            int padding = width - 1;
-            if (padding < 0)
-                padding = 0;
-            if (!left)
-                put_repeat(put, context, ' ', padding, &written);
-            put_character(put, context, character, &written);
-            if (left)
-                put_repeat(put, context, ' ', padding, &written);
-            break;
-        }
+            buffer[0] = conversion == '%' ? '%' : va_arg(arguments, int);
+            length = 1;
+            zero = 0;
+            goto emit;
         case 's':
-            put_string(put, context, va_arg(arguments, char *), width, left,
-                &written);
-            break;
+            text = va_arg(arguments, char *);
+            if (!text)
+                text = "(null)";
+            while (text[length])
+                ++length;
+            zero = 0;
+            goto emit;
         case 'd':
         case 'i':
-        {
-            unsigned long value;
-            int negative;
             if (is_long)
             {
                 long signed_value = va_arg(arguments, long);
                 negative = signed_value < 0;
-                value = negative ? 0UL - (unsigned long)signed_value
+                number = negative ? 0UL - (unsigned long)signed_value
                         : (unsigned long)signed_value;
             }
             else
             {
                 int signed_value = va_arg(arguments, int);
                 negative = signed_value < 0;
-                value = negative ? (unsigned long)(0u - (unsigned int)signed_value)
+                number = negative ? (unsigned long)(0u - (unsigned int)signed_value)
                         : (unsigned long)(unsigned int)signed_value;
             }
-            put_number(put, context, value, 10, 0, width, left, zero, negative,
-                    &written);
             break;
-        }
         case 'u':
         case 'x':
         case 'X':
-        {
-            unsigned long value = is_long ? va_arg(arguments, unsigned long)
-                    : (unsigned long)va_arg(arguments,
-                    unsigned int);
-            unsigned int base = conversion == 'u' ? 10u : 16u;
-            put_number(put, context, value, base, conversion == 'X', width, left,
-                    zero, 0, &written);
+            number = is_long ? va_arg(arguments, unsigned long)
+                    : (unsigned long)va_arg(arguments, unsigned int);
+            base = conversion == 'u' ? 10u : 16u;
+            upper = conversion == 'X';
             break;
-        }
         case 'p':
-        {
-            unsigned long value = (unsigned long)(uintptr_t)va_arg(arguments, void *);
+            number = (unsigned long)(uintptr_t)va_arg(arguments, void *);
             if (!width)
             {
                 width = 4;
                 zero = 1;
             }
-            put_number(put, context, value, 16, 0, width, left, zero, 0, &written);
+            base = 16;
             break;
-        }
         default:
-            put_character(put, context, '%', &written);
-            if (conversion)
-                put_character(put, context, conversion, &written);
-            break;
+            buffer[0] = '%';
+            buffer[1] = conversion;
+            length = conversion ? 2 : 1;
+            width = 0;
+            zero = 0;
+            goto emit;
+        }
+        {
+            char *next = buffer + sizeof(buffer);
+            do
+            {
+                unsigned int digit;
+                if (base == 16u)
+                {
+                    digit = (unsigned int)(number & 15UL);
+                    number >>= 4;
+                }
+                else
+                {
+#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__)
+                    // Native 32-bit arithmetic and wide immediate shifts avoid
+                    // a general divider when no high product is available.
+                    // This shift/add reciprocal is at
+                    // most one below the quotient throughout the 32-bit range.
+                    unsigned long q = (number >> 1) + (number >> 2);
+                    unsigned long r;
+                    q += q >> 4;
+                    q += q >> 8;
+                    q += q >> 16;
+                    q >>= 3;
+                    r = number - 10UL * q;
+                    if (r >= 10UL)
+                    {
+                        ++q;
+                        r -= 10UL;
+                    }
+                    digit = (unsigned int)r;
+                    number = q;
+#else
+                    digit = (unsigned int)(number % 10UL);
+                    number /= 10UL;
+#endif
+                }
+                *--next = (char)(digit < 10u ? '0' + digit
+                    : (upper ? 'A' : 'a') + digit - 10u);
+            } while (number);
+            text = next;
+            length = (unsigned int)((buffer + sizeof(buffer)) - next);
+        }
+emit:
+        {
+            int padding = width - (int)length - negative;
+            if (padding < 0)
+                padding = 0;
+            if (negative && zero)
+            {
+                put_character(put, context, '-', &written);
+                negative = 0;
+            }
+            if (!left)
+                put_repeat(put, context, zero ? '0' : ' ', padding, &written);
+            if (negative)
+                put_character(put, context, '-', &written);
+            while (length--)
+                put_character(put, context, (unsigned char)*text++, &written);
+            if (left)
+                put_repeat(put, context, ' ', padding, &written);
         }
     }
     return written;

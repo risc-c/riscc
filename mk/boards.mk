@@ -114,7 +114,7 @@ ICEPI_CPU_DEFINES := -DRISCC_ECP5
 ICEPI_DEFINES := -DRISCC_ICEPI_ZERO
 ICEPI_SYNTH_OPTIONS ?= -abc9
 ICEPI_SPEED ?= 6
-ICEPI_NEXTPNR_OPTIONS ?= --seed $(PNR_SEED) --placer heap --tmg-ripup
+ICEPI_NEXTPNR_OPTIONS ?= --seed $(PNR_SEED) --placer heap --tmg-ripup --placer-heap-timingweight 60
 ICEPI_SYNTH_REPORT = '/Number of cells:/ { cells = $$4 } \
 	$$1 == "LUT4" { lut = $$2 } \
 	$$1 == "DP16KD" { ebr = $$2 } \

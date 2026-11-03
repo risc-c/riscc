@@ -32,7 +32,17 @@ module riscc_fmax_top (
         if (cyc && stb)
             rdata_q <= {rdata_q[30:0], rdata_q[31] ^ rdata_q[21]} ^ address_mix;
     end
-    riscc_cached #(.XLEN(XLEN)) cpu (
+`ifdef RISCC_FMAX_CACHED_MULH
+    localparam integer MULH = `RISCC_FMAX_CACHED_MULH;
+`else
+    localparam integer MULH = 0;
+`endif
+`ifdef RISCC_FMAX_CACHED_VSH
+    localparam integer VSH = `RISCC_FMAX_CACHED_VSH;
+`else
+    localparam integer VSH = 0;
+`endif
+    riscc_cached #(.XLEN(XLEN), .MULH(MULH), .VSH(VSH)) cpu (
         .clk(clk), .rst(rst), .irq(irq_q),
         .mem_cacheable(), .mem_addr(addr), .mem_rdata(rdata_q), .mem_wdata(wdata),
         .mem_wmask(sel), .mem_we(we), .mem_cyc(cyc), .mem_stb(stb),

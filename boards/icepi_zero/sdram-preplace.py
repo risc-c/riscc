@@ -7,6 +7,8 @@ ctx.createRectangularRegion('command_payload', 10, 1, 27, 19)
 ctx.createRectangularRegion('line_buffer', 12, 20, 25, 26)
 # Keep load-result state alongside the boot RAM bank.
 ctx.createRectangularRegion('cpu_load', 12, 20, 33, 30)
+# Keep the CPU datapath beside its RF and SRAM, clear of SDRAM command control.
+ctx.createRectangularRegion('cpu_execute', 12, 15, 38, 35)
 boot_bels = [f'X{x}/Y25/EBR{z}' for x, z in
              ((15, 1), (17, 2), (19, 3), (22, 0), (24, 1), (26, 2), (28, 3), (33, 0))]
 cells = {name: cell for name, cell in ctx.cells}
@@ -19,12 +21,14 @@ for name, cell in ctx.cells:
     # Keep SDRAM arbitration/control cones with their state. Leaving these
     # LUTs unconstrained can spread a request path outside the memory region.
     if (cell.type == 'TRELLIS_COMB' and
-            not name.startswith(('fabric.', 'memory.', 'video.scanout.')) and
+            not name.startswith(('fabric.', 'memory.', 'video.scanout.', 'soc.cpu.cpu.')) and
             not any(key == 'MODE' and str(value) == 'DPRAM'
                     for key, value in cell.params)):
         continue
     if name.startswith(('soc.cpu.cpu.regs.', 'soc.cpu.cpu.r0_zero_q')):
         ctx.constrainCellToRegion(name, 'cpu_load')
+    elif name.startswith('soc.cpu.cpu.') and cell.type in ('TRELLIS_COMB', 'TRELLIS_FF'):
+        ctx.constrainCellToRegion(name, 'cpu_execute')
     elif name.startswith('memory.controller.') and any(part in name for part in (
         'head_hit', 'load_head', 'head_valid', 'head_data', 'head_mask',
         'head_addr', 'lookup_valid', 'bank_safe',

@@ -20,6 +20,7 @@ MODE ?= native
 EXTENSION ?= muldiv
 MEMORY ?= ecp5-block
 MULTIPLIER ?= dsp
+RISCC_BENCHMARK_FEATURES ?= mulhu
 
 PYTHON ?= python3
 PYTHONDONTWRITEBYTECODE ?= 1
@@ -40,9 +41,11 @@ QUARTUS_FLOW_ARGS ?=
 
 # Pass Make's -j value to nested LLVM and Quartus builds.  Without an explicit
 # -j, nested tools use every host CPU; use `make -jN` for parallel prerequisites.
-RISCC_BUILD_JOBS ?= $(or \
+# Command-line variable values can also contain -j flags in MAKEFLAGS.
+# The first match is Make's own job count.
+RISCC_BUILD_JOBS ?= $(firstword $(or \
 	$(patsubst -j%,%,$(filter -j%,$(MAKEFLAGS))), \
-	$(patsubst --jobs=%,%,$(filter --jobs=%,$(MAKEFLAGS))),$(shell nproc))
+	$(patsubst --jobs=%,%,$(filter --jobs=%,$(MAKEFLAGS))),$(shell nproc)))
 CCACHE ?= $(shell command -v ccache 2>/dev/null)
 CCACHE_DIR ?= $(CURDIR)/build/ccache
 export CCACHE_DIR
@@ -134,6 +137,7 @@ include mk/vblank-test.mk
 include mk/measure.mk
 include mk/compiler-tests.mk
 include mk/coremark.mk
+include mk/embench.mk
 
 .PHONY: help clean distclean
 
@@ -173,6 +177,8 @@ help:
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
 	  '  test-cached                  test XLEN and MEMORY with DSP Cached' \
 	  '  test-cached-all              test RC16/RC32 Cached caches and pipeline' \
+	  '  test-cached-extensions       test independent Cached MULH/VSH options' \
+	  '  test-cached-latency          check immediate and variable shift timing' \
 	  '  test-cached-irq-all          sweep IRQ timing across RC16/RC32 Cached' \
 	  '  test-cached-pipeline         run Cached split-memory pipeline checks' \
 	  '  test-cached-hits             check warmed Cached cache-hit timing' \
@@ -197,6 +203,7 @@ help:
 	  '  fuzz-wide / fuzz-wide32      fuzz full-width RC16 / RC32, including MDU' \
 	  '  fuzz-fast / fuzz-fast32     fuzz RC16 / RC32 Fast' \
 	  '  fuzz-cached / fuzz-cached32 fuzz RC16 / RC32 DSP Cached' \
+	  '  fuzz-cached-extensions      fuzz optional Cached MULH/VSH combinations' \
 	  '  fuzz-all                    run all fuzz campaigns' \
 	  '  trace                       trace PROFILE and WIDTH' \
 	  '  trace-nano                  trace Nano' \
@@ -218,7 +225,14 @@ help:
 	  '  compiler-benchmarks         C benchmarks in ISS (RISCC_XLEN=16/32)' \
 	  '  compiler-benchmarks-rtl     C benchmark cycles on Full/Fast/Cached' \
 	  '  coremark                   RC32 CoreMark CRC checks and RTL cycle measurements' \
+	  '  coremark-full32            CoreMark on the base RC32 Full /32 core' \
+	  '  test-benchmark-fixture     Full /32 SRAM, UART and clock coherence checks' \
 	  '  coremark-iss               CoreMark correctness in the instruction simulator' \
+	  '  dhrystone                  RC32 Full MULHU Dhrystone RTL comparison' \
+	  '  embench                    RC32 Embench verification, throughput and binary sizes' \
+	  '  embench-full32             Embench on the base RC32 Full /32 core' \
+	  '  embench-iss                Embench correctness in the instruction simulator' \
+	  '  embench-size               common-compiler RC32, RISC-V and Arm binary sizes' \
 	  '  compiler-float              floating-point compiler tests' \
 	  '  compiler-profiles           feature tests for every profile' \
 	  '  compiler-libc               libc tests' \
@@ -240,6 +254,7 @@ help:
 	  '  fmax-lattice                Lattice Fmax tables' \
 	  '  fmax-agilex                 Agilex Fmax table' \
 	  '  fmax-all                    all Fmax tables' \
+	  '  measure-cached-extensions   ECP5 area/timing for Cached MULH/VSH options' \
 	  '  characterize-agilex         characterize AGILEX_FAMILY' \
 	  '  tables-lattice              tuned Lattice area, Fmax, and benchmarks' \
 	  '  tables-serial               ECP5 sweep of parameterized serial cores' \

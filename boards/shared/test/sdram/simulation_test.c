@@ -9,6 +9,7 @@ static void fail(void)
 
 int main(void)
 {
+    test_native_arithmetic();
     test_cached_accesses();
     LED = 15;
     for (;;) {}

@@ -11,7 +11,9 @@ module riscc_cached #(
     parameter integer SRAM_ADDR_BITS = 0,
     // Quartus uses the companion SRAM_HEX + ".mif" file.
     parameter SRAM_HEX = "",
-    parameter [XLEN-1:0] RESET_PC = 0
+    parameter [XLEN-1:0] RESET_PC = 0,
+    parameter integer MULH = 0,
+    parameter integer VSH = 0
 ) (
     input  wire                   clk,
     input  wire                   rst,
@@ -71,6 +73,8 @@ module riscc_cached #(
 
     riscc_cached_pipe #(
         .XLEN(XLEN),
+        .MULH(MULH),
+        .VSH(VSH),
         .RESET_PC(RESET_PC),
         .LOCAL_ADDR_BITS(SRAM_ADDR_BITS)
     ) cpu (
@@ -399,7 +403,9 @@ endmodule
 module riscc_cached_pipe #(
     parameter integer XLEN = 32,
     parameter integer LOCAL_ADDR_BITS = 0,
-    parameter [XLEN-1:0] RESET_PC = 0  // halfword address
+    parameter [XLEN-1:0] RESET_PC = 0,  // halfword address
+    parameter integer MULH = 0,
+    parameter integer VSH = 0
 ) (
     input  wire                   clk,
     input  wire                   rst,
@@ -431,19 +437,25 @@ module riscc_cached_pipe #(
 
     // Pipeline state
 
+    localparam HAS_MULH = MULH != 0;
+    localparam HAS_VSH = VSH != 0;
+    localparam FULL_PRODUCT = HAS_MULH || HAS_VSH;
+
     initial begin
         if (XLEN != 16 && XLEN != 32)
             $error("riscc_cached: XLEN must be 16 or 32");
     end
 
-    // Execute states: ordinary instructions, multiplication, and IFLUSH.
-    localparam [1:0] ST_RUN      = 2'd0;
-    localparam [1:0] ST_MUL      = 2'd1;
-    localparam [1:0] ST_MUL_CALC = 2'd2;
-    localparam [1:0] ST_IFLUSH   = 2'd3;
-    (* syn_encoding = "user" *) reg [1:0] state_q;
+    // Optional states disappear when their extension is disabled.
+    localparam [2:0] ST_RUN      = 3'd0;
+    localparam [2:0] ST_MUL      = 3'd1;
+    localparam [2:0] ST_MUL_CALC = 3'd2;
+    localparam [2:0] ST_IFLUSH   = 3'd3;
+    localparam [2:0] ST_MUL_HIGH = 3'd4;
+    (* syn_encoding = "user" *) reg [2:0] state_q;
     wire in_run   = state_q == ST_RUN;
     wire in_mul   = state_q == ST_MUL;
+    wire in_mul_high = FULL_PRODUCT && state_q == ST_MUL_HIGH;
     wire in_iflush = state_q == ST_IFLUSH;
     assign iflush_req = in_iflush;
 
@@ -495,10 +507,12 @@ module riscc_cached_pipe #(
     reg x_branch_q;
     reg x_imm_alu_q;
     reg x_multiply_q;
-    // Immediate shifts complete in one Execute cycle.
+    reg x_mulh_q, x_vshift_q, x_shift_high_q;
     reg x_bitop_q;
     reg [2:0] x_shift_offset_q;
     reg x_shift_left_q;
+    reg x_shift_arithmetic_q;
+    localparam integer SHIFT_BITS = $clog2(XLEN);
     reg x_imm_sign_q, x_imm_bit0_q;
     reg x_alu_a_pc_q;
     reg x_alu_b_register_q, x_alu_b_imm_q;
@@ -526,6 +540,9 @@ module riscc_cached_pipe #(
     wire [XLEN-1:0] rf_b = x_forward_b_q ? w_result_q : rf_read_b;
     wire [XLEN-1:0] alu_result;
     wire x_mul_start, data_accept, x_finish;
+    // Immediate and variable counts 1..8 share one shifter; zero bypasses it.
+    wire variable_fast = HAS_VSH && x_vshift_q &&
+        ((rf_b[SHIFT_BITS-1:3] == 0) || (rf_b[SHIFT_BITS-1:0] == 8));
 
     // Interrupts wait for an older memory response before entering Execute.
     wire irq_waiting = interrupt_request_q && interrupt_enable_q;
@@ -559,11 +576,16 @@ module riscc_cached_pipe #(
     wire d_reg_mem = d_register & (d_f5[4:3] == 2'b01);
     wire d_system = d_register & d_f5[4] & d_f5[3];
     wire d_reg_store = d_reg_mem & ~d_f5[2] & d_f5[1] & d_f5[0];
-    wire d_multiply = d_reg_alu_group & (&d_f5[2:0]);
+    wire d_mulh = HAS_MULH && d_register && d_f5[4] && !d_f5[3] &&
+        d_f5[2] && !d_f5[0];
+    wire d_multiply = (d_reg_alu_group & (&d_f5[2:0])) | d_mulh | d_vshift;
     wire d_reg_alu = d_reg_alu_group & ~d_multiply;
     // FSL1/FSR1 use f5=10_001 with ooo[0] selecting right versus left.
     // Reserved functions in the group-10 plane may alias the same paths.
-    wire d_funnel = d_register & d_f5[4] & ~d_f5[3];
+    wire d_funnel_group = d_f5[4] & ~d_f5[3] &
+        (!HAS_MULH || d_f5[0]);
+    wire d_funnel = d_register & d_funnel_group;
+    wire d_vshift = HAS_VSH && d_funnel && d_bbb[1];
     wire d_shift_right = d_reg_mem & d_f5[2] & ~d_f5[1];
     wire d_shift_left = d_reg_mem & (&d_f5[2:0]);
     wire d_shift = d_shift_right | d_shift_left;
@@ -598,13 +620,13 @@ module riscc_cached_pipe #(
 
     // Compact funnels read old rd on A and ra on B before writing rd.
     wire d_src_a_is_ddd = d_class[1] &
-        (~d_class[0] | (d_f5[4] & ~d_f5[3]));
+        (~d_class[0] | d_funnel_group);
     wire [3:0] d_src_a = {d_system & ~d_bbb[0],
         d_src_a_is_ddd ? d_ddd : d_aaa};
     // B is used by register ALU/LDX (bbb), stores (ddd), and funnels
     // (aaa). Other instructions ignore this port.
     wire d_src_b_is_ddd = ~d_class[1] | (d_f5[3] & d_f5[0]);
-    wire d_src_b_is_aaa = d_f5[4];
+    wire d_src_b_is_aaa = d_f5[4] & (!HAS_MULH || d_f5[0]);
     wire [3:0] d_src_b = {1'b0,
         d_src_b_is_ddd ? d_ddd :
         d_src_b_is_aaa ? d_aaa : d_bbb};
@@ -641,7 +663,7 @@ module riscc_cached_pipe #(
         (!d_class[1] || !d_f5[4] || !d_f5[3] || d_bbb[0]);
     wire d_reads_ddd = d_store || d_funnel ||
         (d_immediate && (d_aaa[2] || d_aaa[1]) && !d_branch);
-    wire d_reads_bbb = d_reg_alu_group || d_native_load;
+    wire d_reads_bbb = d_reg_alu_group || d_native_load || d_mulh;
     wire match_aaa = d_aaa == x_dst_q[2:0];
     wire match_ddd = d_ddd == x_dst_q[2:0];
     wire match_bbb = d_bbb == x_dst_q[2:0];
@@ -660,7 +682,9 @@ module riscc_cached_pipe #(
     wire forward_a = x_valid_q && x_we_q && !x_load_q && match_a;
     wire forward_b = x_valid_q && x_we_q && !x_load_q && match_b;
 
-    // Decode-to-Execute registers
+    // Decode-to-Execute registers. Capture controls whenever the slot is
+    // available; x_valid_q alone decides whether the captured work can run.
+    // This keeps issue and redirect gating off the decoded control inputs.
 
     always @(posedge clk) begin
         if (!rst && x_slot_available) begin
@@ -668,8 +692,6 @@ module riscc_cached_pipe #(
             x_count_q <= btb_victim_count;
             x_hit_q <= btb_hit;
             x_collision_q <= btb_collision;
-        end
-        if (d_issue) begin
             x_instr_q <= d_instr[13:0];
             x_jall_hit_q <= d_jall && btb_taken;
             x_dst_q <= d_dst;
@@ -677,9 +699,13 @@ module riscc_cached_pipe #(
             x_branch_q <= d_branch;
             x_imm_alu_q <= d_imm_alu;
             x_multiply_q <= d_multiply;
+            x_mulh_q <= d_mulh;
+            x_vshift_q <= d_vshift;
+            x_shift_high_q <= d_vshift && !d_shift_direction;
             x_bitop_q <= d_shift | d_funnel;
             x_shift_offset_q <= (d_shift ? d_bbb : 3'b000) ^ {3{d_shift_direction}};
             x_shift_left_q <= d_shift_direction;
+            x_shift_arithmetic_q <= d_vshift ? d_bbb[2] : d_f5[0];
             x_imm_sign_q <= (d_branch || d_ldpc) ? d_instr[0] :
                 (XLEN == 32 && d_imm_memory) ? d_instr[1] : d_instr[7];
             x_imm_bit0_q <= d_instr[0] &&
@@ -704,10 +730,14 @@ module riscc_cached_pipe #(
                 (d_reg_alu_group & ~d_f5[2] & ~d_f5[1])
             };
         end
+        // The low result reaches the RF before a younger instruction issues.
+        // Forward only the high result on the final completion edge.
+        if (mul_low_commit)
+            x_dst_q <= {1'b0, x_instr_q[10:8]};
     end
 
-    // These enables differ deliberately: operands may refresh in an empty
-    // slot, while decoded controls only advance when an instruction issues.
+    // Operands may refresh in an empty slot even during a memory stall;
+    // decoded controls wait until the completion slot can also advance.
     always @(posedge clk) begin
         if (rst) begin
             x_forward_a_q <= 0;
@@ -757,80 +787,136 @@ module riscc_cached_pipe #(
     endgenerate
 
     wire [XLEN-1:0] x_shift_step;
+    // The same three mux stages handle immediate and small variable shifts.
+    // Subtracting one also maps count eight to offset seven.
+    wire [2:0] variable_offset = (rf_b[2:0] - 3'd1) ^ {3{x_shift_left_q}};
+    wire [2:0] shift_offset = x_vshift_q ? variable_offset : x_shift_offset_q;
     riscc_fast_shift #(.XLEN(XLEN)) shifter (
-        .value(rf_a), .other(rf_b), .offset(x_shift_offset_q),
-        .left(x_shift_left_q), .arithmetic(x_f3[0]),
-        .funnel(x_instr_q[7]), .result(x_shift_step)
+        .value(rf_a), .other(rf_b), .offset(shift_offset),
+        .left(x_shift_left_q), .arithmetic(x_shift_arithmetic_q),
+        .funnel(x_instr_q[7] && !x_vshift_q), .result(x_shift_step)
     );
 
-    // Three Execute clocks: capture operands, multiply, and commit the sum.
+    // Three Execute clocks capture operands, multiply and write a result.
+    // MULHU writes both halves; RC32's high word needs one more clock.
     reg [XLEN-1:0] mul_a_q, mul_b_q;
+    reg mul_signed_q;
+    // Zero-count variable shifts complete directly, so a multiplier shift
+    // selects its high word exactly when the operation shifts right.
+    wire mul_shift = HAS_VSH && x_vshift_q;
+    wire [SHIFT_BITS-1:0] shift_count = rf_b[SHIFT_BITS-1:0];
+    // x << n uses the low half of x * 2^n; x >> n uses the high half
+    // of x * 2^(XLEN-n). Variable count zero takes the direct path.
+    wire [SHIFT_BITS-1:0] shift_exponent = x_shift_left_q ? shift_count : -shift_count;
+    wire [XLEN-1:0] shift_factor = {{(XLEN-1){1'b0}}, 1'b1} << shift_exponent;
     wire [XLEN-1:0] mul_write_data;
     always @(posedge clk) begin
         if (x_mul_start) begin
             mul_a_q <= rf_a;
-            mul_b_q <= rf_b;
+            mul_b_q <= mul_shift ? shift_factor : rf_b;
+            // A sign bit on the multiplicand makes the high product perform
+            // arithmetic right shifts without a separate sign-fill network.
+            mul_signed_q <= x_shift_high_q && x_shift_arithmetic_q && rf_a[XLEN-1];
         end
     end
     generate
-        if (XLEN == 32) begin : g_wide_multiply
+        if (XLEN == 32 && !FULL_PRODUCT) begin : g_low_product
+            // Only the low word is needed. Register each partial product
+            // before adding the cross terms, keeping the DSP sum-of-products
+            // path out of the multiply stage without adding a clock.
             reg [31:0] low_q;
             reg [15:0] cross_a_q, cross_b_q;
             always @(posedge clk) begin
-                if (state_q == ST_MUL_CALC) begin
-                    low_q <= mul_a_q[15:0] * mul_b_q[15:0];
-                    cross_a_q <= mul_a_q[31:16] * mul_b_q[15:0];
-                    cross_b_q <= mul_a_q[15:0] * mul_b_q[31:16];
-                end
+                low_q <= mul_a_q[15:0] * mul_b_q[15:0];
+                cross_a_q <= mul_a_q[31:16] * mul_b_q[15:0];
+                cross_b_q <= mul_a_q[15:0] * mul_b_q[31:16];
             end
-            assign mul_write_data = {low_q[31:16] + cross_a_q + cross_b_q,
-                                     low_q[15:0]};
-        end else begin : g_narrow_multiply
-            reg [15:0] product_q;
+            wire [15:0] upper = low_q[31:16] + cross_a_q + cross_b_q;
+            assign mul_write_data = {upper, low_q[15:0]};
+        end else begin : g_product
+            localparam integer PRODUCT_BITS = FULL_PRODUCT ? 2*XLEN : XLEN;
+            wire [2*XLEN-1:0] mul_product =
+                $signed({mul_signed_q, mul_a_q}) * $signed({1'b0, mul_b_q});
+            reg [PRODUCT_BITS-1:0] product_q;
+            // Captured operands remain stable until the next multiply.
+            // Always-clocked registers allow DSP pipeline packing.
             always @(posedge clk)
-                if (state_q == ST_MUL_CALC)
-                    product_q <= mul_a_q * mul_b_q;
-            assign mul_write_data = product_q;
+                product_q <= mul_product[PRODUCT_BITS-1:0];
+            if (FULL_PRODUCT && XLEN == 32) begin : g_high_product
+                // The full RC32 product spans DSPs. Pipeline its high word
+                // without delaying low-word MUL or left shifts.
+                reg [XLEN-1:0] high_q;
+                always @(posedge clk)
+                    high_q <= product_q[2*XLEN-1:XLEN];
+                assign mul_write_data = in_mul_high ? high_q : product_q[XLEN-1:0];
+            end else begin : g_small_product
+                // A 16x16 full product fits one DSP.
+                wire [PRODUCT_BITS-1:0] selected_product =
+                    product_q >> ((in_mul_high || x_shift_high_q) ? XLEN : 0);
+                assign mul_write_data = selected_product[XLEN-1:0];
+            end
         end
     endgenerate
 
-    // PC-relative operations have a separate halfword adder. Keeping PC and
-    // interrupt selection out of the data ALU shortens its operand path.
+    // The cache-only core shares PC-relative operations with the data ALU.
+    // Local SRAM needs a direct PC path: this removes operand selection and
+    // a separate index adder from its single-clock address path.
     wire pc_write = x_indirect_q || x_jall_q;
-    // An unaccepted private request has no side effects and can be canceled
-    // by IRQ entry. Accepted memory operations finish first.
-    wire irq_alu = interrupt_request_q && interrupt_enable_q &&
-                   !data_pending_q;
+    // Preselect the shared ALU while an IRQ waits for a memory response.
+    // The direct local-SRAM PC path switches when that response completes.
+    wire irq_alu = irq_waiting && (LOCAL_ADDR_BITS == 0 || !data_pending_q);
+    wire alu_use_pc = LOCAL_ADDR_BITS == 0 && (irq_alu || x_alu_a_pc_q);
     wire pc_relative = x_alu_b_imm_q && !irq_alu;
     wire pc_offset_sign = pc_relative && x_imm_sign_q;
     wire [7:0] pc_offset_byte =
         ({x_imm_sign_q, x_instr_q[7:1]} & {8{pc_relative}}) |
         {7'b0, x_jall_q && !irq_alu};
-    wire [XLEN-2:0] pc_sum = x_pc_q +
-        {{(XLEN-9){pc_offset_sign}}, pc_offset_byte} +
-        {{(XLEN-2){1'b0}}, !irq_alu};
-    wire [XLEN-1:0] pc_result = {pc_sum, 1'b0};
-    wire [XLEN-1:0] address_result = (irq_alu || x_alu_a_pc_q) ?
-        pc_result : alu_result;
+    wire [XLEN-1:0] pc_offset =
+        {{(XLEN-9){pc_offset_sign}}, pc_offset_byte, 1'b0};
+    wire [XLEN-2:0] pc_sum;
+    generate
+        if (LOCAL_ADDR_BITS != 0) begin : g_local_pc
+            assign pc_sum = x_pc_q +
+                {{(XLEN-9){pc_offset_sign}}, pc_offset_byte} +
+                {{(XLEN-2){1'b0}}, !irq_alu};
+        end else begin : g_shared_pc
+            assign pc_sum = alu_result[XLEN-1:1];
+        end
+    endgenerate
+    wire [XLEN-1:0] address_result =
+        LOCAL_ADDR_BITS != 0 && (irq_alu || x_alu_a_pc_q) ? {pc_sum, 1'b0} : alu_result;
 
-    wire [XLEN-1:0] run_result = x_bitop_q ? x_shift_step : x_logic_result;
+    wire [XLEN-1:0] run_result =
+        (x_bitop_q && !(x_vshift_q && !(|rf_b[SHIFT_BITS-1:0]))) ?
+        x_shift_step : x_logic_result;
     // Decode supplies the two arithmetic operand selects. Logical, move
     // and shift results do not pass through this mux or the carry chain.
     // Branch/LDPC immediates encode their sign in bit 0. Clear it before
     // operand selection so register arithmetic needs no low-bit masking.
     wire [XLEN-1:0] arithmetic_imm =
         {x_imm_s[XLEN-1:1], x_imm_bit0_q};
-    wire alu_b_rf = x_alu_b_register_q && !x_forward_b_q;
-    wire alu_b_forward = x_alu_b_register_q && x_forward_b_q;
+    wire alu_a_rf = !alu_use_pc && !x_forward_a_q;
+    wire alu_a_forward = !alu_use_pc && x_forward_a_q;
+    // A set low PC bit plus carry-in advances by one halfword. IRQ entry
+    // adds neither, preserving the interrupted instruction's address.
+    wire [XLEN-1:0] alu_a =
+        (rf_read_a & {XLEN{alu_a_rf}}) |
+        (w_result_q & {XLEN{alu_a_forward}}) |
+        ({x_pc_q, !irq_alu} & {XLEN{alu_use_pc}});
+    wire alu_b_rf = !alu_use_pc && x_alu_b_register_q && !x_forward_b_q;
+    wire alu_b_forward = !alu_use_pc && x_alu_b_register_q && x_forward_b_q;
     wire [XLEN-1:0] alu_b =
         (rf_read_b & {XLEN{alu_b_rf}}) |
         (w_result_q & {XLEN{alu_b_forward}}) |
-        (arithmetic_imm & {XLEN{x_alu_b_imm_q}});
+        (arithmetic_imm & {XLEN{x_alu_b_imm_q && !alu_use_pc}}) |
+        (pc_offset & {XLEN{alu_use_pc}});
 
-    wire [XLEN-1:0] adjusted_alu_b = alu_b ^ {XLEN{x_alu_kind_q[1]}};
-    wire [XLEN:0] alu_sum = {1'b0, rf_a} +
+    wire alu_subtract = x_alu_kind_q[1] && !alu_use_pc;
+    wire alu_carry = alu_use_pc ? !irq_alu : alu_subtract;
+    wire [XLEN-1:0] adjusted_alu_b = alu_b ^ {XLEN{alu_subtract}};
+    wire [XLEN:0] alu_sum = {1'b0, alu_a} +
                           {1'b0, adjusted_alu_b} +
-                          {{XLEN{1'b0}}, x_alu_kind_q[1]};
+                          {{XLEN{1'b0}}, alu_carry};
     assign alu_result = alu_sum[XLEN-1:0];
     wire unsigned_less = ~alu_sum[XLEN];
     wire x_compare = x_alu_kind_q[1] && !x_alu_kind_q[0];
@@ -841,15 +927,18 @@ module riscc_cached_pipe #(
     wire x_branch_taken =
         x_ddd[2] | ((x_ddd[1] ? r0_negative_q : r0_zero_q) ^ x_ddd[0]);
 
-    assign x_mul_start = normal_x & x_multiply_q;
+    assign x_mul_start = normal_x & x_multiply_q & !variable_fast;
+    wire mul_low_commit = HAS_MULH && core_advance && in_mul && x_mulh_q;
+    wire mul_high_cycle = FULL_PRODUCT && in_mul &&
+        (x_mulh_q || (XLEN == 32 && x_shift_high_q));
     wire iflush_start = normal_x && x_iflush_q;
     wire iflush_done = in_iflush && iflush_ack && !btb_clearing &&
         !i_pending_q && !data_pending_q;
-    wire run_ready = run_x && !irq_waiting && !x_iflush_q && !x_multiply_q &&
+    wire run_ready = run_x && !irq_waiting && !x_iflush_q && (!x_multiply_q || variable_fast) &&
         (!x_memory || (!rst && !dmem_stall)) &&
         (!x_jall_q || x_jall_hit_q || d_valid);
     wire run_commit = core_advance && run_ready;
-    wire x_ready = run_ready || in_mul || iflush_done;
+    wire x_ready = run_ready || (in_mul && !mul_high_cycle) || in_mul_high || iflush_done;
     // On a prediction miss, JALL consumes its second halfword.
     // A full-tag BTB hit supplies its authoritative cached target until IFLUSH.
     wire [31:0] x_long_target = {11'b0, x_instr_q[10:6], d_instr};
@@ -881,7 +970,7 @@ module riscc_cached_pipe #(
     assign x_finish = core_advance && x_ready;
     wire x_slot_available = core_advance && (!x_valid_q || x_ready);
 
-    // Multiply: operand capture -> DSP product -> sum/writeback.
+    // Multi-cycle arithmetic holds Execute until its final result.
     always @(posedge clk) begin
         if (rst) begin
             state_q <= ST_RUN;
@@ -894,6 +983,8 @@ module riscc_cached_pipe #(
                 state_q <= ST_MUL_CALC;
             else if (state_q == ST_MUL_CALC)
                 state_q <= ST_MUL;
+            else if (mul_high_cycle)
+                state_q <= ST_MUL_HIGH;
             else if (x_finish || !x_valid_q)
                 state_q <= ST_RUN;
         end
@@ -964,9 +1055,9 @@ module riscc_cached_pipe #(
         (local_load[15:0] & {16{write_local}}) |
         (cached_load[15:0] & {16{write_cached}})};
     wire [XLEN-1:0] rf_wdata = w_result_q | memory_write_data[XLEN-1:0];
-    // Execute completion and IRQ entry are the only writeback producers.
-    wire w_push = x_finish || take_irq;
-    wire x_write = take_irq || x_we_q;
+    wire result_commit = x_finish || mul_low_commit;
+    wire w_push = result_commit || take_irq;
+    wire w_write = take_irq || (result_commit && x_we_q);
     // Signed comparison adjusts the subtraction carry for operand signs.
     wire compare_value = unsigned_less ^
         (!x_f3[0] && (rf_a[XLEN-1] ^ alu_b[XLEN-1]));
@@ -976,8 +1067,9 @@ module riscc_cached_pipe #(
     // Encode four sources with two shared selects so adjacent result bits
     // can share the selector inputs of a fractured LUT.
     wire result_zero = x_load_q && !irq_alu;
-    wire result_high = result_zero || (!result_alu && !in_mul);
-    wire result_low = !result_zero && !result_alu && (in_mul || !x_compare);
+    wire multiply_result = in_mul || in_mul_high;
+    wire result_high = result_zero || (!result_alu && !multiply_result);
+    wire result_low = !result_zero && !result_alu && (multiply_result || !x_compare);
     wire [XLEN-1:0] x_result = result_high ?
         (result_low ? run_result :
             {{(XLEN-1){1'b0}}, compare_value && !result_zero}) :
@@ -988,7 +1080,7 @@ module riscc_cached_pipe #(
             w_we_q <= 0;
         end else begin
             if (core_advance) begin
-                w_we_q <= w_push && x_write;
+                w_we_q <= w_write;
                 w_dst_q <= take_irq ? 4'h8 : x_dst_q;
                 w_native_q <= x_native_word_q;
                 w_byte_q <= x_load_byte_q;
@@ -1008,7 +1100,7 @@ module riscc_cached_pipe #(
 
     // Cache R0 properties for branches, not architectural flags. A younger
     // Execute result overrides load writeback on the same edge.
-    wire flags_from_execute = x_finish && x_we_q && !x_memory && !(|x_dst_q);
+    wire flags_from_execute = result_commit && x_we_q && !x_memory && !(|x_dst_q);
     always @(posedge clk) begin
         if (rf_we && data_pending_q && !(|w_dst_q)) begin
             r0_negative_q <= accepted_load_value[XLEN-1];
@@ -1049,8 +1141,8 @@ module riscc_cached_pipe #(
     assign dmem_cyc = !rst && (data_pending_q || dmem_stb);
     assign data_accept = dmem_stb && !dmem_stall;
     assign dmem_addr = address_result[XLEN-1:2];
-    // Stores use a base plus an eight-bit signed displacement, or the base
-    // alone. Check the upper region in parallel with the low address sum.
+    // Stores use a base plus a short displacement, or the base alone.
+    // Check the upper region in parallel with the low address sum.
     // Both directions across zero, including address wraparound, are exact.
     generate
         if (LOCAL_ADDR_BITS != 0) begin : g_store_region
@@ -1059,8 +1151,8 @@ module riscc_cached_pipe #(
                 {1'b0, arithmetic_imm[LOW_BITS-1:0] & {LOW_BITS{x_alu_b_imm_q}}};
             assign dmem_store_addr = {{(XLEN-LOW_BITS){1'b0}}, low_sum[LOW_BITS-1:2]};
             wire negative = x_alu_b_imm_q && x_imm_sign_q;
-            // The displacement is only eight bits. Classify its carry into
-            // the region in parallel with the remaining address bits.
+            // Classify the low displacement byte's carry into the region
+            // in parallel with the remaining address bits.
             wire [8:0] byte_sum = {1'b0, rf_a[7:0]} +
                 {1'b0, arithmetic_imm[7:0] & {8{x_alu_b_imm_q}}};
             wire [LOW_BITS-1:0] middle = rf_a[LOW_BITS-1:0] >> 8;
@@ -1113,18 +1205,45 @@ module riscc_cached_pipe #(
     // A full-tag taken hit skips the JALL payload.
     // A miss fetches the payload and redirects directly on its response.
     wire predict_btb = !in_iflush && f_advance_q && btb_taken;
+    // Local SRAM already has a direct PC adder. Cache-only RC32 and ECP5
+    // also need a short index path; RC16 on Agilex can reuse its short ALU.
+    localparam integer CACHE_INDEX_BITS = 10;
+    localparam integer FETCH_INDEX_BITS = LOCAL_ADDR_BITS > CACHE_INDEX_BITS+1 ?
+        LOCAL_ADDR_BITS-1 : CACHE_INDEX_BITS;
+    wire [FETCH_INDEX_BITS-1:0] branch_index =
+        LOCAL_ADDR_BITS != 0 ? pc_sum[FETCH_INDEX_BITS-1:0] :
+`ifndef RISCC_ECP5
+        XLEN == 16 ? pc_sum[FETCH_INDEX_BITS-1:0] :
+`endif
+        x_pc_q[FETCH_INDEX_BITS-1:0] +
+        {{(FETCH_INDEX_BITS-8){x_imm_sign_q}}, x_imm_sign_q, x_instr_q[7:1]} +
+        {{(FETCH_INDEX_BITS-1){1'b0}}, 1'b1};
+    localparam [XLEN-2:0] FETCH_INDEX_MASK =
+        {(XLEN-1){1'b1}} >> (XLEN-1-FETCH_INDEX_BITS);
+    wire [XLEN-2:0] branch_target = (pc_sum & ~FETCH_INDEX_MASK) |
+        {{(XLEN-1-FETCH_INDEX_BITS){1'b0}}, branch_index};
     // Recovery and cold JALL targets share the BTB write-data selector.
     // Fallthrough recovery reuses the saved PC and Fetch incrementer.
     wire [XLEN-2:0] resolved_target = x_jall_q ? x_long_target[XLEN-1:1] :
-        x_indirect_q ? rf_a[XLEN-1:1] : pc_sum;
+        x_indirect_q ? rf_a[XLEN-1:1] : branch_target;
     // The mutually exclusive selects serve both address and region selection.
     wire fetch_predicted = !take_irq && !recover_q && !resolved_redirect && predict_btb;
     wire fetch_sequential = !take_irq && !resolved_redirect && (recover_q || !predict_btb);
-    assign imem_addr =
-        ({{(XLEN-3){1'b0}}, 2'b10} & {(XLEN-1){take_irq}}) |
-        (resolved_target & {(XLEN-1){resolved_redirect}}) |
-        (btb_target & {(XLEN-1){fetch_predicted}}) |
-        (sequential_fetch_pc & {(XLEN-1){fetch_sequential}});
+    generate
+        if (LOCAL_ADDR_BITS != 0) begin : g_local_fetch
+            // Resolve other addresses in parallel with the BTB lookup. Its
+            // late tag match selects between two complete SRAM addresses.
+            wire [XLEN-2:0] unpredicted_pc = take_irq ? {{(XLEN-3){1'b0}}, 2'b10} :
+                resolved_redirect ? resolved_target : sequential_fetch_pc;
+            assign imem_addr = fetch_predicted ? btb_target : unpredicted_pc;
+        end else begin : g_compact_fetch
+            assign imem_addr =
+                ({{(XLEN-3){1'b0}}, 2'b10} & {(XLEN-1){take_irq}}) |
+                (resolved_target & {(XLEN-1){resolved_redirect}}) |
+                (btb_target & {(XLEN-1){fetch_predicted}}) |
+                (sequential_fetch_pc & {(XLEN-1){fetch_sequential}});
+        end
+    endgenerate
     // Classify candidates before selection to keep the wide region decode
     // off the selected fetch-address path.
     wire target_local =
@@ -1323,7 +1442,13 @@ module riscc_cached_cache #(
     reg [ADDR_BITS-1:0] req_addr_q;
     reg [CPU_BITS-1:0] req_wdata_q;
     reg [3:0] req_sel_q;
-    reg req_we_q, req_cacheable_q, req_local_q;
+    reg req_we_q, req_cacheable_q;
+    // Register small parts of the local-region test so its wide reduction
+    // does not extend the CPU address path. The final reduction uses the
+    // retained request, with the same response timing as the other controls.
+    localparam integer LOCAL_GROUPS = (ADDR_BITS - LOCAL_WORD_BITS + 3) / 4;
+    reg [LOCAL_GROUPS-1:0] local_nonzero_q;
+    wire req_local_q = LOCAL_WORD_BITS != 0 && !(|local_nonzero_q);
     reg [LINE_WORD_BITS-1:0] refill_beat_q;
     reg pending_q, refill_invalidated_q;
     // Writes reside in the backing pipeline; retain ownership until drained.
@@ -1435,6 +1560,17 @@ module riscc_cached_cache #(
         for (tag_bit = 0; tag_bit < TAG_BITS; tag_bit = tag_bit + 1) begin : g_tag
             assign req_tag[tag_bit] = (READ_ONLY == 0 && tag_bit+9 == UNCACHED_BIT) ?
                 1'b0 : req_addr_q[tag_bit+9];
+        end
+    endgenerate
+
+    genvar local_group;
+    generate
+        for (local_group = 0; local_group < LOCAL_GROUPS; local_group = local_group + 1) begin : g_local_region
+            localparam integer LOW_BIT = LOCAL_WORD_BITS + 4*local_group;
+            localparam integer BITS = ADDR_BITS - LOW_BIT < 4 ? ADDR_BITS - LOW_BIT : 4;
+            always @(posedge clk)
+                if (!rst && !c_stall)
+                    local_nonzero_q[local_group] <= |c_addr[LOW_BIT +: BITS];
         end
     endgenerate
 
@@ -1569,7 +1705,6 @@ module riscc_cached_cache #(
             if (!c_stall) begin
                 req_addr_q <= c_addr;
                 req_cacheable_q <= c_in_region && (read_only || !c_addr[UNCACHED_BIT]);
-                req_local_q <= LOCAL_WORD_BITS != 0 && (c_addr >> LOCAL_WORD_BITS) == 0;
                 req_wdata_q <= c_wdata;
                 req_sel_q <= c_sel;
                 req_we_q <= c_we;

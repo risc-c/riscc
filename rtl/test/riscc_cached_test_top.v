@@ -12,6 +12,8 @@
 
 module riscc_cached_test_top #(
     parameter integer XLEN = 32,
+    parameter integer MULH = 0,
+    parameter integer VSH = 0,
     // The C++ fixture maps MMIO in byte addresses with bit 15 set on both
     // RC16 and RC32 configurations.
     parameter integer DCACHE_UNCACHED_BIT = 15
@@ -41,7 +43,7 @@ module riscc_cached_test_top #(
     wire        back_ack;
 
     riscc_cached #(
-        .XLEN(XLEN),
+        .XLEN(XLEN), .MULH(MULH), .VSH(VSH),
         .DCACHE_UNCACHED_BIT(DCACHE_UNCACHED_BIT)
     ) cached (
         .clk(clk),

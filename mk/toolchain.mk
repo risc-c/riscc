@@ -46,11 +46,14 @@ LLVM_LIT := $(LLVM_BIN)/llvm-lit
 LLVM_TESTS := \
 	external/llvm-project/llvm/test/MC/RISCC \
 	external/llvm-project/llvm/test/CodeGen/RISCC \
+	external/llvm-project/llvm/test/Transforms/InstCombine/load-constant-array-range.ll \
+	external/llvm-project/llvm/test/Transforms/InstSimplify/load-splat-array.ll \
 	external/llvm-project/clang/test/CodeGen/RISCC \
 	external/llvm-project/clang/test/Sema/RISCC \
 	external/llvm-project/clang/test/Driver/riscc-toolchain.c \
 	external/llvm-project/clang/test/Preprocessor/init-riscc.c \
 	external/llvm-project/clang/test/Modules/riscc-target-features.m \
+	external/llvm-project/clang/test/Modules/riscc-mulhu-feature.m \
 	$(wildcard external/llvm-project/lld/test/ELF/riscc-*)
 RISCC_CLANG := $(LLVM_BIN)/clang
 RISCC_AR := $(LLVM_BIN)/llvm-ar
@@ -86,7 +89,7 @@ check-llvm-riscc: llvm-riscc-configure
 	$(CMAKE) --build $(LLVM_BUILD) \
 	  --target $(LLVM_TOOLS) $(LLVM_LIT_TOOLS) \
 	  --parallel $(RISCC_BUILD_JOBS)
-	$(LLVM_LIT) $(LIT_ARGS) $(LLVM_TESTS)
+	$(LLVM_LIT) -j $(RISCC_BUILD_JOBS) $(LIT_ARGS) $(LLVM_TESTS)
 
 # Artifacts depend on the individual tools, which are provided by llvm-riscc.
 # Aggregate targets build LLVM once before starting profile sub-makes; suppress

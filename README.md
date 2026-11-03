@@ -11,10 +11,11 @@ RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU,
 using just 94 ECP5 LUT4 sites plus one memory block. Even a 32-bit RISC-C core
 with interrupts and preemptive RTOS support uses only 172 LUT4 sites.
 
-The pipelined 32-bit core uses a single-issue, in-order design and runs at
-200 MHz on Agilex 3. With local SRAM and speed-optimized libraries, RTL
-benchmarks measure [1.388–1.410 DMIPS/MHz](doc/HARDWARE.md#rc32-benchmark-throughput),
-depending on the branch predictor configuration.
+The pipelined 32-bit core uses a single-issue, in-order design with a post-fit
+Fmax of 205.00 MHz on Agilex 3. With local SRAM, RTL benchmarks measure
+1.410 DMIPS/MHz. See the
+[benchmark comparison](doc/HARDWARE.md#benchmark-performance-per-mhz) for
+detailed results.
 
 This repository contains the ISA and C application binary interface (ABI)
 specifications, a C/C++ compiler based on LLVM/Clang, an assembler, an
@@ -31,40 +32,35 @@ board.
 
 ## Comparison with other cores
 
-### Benchmark binary size
+### Performance summary
 
-Dhrystone 2.1 and CoreMark are built for each architecture with the same
-LLVM/Clang 23.1.0 compiler and C library sources, using hardware multiplication
-and software division. CoreMark uses application LTO on every target; Dhrystone
-uses separate compilation. Bytes include startup, reporting and runtime,
-excluding `.bss`.
+Higher is better; Embench is normalized to Cortex-M4. See
+[test configurations, build options and detailed results](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
-| ISA | Dhrystone `-O2` | Dhrystone `-Os` | CoreMark `-O2 -flto` | CoreMark `-Os -flto` |
-|---|---:|---:|---:|---:|
-| RISC-C, RC32 | 2,009 | 1,764 | 10,576 | 7,508 |
-| RISC-V, RV32IC + multiply | 2,260 | 2,196 | 11,072 | 8,124 |
-| Arm Thumb-2 | 2,435 | 1,943 | 24,592–24,640 | 7,460–7,476 |
+| Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz |
+|---|---|---:|---:|---:|
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.410 | 2.9927 | 0.979 |
+| RISC-C RC32 Full /32 | Direct SRAM | 0.431 | 0.8342 | 0.221 |
+| VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — |
+| VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 |
+| PicoRV32 | Uncached | 0.305 | — | 0.290 |
+| Arm Cortex-M4 | Reference platform | 1.25 | 3.54 | 1.000 reference |
 
-### Benchmark performance
+RC32 Cached uses `MULH=1, VSH=0`. Both RISC-C CoreMark scores use the
+[documented tuned `-O3` build](doc/PROGRAMMING.md#coremark).
+`—` means no verified result.
 
-Reported scores use each core's own compiler, runtime and hardware
-settings, not the common builds above. The RISC-V scores use hardware division;
-RC32 uses software division.
+### Binary-size summary
 
-| Architecture | Core | DMIPS/MHz | CoreMark/MHz |
-|---|---|---:|---:|
-| RISC-C | [RC32 pipeline, direct SRAM](doc/HARDWARE.md#coremark) | 1.410 | 2.8033 / 2.9934† |
-| RISC-V | [VexRiscv full max perf, dynamic prediction](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | 1.38 | 2.57 |
-| RISC-V | [VexRiscv full, no caches](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | 1.21 | 2.30 |
-| RISC-V | [PicoRV32](https://github.com/YosysHQ/picorv32#cycles-per-instruction-performance) | 0.305 / 0.516 | — |
-| Arm Thumb-2 | Cortex-M3 | [1.25](https://community.arm.com/cfs-file/__key/telligent-evolution-components-attachments/01-2057-00-00-00-01-28-35/Cortex_2D00_M-for-Beginners-_2D00_-2017_5F00_EN_5F00_v2.pdf#page=20) | [3.45](https://documentation-service.arm.com/static/655e085f2c8b3557fee7048f) |
-| Arm Thumb-2 | Cortex-M4 | [1.25](https://community.arm.com/cfs-file/__key/telligent-evolution-components-attachments/01-2057-00-00-00-01-28-35/Cortex_2D00_M-for-Beginners-_2D00_-2017_5F00_EN_5F00_v2.pdf#page=20) | [3.54](https://documentation-service.arm.com/static/655e085f2c8b3557fee7048f) |
+Complete image bytes at `-Os`; Embench is the geometric mean of 19 images.
+See [build settings and per-workload sizes](doc/HARDWARE.md#benchmark-binary-size).
 
-† RC32 CoreMark: ordinary `-O3` / `-O3` with five optional LLVM tuning flags,
-measured in RTL simulation with a 32-entry BTB.
-`—` means no score is quoted for that configuration. PicoRV32 values use
-normal / look-ahead memory. See the
-[configurations and measurement details](doc/HARDWARE.md#comparison-with-other-cores).
+| Core / ISA build | Dhrystone | CoreMark | Embench |
+|---|---:|---:|---:|
+| RISC-C RC32 + MULHU | 1,764 | 7,232 | 5,174 |
+| RISC-C RC32 Full /32 | 1,764 | 7,224 | 5,293 |
+| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,196 | 7,840 | 5,230 |
+| Arm Cortex-M4 | 1,943 | 7,172 | 4,983 |
 
 ### FPGA size and clock comparison
 
@@ -75,14 +71,14 @@ across families.
 |---|---|---:|---:|
 | RISC-C RC16 Nano (with RF) | Agilex 3 | 78.9 ALMs | 291.80 |
 | RISC-C RC32 Min /1 (with RF) | Agilex 3 | 121.3 ALMs | 301.66 |
-| RISC-C RC32 Cached (with RF) | Agilex 3 | 885.6 ALMs | 218.53 |
+| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 251.2 ALMs | 213.77 |
+| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 842.9 ALMs | 205.00 |
 | RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
-| RISC-V [VexRiscv full](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
-| RISC-V [VexRiscv full](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |
+| RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
+| RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |
 | RISC-V [PicoRV32 large](https://github.com/YosysHQ/picorv32#evaluation-timing-and-utilization-on-xilinx-7-series-fpgas) | Kintex-7 | 2,019 LUTs | — |
 
-All RISC-C area figures include the register file (RF); SERV's excludes it.
-`—` means no comparable Fmax is listed. See
+Area includes the register file (RF) unless noted. See
 [FPGA comparison details](doc/HARDWARE.md#fpga-size-and-clock-comparison).
 
 ## Getting started
@@ -236,6 +232,8 @@ make -j16 test-all
 | `make -j16 test-compiler` | Builds LLVM/Clang when needed, then tests the compiler, C library, thread-local storage (TLS), interrupt requests (IRQs), ISS, and board RTL. |
 | `make -j16 all` | Runs `test-all`, then the architecture benchmarks; it does not require Quartus. |
 | `make -j16 coremark` | Runs RC32 CoreMark CRC checks and RTL cycle measurements with direct SRAM and caches. |
+| `make -j16 embench` | Runs all 19 Embench workloads on RC32 with upstream verification, binary sizes and throughput relative to Cortex-M4. |
+| `make -j16 embench-size` | Builds and verifies the common-compiler Embench binary-size comparison for RC32, RISC-V and Arm. |
 | `make -j16 fuzz-all` | Longer randomized ISS-versus-RTL differential fuzzing. |
 | `make -j16 tables-lattice` | Tunes and regenerates ECP5 area/Fmax tables and benchmarks without Quartus. |
 | `make -j16 QUARTUS_SH=/path/to/quartus_sh tables` | Regenerates area, maximum clock frequency (Fmax), and benchmark measurement tables for all FPGA families; substantially slower and requires Quartus Pro for Agilex 3. |

@@ -17,10 +17,10 @@ module riscc_video_parallel (
     input  wire pix_clk,
     input  wire rst,
     output wire vblank,
-    output wire hdmi_hs,
-    output wire hdmi_vs,
-    output wire hdmi_de,
-    output wire [23:0] hdmi_rgb
+    output reg hdmi_hs,
+    output reg hdmi_vs,
+    output reg hdmi_de,
+    output reg [23:0] hdmi_rgb
 );
     localparam [11:0] H_TOTAL = 12'd1650;
     localparam [11:0] H_SYNC = 12'd40;
@@ -157,10 +157,21 @@ module riscc_video_parallel (
         end
     end
 
-    assign hdmi_hs = hsync_d;
-    assign hdmi_vs = vsync_d;
-    assign hdmi_de = active_d;
-    assign hdmi_rgb = active_d && valid_d ? palette_rgb : 24'h000000;
+    // Register RGB after the palette RAM and blanking mux so neither lies
+    // on the pin timing path. Delay sync and data enable by the same clock.
+    always @(posedge pix_clk) begin
+        if (rst) begin
+            hdmi_hs <= 1;
+            hdmi_vs <= 1;
+            hdmi_de <= 0;
+            hdmi_rgb <= 0;
+        end else begin
+            hdmi_hs <= hsync_d;
+            hdmi_vs <= vsync_d;
+            hdmi_de <= active_d;
+            hdmi_rgb <= active_d && valid_d ? palette_rgb : 24'h000000;
+        end
+    end
 endmodule
 
 `default_nettype wire

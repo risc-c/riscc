@@ -82,6 +82,14 @@ void *memcpy(void *restrict destination, const void *restrict source,
         }
         riscc_word_t *out_words = (riscc_word_t *)out;
         const riscc_word_t *in_words = (const riscc_word_t *)in;
+#if defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        while (count >= 2 * RISCC_WORD_SIZE)
+        {
+            *out_words++ = *in_words++;
+            *out_words++ = *in_words++;
+            count -= 2 * RISCC_WORD_SIZE;
+        }
+#endif
         while (count >= RISCC_WORD_SIZE)
         {
             *out_words++ = *in_words++;
@@ -174,11 +182,19 @@ void *memset(void *destination, int value, size_t count)
         riscc_word_t *out_words = (riscc_word_t *)out;
         riscc_word_t fill = (riscc_word_t)(unsigned char)value *
             RISCC_WORD_ONES;
-        do
+#if defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        while (count >= 2 * RISCC_WORD_SIZE)
+        {
+            *out_words++ = fill;
+            *out_words++ = fill;
+            count -= 2 * RISCC_WORD_SIZE;
+        }
+#endif
+        while (count >= RISCC_WORD_SIZE)
         {
             *out_words++ = fill;
             count -= RISCC_WORD_SIZE;
-        } while (count >= RISCC_WORD_SIZE);
+        }
         out = (unsigned char *)out_words;
     }
 #endif

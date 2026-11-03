@@ -125,10 +125,33 @@ The compiler defines one of `__RISCC_NANO__`, `__RISCC_MIN__`,
 `__RISCC_SYS__`, or `__RISCC_FULL__`. RC32 additionally defines
 `__RISCC_RC32__`.
 
-Full has an optional multiply/divide extension selected with
-`RISCC_TARGET_FEATURES=mdu` or `-mmdu`. The full-width RTL supports the
-extension on both RC16 and RC32 with `PROFILE=2, MDU=2`; see the
+Full supports independent unsigned high-product multiplication with
+`RISCC_TARGET_FEATURES=mulhu` or Clang's `-mmulhu`. It defines
+`__RISCC_MULHU__` and leaves division in software. `-mno-mulhu` disables it.
+The combined `RISCC_TARGET_FEATURES=mdu` / `-mmdu` option also enables
+hardware unsigned division and defines `__RISCC_MDU__` and `__RISCC_DIVU__`.
+Disabling MULHU disables the dependent MDU option; `-mno-mdu` can leave an
+explicitly enabled MULHU option active.
+
+Both RC16 and RC32 support MULHU in the Wide core with `PROFILE=2, MDU=1`
+and the Cached core with `MULH=1`. Wide `MDU=2` adds division; see the
 [hardware options](HARDWARE.md#parameterized-full-width-core).
+Application and runtime must use the same feature selection. Make keeps
+feature runtimes in separate directories, such as
+`build/firmware/rc32/full-mulhu-O2`. The ISS accepts `--mulhu` independently
+of `--mdu`:
+
+```sh
+make -j16 RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mulhu \
+  RISCC_LIB_OPT=-O2 firmware
+build/tools/riscc_sim application.bin --rc32-full --mulhu
+```
+
+Cached's optional [VSH extension](HARDWARE.md#cached-core-with-internal-caches)
+is independent of MULHU and disabled by default. The compiler does not yet
+select VSH instructions; assembly must emit their Appendix E encodings
+directly. The C++ ISS accepts `--vsh` with a Full profile.
+
 RC32X remains unsupported and `-mrc32x` is intentionally rejected.
 
 ### Pipeline scheduling
@@ -136,10 +159,10 @@ RC32X remains unsupported and `-mrc32x` is intentionally rejected.
 Min, Sys, and Full share a scheduling model tuned for Cached with local SRAM
 or cache hits. ALU results can feed the next instruction, including a branch;
 loads need one independent instruction between the load and its consumer to
-avoid a bubble. Hardware multiply occupies Execute for three clocks. The IR
-optimizer uses the same multiply cost and aligned integer-load latency, keeping
-code-size costs separate. Nano has no pipeline scheduling model; other core
-implementations can execute the same ISA with different timings.
+avoid a bubble. Low-word multiply occupies Execute for three clocks; paired
+MULHU takes four. The IR optimizer uses the same multiply cost and aligned
+integer-load latency, keeping code-size costs separate. Nano has no pipeline
+scheduling model. Other cores can execute the same ISA with different timings.
 
 Scheduling applies to compiled applications and libraries, not hand-written
 assembly. Rebuild libraries when changing compiler scheduling. Cache misses,
@@ -173,16 +196,62 @@ The supplied flags use one section per function or data item and link with
 
 Nano and Min default to `-Oz`; Sys and Full default to `-Os`. Append `-O2`
 for speed-oriented application builds. Runtime C libraries default to `-Oz`.
-RC16 and RC32 variable shifts use compact loops at `-Os`/`-Oz`; speed builds
-share unrolled helpers, linked only for the shift directions used. Counts
-proven to be at most three use short inline loops on both widths.
-The optimizer costs helper-backed native shifts, multiplication and division
-as calls, with a separate estimate of call-site bytes for size decisions.
+RC32 Full uses compact two-bit helpers for general variable shifts at
+`-Os`/`-Oz`; RC16 Full lowers them to inline loops. Speed builds on both
+widths share unrolled helpers, linked only for the shift directions used.
+Proven-small counts use inline loops: up to seven in speed builds, fifteen
+at `-Os`, and three at `-Oz`.
+On non-Nano cores, bounded single-bit masks and bit extraction within a byte
+can instead use shared eight-byte lookup tables at `-O2`/`-Os`; unused tables
+are discarded. Short count ranges retain inline shifts.
+Non-Nano variable rotations use a single funnel-shift helper, with compact
+loops for size and computed entry points for speed. The compiler also
+recognizes rotations embedded in additions.
+RC32 Full rotations handle the sixteen-bit component with wide
+immediate shifts before entering the remaining zero-to-fifteen-bit sequence.
+This favors the Cached pipeline, whose wide immediate shifts take one clock;
+Fast executes them iteratively.
+For 64-bit shifts, Full speed runtimes move whole limbs or bytes before the
+remaining bit shifts. RC32 Full speed runtimes use the native multiply to
+form 64-bit products from smaller partial products.
+Full recognizes signed and unsigned native-width operands of a widening
+multiply. Its helpers pass both inputs in registers and use four halfword
+products, for both RC16 16×16→32 and RC32 32×32→64 results. Squares use a
+one-argument helper with three halfword products and no callee-saved registers.
+Speed builds expose constant partial products to LLVM so it can fold constant
+limbs and remove unused result bits; size builds retain shared helpers.
+When LLVM proves the second operand cannot be 0, 1, 2 or 3, the helper skips its
+small-multiplier dispatch. Both entries share the arithmetic body, and the
+linker discards unused dispatch code.
+Multiplication by a native-word power of two plus or minus one uses shifts
+and additions or subtractions. General wide operands keep the full-width
+helper. With `-mmulhu`, native widening products use hardware high-half
+multiplication, including signed products with sign correction.
+LLVM derives integer ranges from element-aligned loads of small immutable
+arrays, allowing redundant masks and range checks to disappear. Identical
+array elements can also fold to a constant.
+
+With `-mmulhu`, native constant division uses reciprocal high products at
+both speed and size optimization levels. A quotient/remainder pair shares
+the quotient and computes the remainder with a multiply/subtract sequence.
+Without MULHU, RC32 Full speed builds use halfword products for constant
+division; size builds share the division runtime, keeping powers of two inline.
+Native division and remainder of the same operands share one helper that
+returns both results in registers, avoiding a temporary stack remainder.
+The optimizer costs helper-backed native shifts, rotations, multiplication
+and division as calls, with a separate estimate of call-site bytes for size
+decisions. Constant rotations and funnel shifts are costed as their lowered
+instruction sequences.
+Constant widening multiplies are costed as their partial-product expansion
+when deciding whether to inline or unroll code.
 Conditional operations can consequently remain conditional instead of becoming
 unconditional helper calls. Hardware instructions and constant-operand
 arithmetic retain their separate cost models.
 Applications allow standard-library optimizations, including inlining short
 copies; the library implementations themselves disable builtins.
+Math routines expose short limb-shift loops to the optimizer while retaining
+shared fallbacks. Nano uses its assembly implementations because it lacks
+funnel shifts.
 
 ### Optimization and code size
 
@@ -445,6 +514,103 @@ extra entry-transfer overhead. Computed-shift selection follows the calling
 function's speed or size optimization setting.
 Board demo targets retain their separate compact runtime.
 
+### Benchmark comparison builds
+
+The [comparison tables](HARDWARE.md#comparison-with-other-cores) distinguish
+core-specific performance builds from common-compiler size builds. Size builds
+use LLVM/Clang 23.1.0, matching application/library optimization, hardware
+multiplication and software division. CoreMark uses application-only LTO;
+Dhrystone and Embench use separate compilation. Dhrystone disables procedure
+inlining. RC32 uses its own integer runtime; RISC-V and Arm use
+compiler-rt helpers. RISC-V targets `rv32ic_zmmul` with `ilp32`; Arm targets
+Cortex-M4 with `-mthumb -mfloat-abi=soft -mhwdiv=none`.
+
+The RC32 comparison targets enable `RISCC_BENCHMARK_FEATURES=mulhu` by
+default, selecting `-mmulhu` and Cached `MULH=1, VSH=0`. General division
+and variable shifts use software. Set `RISCC_BENCHMARK_FEATURES=` to measure
+the base Full ISA; this also selects the matching runtime and RTL fixture.
+The underlying `*-build32`, `*-iss32` and `*-rtl32` targets instead take the
+explicit `RISCC_TARGET_FEATURES` selection.
+
+CoreMark and Embench track application and linker flags to rebuild changed
+images. Runtime directories distinguish feature and optimization settings;
+custom runtime flags require a separate `RISCC_FIRMWARE_BUILD` directory.
+Their Cached RTL reports validate and record `MULH` and `VSH`; the comparison
+runners require VSH to be disabled.
+
+Run the Dhrystone comparison with `make -j16 dhrystone`; it uses `-O2`,
+separate translation units with inlining disabled, and the Cached core's
+direct SRAM path with a 32-entry BTB. Set `DHRYSTONE_OPT=-Os` for its size build.
+
+Sizes include the complete flat image, including startup, constants, reporting
+and required runtime, but exclude `.bss` and ELF metadata. The CoreMark size
+builds use 100 iterations and identical compiler-description strings across
+architectures. Embench sizes are geometric means over its 19 workload images.
+
+### Embench
+
+The RC32 Full port runs all 19 workloads from
+[Embench IoT `2.0rc2`](https://github.com/embench/embench-iot/tree/0be80d44227d73c732a0de596d6b00b59fdf805e).
+The exact revision, archive checksum and individual file checksums are pinned
+in `external/embench/UPSTREAM.json`. The fetcher preserves local changes and
+rejects modified upstream files. Downloaded sources, including upstream license
+notices and `COPYING`, stay in `external/embench/`; the archive cache is under
+`build/downloads/`. `make embench-fetch` prepares an offline build.
+
+```sh
+make -j16 embench-build
+make -j16 embench-iss
+make -j16 embench
+make -j16 EMBENCH_OPT=-Os embench
+make -j16 EMBENCH_SELECTED='crc32 nettle-aes' embench
+```
+
+These targets are separate from the default test matrix. Application and runtime
+use `EMBENCH_OPT` (`-O2` by default), hardware multiplication and software
+division. `embench-iss` checks correctness; `embench` measures the RC32 pipeline
+with direct SRAM and with 2 KiB instruction/data caches. Both use the existing
+CoreMark simulation fixture: a 32-entry BTB, synchronous block register file,
+64 KiB unified backing SRAM and one-clock native-width memory responses.
+
+The unchanged upstream harness initializes each workload, runs cache warm-up,
+times `benchmark()`, then calls `verify_benchmark()`. The port reports cycles
+only for that timed interval and signals verification failures to the simulator.
+`EMBENCH_SCALE=1` sets upstream `GLOBAL_SCALE_FACTOR`; each workload retains
+its own upstream local scale factor. `EMBENCH_WARMUP=1` sets `WARMUP_HEAT`.
+Increase `EMBENCH_MAX_CYCLES`, `EMBENCH_MAX_INSNS` and `EMBENCH_TIMEOUT` for
+longer runs. RTL results report throughput per MHz relative to the pinned
+Cortex-M4 reference (1.000×), including a geometric mean across the selected
+workloads. The reference uses GCC 14.1 `-O2`, newlib 4.3.0, a 16 MHz Cortex-M4
+and global scale 16, with the FPU disabled. For each workload, relative
+throughput is `baseline_ms * 1000 * scale / measured_clocks`; the suite score
+is the geometric mean. These are short simulation measurements. ISS timing
+is not reported.
+
+Binaries, per-workload logs and JSON reports live under
+`build/embench/rc32/<optimization>/scale<scale>-warm<warmup>/`.
+Reports record the selected workloads, source revision and hashes, compiler
+version, build flags, ELF section sizes, binary hashes, relative throughput
+and raw RTL timing for reproducibility.
+See [benchmark comparisons](HARDWARE.md#benchmark-performance-per-mhz) and
+[memory configuration](HARDWARE.md#benchmark-memory-configuration).
+
+For the common-compiler binary-size comparison, install Unicorn 2.1.4 or
+point `EMBENCH_UNICORN_PATH` at an existing installation:
+
+```sh
+python3 -m pip install --target build/embench/python unicorn==2.1.4
+make -j16 embench-size
+```
+
+This target enables the Arm and RISC-V backends in the existing LLVM build,
+then builds all 19 workloads for RC32, RV32IC+Zmmul and Cortex-M4 at `-O2`
+and `-Os`, without LTO. All use the project C library, hardware multiplication
+and software division. RC32 runs in the ISS; Arm and RISC-V run in Unicorn
+to check the upstream verification result. Unicorn supplies no performance
+measurements. Binaries, logs and `results.json` live under
+`build/embench/size-comparison/`.
+See the [binary-size comparison](HARDWARE.md#benchmark-binary-size).
+
 ### CoreMark
 
 The RC32 Full bare-metal port uses unchanged upstream CoreMark sources pinned
@@ -493,8 +659,8 @@ make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
 Plain `-O3` needs no extra tuning options. For higher throughput with a larger
 image, the optional recipe below increases inlining, enables loop flattening,
 and adjusts register allocation, copy coalescing and tail duplication.
-Use separate application and runtime build directories when
-changing flags, since Make does not track command-line changes:
+Use separate build directories to retain both ordinary and tuned results
+and avoid reusing runtime objects compiled with different custom flags:
 
 ```sh
 make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
@@ -521,19 +687,22 @@ at ordinary `-Os`:
 make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \
   COREMARK_BUILD=build/coremark/rc32/Os-app-lto \
   RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-Os-no-lto \
-  RISCC_LDFLAGS='-Wl,--gc-sections -Wl,--threads=1 -flto -Wl,--mllvm=-mattr=+rc32' coremark
+  RISCC_LDFLAGS='-Wl,--gc-sections -Wl,--threads=1 -flto -Wl,--mllvm=-mattr=+rc32,+mulhu' coremark
 ```
 
-The explicit linker target feature keeps LTO code generation in RC32 mode.
+The explicit linker target features keep LTO code generation in RC32 mode
+with MULHU enabled.
 This recipe leaves runtime libraries outside LTO. Including the C runtime in
 LTO also passes CoreMark validation and reduces the measured `-Os` image
-further; see the [binary-size comparison](HARDWARE.md#comparison-with-other-cores).
+further. The [binary-size comparison](HARDWARE.md#benchmark-binary-size)
+uses application-only LTO consistently across architectures.
 
 The simulation port reads a 64-bit cycle counter through uncached MMIO:
 reading `0xffffffe0` snapshots the counter and returns its low half;
 `0xffffffe4` returns the same snapshot's high half. These fixture registers
 are not ISA extensions or board peripherals. See the
-[CoreMark measurements](HARDWARE.md#coremark).
+[benchmark comparison](HARDWARE.md#benchmark-performance-per-mhz) and
+[memory configuration](HARDWARE.md#benchmark-memory-configuration).
 
 ### C library headers
 

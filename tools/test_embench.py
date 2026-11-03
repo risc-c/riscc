@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Tests for Embench result parsing and runner validation."""
+import argparse
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import run_embench
+from compare_embench_size import feature_metadata
+from run_coremark import FULL32_CONFIG
+
+
+def rtl_output(
+    *,
+    cached=0,
+    high=0,
+    low=123,
+    scale=10,
+    warmup=2,
+    status=0,
+    done_cycles=500,
+    mulhu=0,
+    vsh=0,
+):
+    return (
+        f"COREMARK_CONFIG cached={cached} btb_entries=32\n"
+        f"COREMARK_FEATURES mulhu={mulhu} vsh={vsh}\n"
+        f"COREMARK_DONE cached={cached} cycles={done_cycles}\n"
+        f"RISCC_EMBENCH ticks_hi={high} ticks_lo={low} scale={scale} "
+        f"warmup={warmup} status={status}\n"
+    )
+
+
+def full32_output(*, high=0, low=123, scale=10, warmup=2, status=0,
+                  done_cycles=500):
+    return (
+        f"{FULL32_CONFIG}\n"
+        f"RISCC_EMBENCH ticks_hi={high} ticks_lo={low} scale={scale} "
+        f"warmup={warmup} status={status}\n"
+        f"BENCHMARK_DONE core=rc32-full32 cycles={done_cycles} result=0x600d\n"
+    )
+
+
+class EmbenchParserTests(unittest.TestCase):
+    def test_feature_metadata_ordered_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.txt"
+            config.write_text("--target=riscc-none-elf -mrc32 -mmulhu -O2\n")
+            flags, features, states = feature_metadata(config)
+            self.assertIn("-mmulhu", flags)
+            self.assertEqual(features, ["mulhu"])
+            self.assertEqual(states, {"mulhu": True, "mdu": False})
+
+            config.write_text("--target=riscc-none-elf -mrc32 -mmdu -mno-mdu -O2\n")
+            _, features, states = feature_metadata(config)
+            self.assertEqual(features, [])
+            self.assertEqual(states, {"mulhu": False, "mdu": False})
+
+            config.write_text("-mmdu -mmulhu -mno-mdu\n")
+            _, features, states = feature_metadata(config)
+            self.assertEqual(features, ["mulhu"])
+            self.assertEqual(states, {"mulhu": True, "mdu": False})
+
+            config.write_text("-mmdu -mno-mulhu -mmulhu\n")
+            _, features, states = feature_metadata(config)
+            self.assertEqual(features, ["mdu", "mulhu"])
+            self.assertEqual(states, {"mulhu": True, "mdu": True})
+
+            config.write_text("--target=riscc-none-elf -mrc32 -mmdu -mno-mulhu -O2\n")
+            _, features, states = feature_metadata(config)
+            self.assertEqual(features, [])
+            self.assertEqual(states, {"mulhu": False, "mdu": False})
+
+            config.write_text("--target=riscc-none-elf -mrc32 -O2\n")
+            _, features, states = feature_metadata(config)
+            self.assertEqual(features, [])
+            self.assertEqual(states, {"mulhu": False, "mdu": False})
+
+    def test_reference_normalization_and_scaling(self):
+        # A four-second reference run at 16 MHz and scale 16 costs four
+        # million cycles at scale 1. Scaling repetitions must cancel out.
+        self.assertEqual(run_embench.relative_throughput(4000, 4_000_000, 1), 1)
+        self.assertEqual(run_embench.relative_throughput(4000, 8_000_000, 2), 1)
+        self.assertEqual(run_embench.relative_throughput(4000, 2_000_000, 1), 2)
+        self.assertEqual(run_embench.relative_throughput(4000, 8_000_000, 1), 0.5)
+
+    def test_invalid_normalization_rejected(self):
+        for values in ((0, 100, 1), (4000, 0, 1), (4000, 100, 0)):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                run_embench.relative_throughput(*values)
+
+    def test_valid_rtl_result(self):
+        result = run_embench.parse_rtl_output(rtl_output(), "crc32", 10, 2, False)
+        self.assertEqual(result["timed_cycles"], 123)
+        self.assertEqual(result["btb_entries"], 32)
+
+    def test_valid_full32_result(self):
+        result = run_embench.parse_rtl_output(
+            full32_output(), "crc32", 10, 2, False, False, "full32", 2**64 - 1
+        )
+        self.assertEqual(result["timed_cycles"], 123)
+        self.assertEqual(result["btb_entries"], 0)
+        self.assertEqual(result["memory_data_bits"], 16)
+        self.assertEqual(result["core_variant"], "Full32")
+        self.assertEqual(result["target_features"], [])
+
+    def test_full32_envelope_rejects_malformed_completion(self):
+        base = full32_output()
+        cases = (
+            base.replace("mdu=0", "mdu=1"),
+            base.replace("BENCHMARK_DONE", "OTHER_DONE"),
+            base + "BENCHMARK_DONE core=rc32-full32 cycles=500 result=0x600d\n",
+            base.replace("result=0x600d", "result=0xbad0"),
+            base.replace("status=0", "status=1"),
+        )
+        for text in cases:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                run_embench.parse_rtl_output(
+                    text, "crc32", 10, 2, False, False, "full32", 0
+                )
+
+    def test_full32_feature_mismatch_and_high_counter(self):
+        text = (
+            "COREMARK_FEATURES mulhu=1\n" + full32_output(
+                high=1, low=10, done_cycles=2**32 + 500
+            )
+        )
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                text, "crc32", 10, 2, False, False, "full32", 0
+            )
+        result = run_embench.parse_rtl_output(
+            full32_output(high=1, low=10, done_cycles=2**32 + 500),
+            "crc32", 10, 2, False, False, "full32", 0,
+        )
+        self.assertEqual(result["timed_cycles"], 2**32 + 10)
+
+    def test_comparison_feature_metadata(self):
+        for mulhu in (False, True):
+            result = run_embench.parse_rtl_output(
+                rtl_output(mulhu=int(mulhu)), "crc32", 10, 2, False, mulhu
+            )
+            self.assertEqual(result["target_features"], ["mulhu"] if mulhu else [])
+            self.assertEqual(result["rtl_parameters"], {"MULH": int(mulhu), "VSH": 0})
+            for invalid in (
+                rtl_output(mulhu=int(not mulhu)),
+                rtl_output(mulhu=2), rtl_output(mulhu=int(mulhu), vsh=1),
+                rtl_output(mulhu=int(mulhu)).replace(" vsh=0", ""),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    run_embench.parse_rtl_output(invalid, "crc32", 10, 2, False, mulhu)
+
+    def test_bad_status_rejected(self):
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                rtl_output(status=1), "crc32", 10, 2, False
+            )
+
+    def test_bad_config_rejected(self):
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                rtl_output(cached=1), "crc32", 10, 2, False
+            )
+
+    def test_bad_terminal_rejected(self):
+        output = rtl_output().replace("COREMARK_DONE cached=0 cycles=500\n", "")
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(output, "crc32", 10, 2, False)
+
+    def test_incoherent_timing_rejected(self):
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                rtl_output(low=501), "crc32", 10, 2, False
+            )
+
+    def test_valid_high_counter_half(self):
+        result = run_embench.parse_rtl_output(
+            rtl_output(cached=1, high=1, low=10, done_cycles=2**32 + 500),
+            "crc32", 10, 2, True,
+        )
+        self.assertEqual(result["timed_cycles"], 2**32 + 10)
+
+    def test_scale_and_warmup_rejected(self):
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(rtl_output(scale=11), "crc32", 10, 2, False)
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(rtl_output(warmup=3), "crc32", 10, 2, False)
+
+    def test_zero_and_rollover_rejected(self):
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(rtl_output(low=0), "crc32", 10, 2, False)
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                rtl_output(high=2**32), "crc32", 10, 2, False
+            )
+
+    def test_duplicate_and_missing_summary_rejected(self):
+        output = rtl_output() + rtl_output()
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(output, "crc32", 10, 2, False)
+        output = rtl_output().replace("RISCC_EMBENCH", "OTHER")
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(output, "crc32", 10, 2, False)
+
+    def test_selection_validation(self):
+        manifest = {
+            "files": {
+                "src/crc32/crc_32.c": "x",
+                "src/edn/libedn.c": "x",
+                "support/main.c": "x",
+            }
+        }
+        run_embench.validate_benchmarks(["crc32", "edn"], manifest)
+        with self.assertRaises(ValueError):
+            run_embench.validate_benchmarks(["missing"], manifest)
+        with self.assertRaises(ValueError):
+            run_embench.validate_benchmarks(["crc32", "crc32"], manifest)
+
+
+class EmbenchMainTests(unittest.TestCase):
+    def test_failure_invalidates_stale_report(self):
+        with tempfile.TemporaryDirectory(prefix="embench-run-test-") as directory:
+            output = Path(directory) / "results.json"
+            output.write_text(json.dumps({"status": "PASS", "runs": ["old"]}))
+            args = [
+                "--build-dir", directory,
+                "--benchmarks", "crc32",
+                "--optimization=-O2",
+                "--library-optimization=-Oz",
+                "--cflags=-O2",
+                "--ldflags=-Wl,--gc-sections",
+                "--scale", "10",
+                "--warmup", "2",
+                "--iss", "/does/not/exist",
+                "--output", str(output),
+            ]
+            with patch.object(run_embench, "run", side_effect=ValueError("broken")):
+                self.assertEqual(run_embench.main(args), 1)
+            self.assertEqual(json.loads(output.read_text())["status"], "FAIL")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,9 +3,11 @@
 u32 __udivsi3(u32, u32);
 u32 __umodsi3(u32, u32);
 u32 __udivmodsi4(u32, u32, u32 *);
+u64 __riscc_udivmodsi(u32, u32);
 s32 __divsi3(s32, s32);
 s32 __modsi3(s32, s32);
 s32 __divmodsi4(s32, s32, s32 *);
+u64 __riscc_divmodsi(s32, s32);
 
 u64 __udivdi3(u64, u64);
 u64 __umoddi3(u64, u64);
@@ -131,9 +133,37 @@ static const struct division_case signed_cases[] =
     {0xdb97531fU, 0x13579bdfU, 0xffffffffU, 0xeeeeeefeU},
 };
 
+static __attribute__((noinline)) void native_unsigned_division_pair(
+    u32 numerator, u32 denominator, u32 *quotient, u32 *remainder)
+{
+    *quotient = numerator / denominator;
+    *remainder = numerator % denominator;
+}
+
+static __attribute__((noinline)) void native_signed_division_pair(
+    s32 numerator, s32 denominator, s32 *quotient, s32 *remainder)
+{
+    *quotient = numerator / denominator;
+    *remainder = numerator % denominator;
+}
+
 static __attribute__((noinline)) u16 check_unsigned(const struct division_case *test)
 {
     u32 remainder = 0x5a5a5a5aU;
+    u64 pair = __riscc_udivmodsi(test->numerator, test->denominator);
+
+    if ((u32)pair != test->quotient ||
+        (u32)(pair >> 32) != test->remainder)
+        return 4;
+    if (test->denominator != 0)
+    {
+        u32 native_quotient, native_remainder;
+        native_unsigned_division_pair(test->numerator, test->denominator,
+                                      &native_quotient, &native_remainder);
+        if (native_quotient != test->quotient ||
+            native_remainder != test->remainder)
+            return 5;
+    }
 
     if (__udivsi3(test->numerator, test->denominator) != test->quotient ||
         __umodsi3(test->numerator, test->denominator) != test->remainder)
@@ -152,6 +182,21 @@ static __attribute__((noinline)) u16 check_signed(const struct division_case *te
     s32 remainder = (s32)0x5a5a5a5aU;
     s32 numerator = (s32)test->numerator;
     s32 denominator = (s32)test->denominator;
+    u64 pair = __riscc_divmodsi(numerator, denominator);
+
+    if ((u32)pair != test->quotient ||
+        (u32)(pair >> 32) != test->remainder)
+        return 4;
+    if (denominator != 0 &&
+        !(numerator == (s32)0x80000000U && denominator == -1))
+    {
+        s32 native_quotient, native_remainder;
+        native_signed_division_pair(numerator, denominator,
+                                    &native_quotient, &native_remainder);
+        if ((u32)native_quotient != test->quotient ||
+            (u32)native_remainder != test->remainder)
+            return 5;
+    }
 
     if ((u32)__divsi3(numerator, denominator) != test->quotient ||
         (u32)__modsi3(numerator, denominator) != test->remainder)
@@ -176,9 +221,11 @@ static __attribute__((noinline)) u16 check_callee_saved(void)
     (void)__udivsi3(0xdeadbeefU, 0x12345U);
     (void)__umodsi3(0xdeadbeefU, 0x12345U);
     (void)__udivmodsi4(0xdeadbeefU, 0x12345U, &remainder);
+    (void)__riscc_udivmodsi(0xdeadbeefU, 0x12345U);
     (void)__divsi3((s32)0xdeadbeefU, 0x12345);
     (void)__modsi3((s32)0xdeadbeefU, 0x12345);
     (void)__divmodsi4((s32)0xdeadbeefU, 0x12345, (s32 *)0);
+    (void)__riscc_divmodsi((s32)0xdeadbeefU, 0x12345);
     __asm__ volatile("" : "+r"(keep4), "+r"(keep5), "+r"(keep6));
 
     return keep4 == 0x13579bdfU && keep5 == 0x2468ace0U &&

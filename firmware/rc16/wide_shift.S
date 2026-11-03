@@ -1,10 +1,10 @@
 /*
  * RC16 wide variable shifts kept entirely in ABI argument/result registers.
  *
- * Mainline uses one-bit funnel shifts.  Nano has no funnel instructions, so
- * left-shift carries are detected with unsigned comparisons and right-shift
- * carries use a single conditional insertion of bit 15.  Counts passed to
- * these compiler helpers are in range; zero is handled explicitly.
+ * Mainline uses one-bit funnel shifts, with whole-limb moves in Full speed
+ * builds. Nano has no funnel instructions, so left-shift carries use unsigned
+ * comparisons and right-shift carries use a conditional insertion of bit 15.
+ * Counts passed to these compiler helpers are in range; zero is handled.
  */
 
 #ifdef __RISCC_NANO__
@@ -167,6 +167,23 @@
         LD      r0, [r7 + 8]
 #endif
         BEQZ    .Lshldi_done
+#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        /* Shift whole limbs first; finish the remaining 0..15 bits below. */
+        ADDI    r0, -16
+        BLTZ    .Lshldi_short
+.Lshldi_limb:
+        MOV     r4, r3
+        MOV     r3, r2
+        MOV     r2, r1
+        LDI     r1, 0
+        ADDI    r0, -16
+        BGEZ    .Lshldi_limb
+        ADDI    r0, 16
+        BEQZ    .Lshldi_done
+        JMP8    .Lshldi_loop
+.Lshldi_short:
+        ADDI    r0, 16
+#endif
 .Lshldi_loop:
 #ifdef __RISCC_NANO__
         /* Build each upper result from the still-unmodified lower limb. */
@@ -224,6 +241,22 @@
         LD      r0, [r7 + 8]
 #endif
         BEQZ    .Llshrdi_done
+#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        ADDI    r0, -16
+        BLTZ    .Llshrdi_short
+.Llshrdi_limb:
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        LDI     r4, 0
+        ADDI    r0, -16
+        BGEZ    .Llshrdi_limb
+        ADDI    r0, 16
+        BEQZ    .Llshrdi_done
+        JMP8    .Llshrdi_loop
+.Llshrdi_short:
+        ADDI    r0, 16
+#endif
 .Llshrdi_loop:
 #ifdef __RISCC_NANO__
         MOV     r0, r2
@@ -283,6 +316,23 @@
         LD      r0, [r7 + 8]
 #endif
         BEQZ    .Lashrdi_done
+#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        ADDI    r0, -16
+        BLTZ    .Lashrdi_short
+.Lashrdi_limb:
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        SRAI    r4, r4, 8
+        SRAI    r4, r4, 8
+        ADDI    r0, -16
+        BGEZ    .Lashrdi_limb
+        ADDI    r0, 16
+        BEQZ    .Lashrdi_done
+        JMP8    .Lashrdi_loop
+.Lashrdi_short:
+        ADDI    r0, 16
+#endif
 .Lashrdi_loop:
 #ifdef __RISCC_NANO__
         MOV     r0, r2

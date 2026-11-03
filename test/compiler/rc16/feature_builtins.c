@@ -3,10 +3,12 @@
 u16 __udivhi3(u16, u16);
 u16 __umodhi3(u16, u16);
 u16 __udivmodhi4(u16, u16, u16 *);
+u32 __riscc_udivmodhi(u16, u16);
 u16 __mulhi3(u16, u16);
 s16 __divhi3(s16, s16);
 s16 __modhi3(s16, s16);
 s16 __divmodhi4(s16, s16, s16 *);
+u32 __riscc_divmodhi(s16, s16);
 u16 __riscc_shlhi(u16, u16);
 u16 __riscc_lshrhi(u16, u16);
 s16 __riscc_ashrhi(s16, u16);
@@ -37,6 +39,11 @@ s64 __negdi2(s64);
 int __ucmpdi2(u64, u64);
 int __cmpdi2(s64, s64);
 
+#include "../wide_runtime.h"
+#ifndef __RISCC_NANO__
+#include "../constant_arithmetic.h"
+#endif
+
 static volatile u16 builtin_u16 = 1000;
 static volatile s16 builtin_s16 = -1000;
 static volatile u16 builtin_shift_u16 = 4;
@@ -46,6 +53,61 @@ static volatile u64 builtin_u64 = 0x123456789abcdef0ull;
 static volatile s64 builtin_s64 = -100000ll;
 static volatile u32 builtin_shift_u32 = 0x80010001ul;
 static volatile u64 builtin_shift_u64 = 0x8001000200040001ull;
+static volatile u16 native_rotation_inputs[] = {0x1234u, 0x8123u};
+
+static __attribute__((noinline)) u16 native_rotate_left16(u16 value, u16 count)
+{
+    return __builtin_rotateleft16(value, count);
+}
+
+static __attribute__((noinline)) u16 native_rotate_right16(u16 value, u16 count)
+{
+    return __builtin_rotateright16(value, count);
+}
+
+static __attribute__((noinline)) u16 native_rotate_left_add16(
+    u16 value, u16 count, u16 accumulator)
+{
+    return (u16)((accumulator + (value << count)) + (value >> (16u - count)));
+}
+
+static __attribute__((noinline)) u16 native_rotate_right_add16(
+    u16 value, u16 count, u16 accumulator)
+{
+    return (u16)((accumulator + (value >> count)) + (value << (16u - count)));
+}
+
+static __attribute__((noinline)) int check_native_rotation16(u16 value)
+{
+    u16 left = value, right = value;
+    u16 accumulator = value ^ 0xa55au;
+    for (u16 count = 0; count < 18; ++count)
+    {
+        if (native_rotate_left16(value, count) != left ||
+            native_rotate_right16(value, count) != right ||
+            (count == 15 &&
+             (native_rotate_left16(value, 0xffffu) != left ||
+              native_rotate_right16(value, 0xffffu) != right)))
+            return 0;
+        if (count > 0 && count < 16 &&
+            (native_rotate_left_add16(value, count, accumulator) !=
+                 (u16)(accumulator + left) ||
+             native_rotate_right_add16(value, count, accumulator) !=
+                 (u16)(accumulator + right)))
+            return 0;
+
+        /* Volatile carry bits keep the one-bit reference independent. */
+        volatile u16 high_bit = left & 0x8000u;
+        volatile u16 low_bit = right & 1u;
+        left = (u16)(left + left);
+        if (high_bit)
+            left |= 1u;
+        right = (u16)(right >> 1);
+        if (low_bit)
+            right |= 0x8000u;
+    }
+    return 1;
+}
 
 // Cover zero divisors, top-bit divisors and every useful quotient width.
 static const u16 native_division_cases[][4] =
@@ -78,6 +140,33 @@ static const u16 native_division_cases[][4] =
     {0xffffu, 0x8000u, 0x0001u, 0x7fffu},
 };
 
+/* Defined native signed pairs; INT_MIN/-1 is tested only through the helper
+ * ABI below because that expression is undefined in C. */
+static const s16 native_signed_division_cases[][4] =
+{
+    {9, -7, -1, 2},
+    {-9, 7, -1, -2},
+    {-9, -7, 1, -2},
+    {(s16)0x8000u, 1, (s16)0x8000u, 0},
+    {(s16)0x8000u, 2, (s16)0xc000u, 0},
+    {0x7fffu, -2, (s16)0xc001u, 1},
+    {-1, 0x7fffu, 0, -1},
+};
+
+static __attribute__((noinline)) void native_unsigned_division_pair(
+    u16 numerator, u16 denominator, u16 *quotient, u16 *remainder)
+{
+    *quotient = numerator / denominator;
+    *remainder = numerator % denominator;
+}
+
+static __attribute__((noinline)) void native_signed_division_pair(
+    s16 numerator, s16 denominator, s16 *quotient, s16 *remainder)
+{
+    *quotient = numerator / denominator;
+    *remainder = numerator % denominator;
+}
+
 static u16 check_native_division(void)
 {
     u16 i;
@@ -86,11 +175,47 @@ static u16 check_native_division(void)
     {
         const u16 *c = native_division_cases[i];
         u16 remainder;
+        u16 native_quotient, native_remainder;
+        u32 pair = __riscc_udivmodhi(c[0], c[1]);
+
+        if ((u16)pair != c[2] || (u16)(pair >> 16) != c[3])
+            return 0;
+        if (c[1] != 0)
+        {
+            native_unsigned_division_pair(c[0], c[1],
+                                          &native_quotient, &native_remainder);
+            if (native_quotient != c[2] || native_remainder != c[3])
+                return 0;
+        }
         if (__udivhi3(c[0], c[1]) != c[2] ||
             __umodhi3(c[0], c[1]) != c[3] ||
             __udivmodhi4(c[0], c[1], &remainder) != c[2] ||
             remainder != c[3] ||
             __udivmodhi4(c[0], c[1], (u16 *)0) != c[2])
+            return 0;
+    }
+    for (i = 0; i < sizeof(native_signed_division_cases) /
+                    sizeof(native_signed_division_cases[0]); ++i)
+    {
+        const s16 *c = native_signed_division_cases[i];
+        s16 native_quotient, native_remainder;
+        u32 pair = __riscc_divmodhi(c[0], c[1]);
+
+        native_signed_division_pair(c[0], c[1],
+                                    &native_quotient, &native_remainder);
+        if (native_quotient != c[2] || native_remainder != c[3] ||
+            (s16)pair != c[2] || (s16)(pair >> 16) != c[3])
+            return 0;
+    }
+    {
+        u32 pair = __riscc_divmodhi(1, 0);
+        if ((s16)pair != 0 || (s16)(pair >> 16) != 1)
+            return 0;
+        pair = __riscc_divmodhi(-1, 0);
+        if ((s16)pair != 0 || (s16)(pair >> 16) != -1)
+            return 0;
+        pair = __riscc_divmodhi((s16)0x8000u, -1);
+        if ((s16)pair != (s16)0x8000u || (s16)(pair >> 16) != 0)
             return 0;
     }
     return __divhi3(9, -7) == -1 && __modhi3(9, -7) == 2 &&
@@ -116,6 +241,11 @@ u16 feature_test_builtins(void)
     s64 signed64 = builtin_s64;
     u32 shift32 = builtin_shift_u32;
     u64 shift64 = builtin_shift_u64;
+
+    for (unsigned i = 0; i < sizeof(native_rotation_inputs) /
+                              sizeof(native_rotation_inputs[0]); ++i)
+        if (!check_native_rotation16(native_rotation_inputs[i]))
+            return 32;
 
     if (!check_native_division())
         return 30;
@@ -209,6 +339,15 @@ u16 feature_test_builtins(void)
         0xffff800100020004ull ||
         (u64)__ashrdi3((s64)shift64, 63) != 0xffffffffffffffffull)
         return 11;
+    if (!check_wide_runtime())
+        return 31;
+#ifndef __RISCC_NANO__
+    {
+        u16 detail = check_constant_arithmetic();
+        if (detail)
+            return detail;
+    }
+#endif
     if (__udivdi3(value64, 65537) != 0x0000123444445678ull ||
         __umoddi3(value64, 65537) != 0x8878ull ||
         __udivdi3(0xffffffffffffffffull, 0x8000000000000001ull) != 1 ||

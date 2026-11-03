@@ -20,6 +20,38 @@ static __attribute__((noinline)) int bounded_ashr(int value, unsigned count)
     return value >> (count & 3u);
 }
 
+static __attribute__((noinline)) unsigned byte_mask_left(unsigned count)
+{
+    return 1u << (count & 7u);
+}
+
+static __attribute__((noinline)) unsigned byte_mask_right(unsigned count)
+{
+    return 128u >> (count & 7u);
+}
+
+static __attribute__((noinline)) unsigned byte_mask_offset_left(unsigned count)
+{
+    return 2u << (count & 6u);
+}
+
+static __attribute__((noinline)) unsigned byte_mask_offset_right(unsigned count)
+{
+    return 32u >> (count & 5u);
+}
+
+static __attribute__((noinline)) unsigned extract_low_byte_bit(unsigned value,
+                                                             unsigned count)
+{
+    return (value >> (count & 7u)) & 1u;
+}
+
+static __attribute__((noinline)) unsigned extract_signed_low_byte_bit(
+    int value, unsigned count)
+{
+    return (unsigned)(value >> (count & 7u)) & 1u;
+}
+
 static __attribute__((noinline)) unsigned bounded_shift_live(
     unsigned value, unsigned count, unsigned a, unsigned b, unsigned c)
 {
@@ -41,10 +73,19 @@ static __attribute__((noinline)) unsigned bounded_shift_loop(unsigned value)
 
 static unsigned test_bounded_shifts(void)
 {
+    static const unsigned char masks[] = {1, 2, 4, 8, 16, 32, 64, 128};
     static volatile unsigned inputs[] = {
         0u, 1u, 3u, 127u, 128u, 255u, 256u, 0x7fffu, 0x8000u,
         ~0u >> 1, (~0u >> 1) + 1u, ~0u, (unsigned)0x89abcdeful
     };
+    for (unsigned count = 0; count != 32; ++count) {
+        if (byte_mask_left(count) != masks[count & 7u] ||
+            byte_mask_right(count) != masks[7u - (count & 7u)])
+            return 6;
+        if (byte_mask_offset_left(count) != masks[(count & 6u) + 1u] ||
+            byte_mask_offset_right(count) != masks[5u - (count & 5u)])
+            return 7;
+    }
     for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
         unsigned value = inputs[i];
         int signed_value = (int)value;
@@ -54,7 +95,16 @@ static unsigned test_bounded_shifts(void)
             (unsigned)(signed_value >> 2);
         if (bounded_shift_loop(value) != loop_expected)
             return 5;
+        unsigned bit_reference = value;
         for (unsigned count = 0; count != 16; ++count) {
+            if (count == 8)
+                bit_reference = value;
+            if (extract_low_byte_bit(value, count) != (bit_reference & 1u) ||
+                extract_signed_low_byte_bit(signed_value, count) !=
+                    (bit_reference & 1u))
+                return 8;
+            /* Advance independently with a constant one-bit shift. */
+            bit_reference >>= 1;
             unsigned left, right;
             int arithmetic;
             /* The reference uses constant shifts, not the variable-shift

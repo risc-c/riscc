@@ -87,10 +87,17 @@ __udivsi3:
 #ifdef RISCC_SPLIT_DIV_SECTIONS
         .pushsection .text.__divmodsi4,"ax",@progbits
 #endif
+        // Native quotient/remainder pairs use the ordinary wide-return ABI:
+        // R1 is the quotient and R2 the remainder. Mode zero keeps both words.
+        .global __riscc_divmodsi
+        .hidden __riscc_divmodsi
+        .type __riscc_divmodsi,@function
+__riscc_divmodsi:
 .Lsdiv_quotient:
         LDI     r0, 0
         MTS     s4, r0
         JMP8    .Lsdiv_flags
+        .size __riscc_divmodsi, . - __riscc_divmodsi
 
         .global __modsi3
         .hidden __modsi3
@@ -145,6 +152,18 @@ __umodsi3:
         MTS     s4, r0
         JMP8    .Ludiv_common
         .size __umodsi3, . - __umodsi3
+
+        .pushsection .text.__riscc_udivmodsi,"ax",@progbits
+        .p2align 1
+        .global __riscc_udivmodsi
+        .hidden __riscc_udivmodsi
+        .type __riscc_udivmodsi,@function
+__riscc_udivmodsi:
+        LDI     r0, 0
+        MTS     s4, r0
+        DIV_TAIL .Ludiv_common
+        .size __riscc_udivmodsi, . - __riscc_udivmodsi
+        .popsection
 
         .global __udivmodsi4
         .hidden __udivmodsi4
@@ -209,18 +228,20 @@ __udivmodsi4:
         // R1 is the quotient and R2 the remainder on every path.
         MFS     r0, s4
         BEQZ    .Ludiv_return          // unsigned or positive quotient
-        ANDI    r0, 4
-        BEQZ    .Ludiv_remainder_sign_ready
-        LDI     r0, 0
-        SUB     r2, r0, r2
-.Ludiv_remainder_sign_ready:
-        MFS     r0, s4
+        // No sign correction is needed when both inputs were nonnegative.
+        // Equal negative signs need only the remainder negated.
         ANDI    r0, 12
         BEQZ    .Ludiv_quotient_sign_ready
         CMPI    r0, 12
-        BEQZ    .Ludiv_quotient_sign_ready
+        BEQZ    .Ludiv_negate_remainder
         LDI     r0, 0
         SUB     r1, r0, r1
+        MFS     r0, s4
+        ANDI    r0, 4
+        BEQZ    .Ludiv_quotient_sign_ready
+.Ludiv_negate_remainder:
+        LDI     r0, 0
+        SUB     r2, r0, r2
 .Ludiv_quotient_sign_ready:
         MFS     r0, s4
         ANDI    r0, 3

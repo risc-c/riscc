@@ -240,6 +240,8 @@ struct Opts
     bool board_rc32 = false;
     bool full = false;
     bool mdu = false;
+    bool mulhu = false;
+    bool vsh = false;
     bool iflush = false;
     bool nano = false;
     bool fast = false;
@@ -288,6 +290,16 @@ struct Opts
     bool has_mdu() const
     {
         return full && mdu && !nano;
+    }
+
+    bool has_mulhu() const
+    {
+        return full && (mdu || mulhu) && !nano;
+    }
+
+    bool has_vsh() const
+    {
+        return vsh && has_full();
     }
 
     bool has_iflush() const
@@ -799,10 +811,10 @@ struct Sim
             }
             else if (func == 0x10 || func == 0x14)
             {
-                if (!opts.has_mdu())
-                    throw std::runtime_error("MDU instruction without the mdu extension");
                 if (func == 0x14)
                 {
+                    if (!opts.has_mulhu())
+                        throw std::runtime_error("MULHU instruction without the mulhu extension");
                     if (rd == ra)
                         throw std::runtime_error("MULHU requires distinct low/high registers");
                     uint32_t product = static_cast<uint32_t>(r[ra]) * r[rb];
@@ -812,6 +824,8 @@ struct Sim
                 }
                 else
                 {
+                    if (!opts.has_mdu())
+                        throw std::runtime_error("DIVU instruction without the mdu extension");
                     if (rd == ra || rd == rb || ra == rb)
                         throw std::runtime_error("DIVU requires distinct registers");
                     uint16_t remainder = r[rd];
@@ -826,6 +840,21 @@ struct Sim
                     // the final quotient shift: 82 post-decode clocks.
                     instr_cycles = 85;
                 }
+            }
+            else if (func == 0x11 && (rb == 2 || rb == 3 || rb == 7))
+            {
+                if (!opts.has_vsh())
+                    throw std::runtime_error("VSH instruction without the vsh extension");
+                const unsigned amount = r[ra] & 15u;
+                const uint16_t value = r[rd];
+                if (rb == 2)
+                    r[rd] = static_cast<uint16_t>(value << amount);
+                else if (rb == 3)
+                    r[rd] = static_cast<uint16_t>(value >> amount);
+                else
+                    r[rd] = static_cast<uint16_t>(static_cast<int16_t>(value) >> amount);
+                instr_cycles = amount ? cycle.variable_shift(static_cast<int>(amount)) :
+                    cycle.count1_shift;
             }
             else if (func == 0x11)
             {
@@ -1384,10 +1413,10 @@ struct RC32Sim
             }
             else if (func == 0x10 || func == 0x14)
             {
-                if (!opts.mdu)
-                    throw std::runtime_error("MDU instruction without the mdu extension");
                 if (func == 0x14)
                 {
+                    if (!opts.has_mulhu())
+                        throw std::runtime_error("MULHU instruction without the mulhu extension");
                     if (rd == ra)
                         throw std::runtime_error("MULHU requires distinct low/high registers");
                     uint64_t product = static_cast<uint64_t>(r[ra]) * r[rb];
@@ -1396,6 +1425,8 @@ struct RC32Sim
                 }
                 else
                 {
+                    if (!opts.mdu)
+                        throw std::runtime_error("DIVU instruction without the mdu extension");
                     if (rd == ra || rd == rb || ra == rb)
                         throw std::runtime_error("DIVU requires distinct registers");
                     uint32_t remainder = r[rd];
@@ -1408,6 +1439,19 @@ struct RC32Sim
                     r[ra] = static_cast<uint32_t>(dividend / divisor);
                     r[rd] = static_cast<uint32_t>(dividend % divisor);
                 }
+            }
+            else if (func == 0x11 && (rb == 2 || rb == 3 || rb == 7))
+            {
+                if (!opts.has_vsh())
+                    throw std::runtime_error("VSH instruction without the vsh extension");
+                const unsigned amount = r[ra] & 31u;
+                const uint32_t value = r[rd];
+                if (rb == 2)
+                    r[rd] = value << amount;
+                else if (rb == 3)
+                    r[rd] = value >> amount;
+                else
+                    r[rd] = static_cast<uint32_t>(static_cast<int32_t>(value) >> amount);
             }
             else if (func == 0x11)
             {
@@ -1698,7 +1742,7 @@ void print_usage(const char *prog)
     std::cerr
         << "RISC-C simulator " << RISCC_VERSION << "\n"
         << "usage: " << prog << " image.bin [options]\n"
-        << "  --min --full [--mdu] [--iflush]\n"
+        << "  --min --full [--mulhu] [--mdu] [--vsh] [--iflush]\n"
         << "  --rc32                     RC32 Min architectural model\n"
         << "  --rc32-sys                 RC32 Sys architectural model\n"
         << "  --rc32-full                RC32 Full architectural model\n"
@@ -1766,6 +1810,14 @@ Opts parse_args(int argc, char **argv)
         else if (opt == "--mdu")
         {
             opts.mdu = true;
+        }
+        else if (opt == "--mulhu")
+        {
+            opts.mulhu = true;
+        }
+        else if (opt == "--vsh")
+        {
+            opts.vsh = true;
         }
         else if (opt == "--iflush")
         {
@@ -1868,6 +1920,10 @@ Opts parse_args(int argc, char **argv)
         throw std::runtime_error("--nano cannot be combined with an RC16 profile");
     if (opts.mdu && !opts.full)
         throw std::runtime_error("--mdu requires --full");
+    if (opts.mulhu && !opts.full)
+        throw std::runtime_error("--mulhu requires --full");
+    if (opts.vsh && !opts.has_full())
+        throw std::runtime_error("--vsh requires a full profile");
     if (opts.iflush && !(opts.has_sys() || opts.rc32_sys))
         throw std::runtime_error("--iflush requires a sys/full profile");
     if (opts.fast && (opts.nano || opts.min))

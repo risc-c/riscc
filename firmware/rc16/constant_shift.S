@@ -8,6 +8,8 @@
  * into the same rungs. Each direction is linked only when used.
  */
 
+#include "../builtins/compact_shift.inc"
+
 #ifdef __RISCC_NANO__
 #define SHIFT_RETURN JMP r6
 #else
@@ -48,6 +50,10 @@
         .section .text.__riscc_shlhi,"ax",@progbits
         .p2align 1
         SHIFT_LABEL __riscc_shlhi
+#ifdef __RISCC_FULL__
+        ANDI    r2, 15
+        RISCC_PAIR_SHIFT SLLI
+#else
         MOV     r0, r2
         ANDI    r0, 15
         BEQZ    .Lshlhi_done
@@ -57,6 +63,7 @@
         BNEZ    .Lshlhi_loop
 .Lshlhi_done:
         SHIFT_RETURN
+#endif
 
         SHL_STEP 15, __riscc_shlhi14
         SHL_STEP 14, __riscc_shlhi13
@@ -90,6 +97,10 @@ __riscc_shlhi_return:
         .section .text.__riscc_lshrhi,"ax",@progbits
         .p2align 1
         SHIFT_LABEL __riscc_lshrhi
+#ifdef __RISCC_FULL__
+        ANDI    r2, 15
+        RISCC_PAIR_SHIFT SRLI
+#else
         MOV     r0, r2
         ANDI    r0, 15
         BEQZ    .Llshrhi_done
@@ -99,6 +110,7 @@ __riscc_shlhi_return:
         BNEZ    .Llshrhi_loop
 .Llshrhi_done:
         SHIFT_RETURN
+#endif
 
         LSHR_STEP 15, __riscc_lshrhi14
         LSHR_STEP 14, __riscc_lshrhi13
@@ -132,6 +144,10 @@ __riscc_lshrhi_return:
         .section .text.__riscc_ashrhi,"ax",@progbits
         .p2align 1
         SHIFT_LABEL __riscc_ashrhi
+#ifdef __RISCC_FULL__
+        ANDI    r2, 15
+        RISCC_PAIR_SHIFT SRAI
+#else
         MOV     r0, r2
         ANDI    r0, 15
         BEQZ    .Lashrhi_done
@@ -141,6 +157,7 @@ __riscc_lshrhi_return:
         BNEZ    .Lashrhi_loop
 .Lashrhi_done:
         SHIFT_RETURN
+#endif
 
         ASHR_STEP 15, __riscc_ashrhi14
         ASHR_STEP 14, __riscc_ashrhi13
@@ -162,3 +179,5 @@ __riscc_lshrhi_return:
         .p2align 1
 __riscc_ashrhi_return:
         SHIFT_RETURN
+
+#include "../builtins/rotate.inc"

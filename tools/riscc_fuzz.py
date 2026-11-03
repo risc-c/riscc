@@ -62,7 +62,18 @@ NANO_CONFIGS = ("nano",)
 RC32_CONFIGS = ("min", "sys", "full")
 RC32_WIDTHS = (1, 2, 4, 8, 16)
 RC16_CONFIGS = ("min", "sys", "full", "full-mulh", "full-muldiv")
+CACHED_CONFIGS = ("full", "full-mulh", "full-vsh", "full-mulh-vsh")
 SERIAL16_WIDTHS = (1, 2, 4, 8)
+
+
+def vshift_asm(rd, ra, selector, directive):
+    """Encode compact VSH without requiring assembler mnemonic support."""
+    word = 0xC088 | (rd << 11) | (ra << 8) | selector
+    mnemonic = {2: "SLL", 3: "SRL", 7: "SRA"}[selector]
+    # Keep the operand spelling in the comment: simple_op(exclude=...) uses
+    # the same comma/end-of-line checks for raw encodings and mnemonics.
+    return "    .%s 0x%04X ; %s r%d, r%d" % (
+        directive, word, mnemonic, rd, ra)
 
 
 def available_cpu_count():
@@ -72,18 +83,20 @@ def available_cpu_count():
 
 
 def parse_config(config):
-    if config not in RC16_CONFIGS:
+    if config not in RC16_CONFIGS and config not in CACHED_CONFIGS:
         raise ValueError("unknown config: %s" % config)
     profile, _, extension = config.partition("-")
+    extensions = set(extension.split("-")) if extension else set()
     return {
         "profile": profile,
         "sys": profile != "min",
         "shifts": profile == "full",
         "long_calls": profile in ("sys", "full"),
         "full": profile == "full",
-        "mulhu": extension in ("mulh", "muldiv"),
-        "divu": extension == "muldiv",
-        "mdu": bool(extension),
+        "mulhu": bool(extensions & {"mulh", "muldiv"}),
+        "divu": "muldiv" in extensions,
+        "mdu": bool(extensions & {"mulh", "muldiv"}),
+        "vsh": "vsh" in extensions,
     }
 
 
@@ -99,6 +112,7 @@ class Gen:
         self.full = cfg["full"]
         self.mulhu = cfg["mulhu"]
         self.divu = cfg["divu"]
+        self.vsh = cfg["vsh"]
         self.label = 0
 
     def new_label(self, stem):
@@ -131,6 +145,13 @@ class Gen:
 
     def op_mul(self):
         return ["    MUL   %s, %s, %s" % (self.reg(), self.reg(), self.reg())]
+
+    def op_vshift(self):
+        # Compact VSH reads the value from rd and the count from ra.  Leave
+        # both registers independently random so same-register hazards occur.
+        op = self.rng.choice((2, 3, 7))
+        rd, ra = self.rng.randint(1, 6), self.rng.randint(1, 6)
+        return [vshift_asm(rd, ra, op, "word")]
 
     def op_mdu(self):
         if self.divu and self.rng.random() < 0.5:
@@ -291,6 +312,21 @@ class Gen:
                 "    LDI16 r4, 0x4321",
                 "    MULHU r5, r3, r4",
             ]
+        if self.vsh:
+            # Directed count coverage for the compact two-operand form.
+            lines += [
+                "    LDI16 r4, 0xA55A",
+                "    LDI16 r5, 0",
+                vshift_asm(4, 5, 2, "word"),
+                "    LDI16 r5, 1",
+                vshift_asm(4, 5, 3, "word"),
+                "    LDI16 r5, 15",
+                vshift_asm(4, 5, 7, "word"),
+                "    LDI16 r5, 16",
+                vshift_asm(4, 5, 2, "word"),
+                "    LDI16 r4, 3",
+                vshift_asm(4, 4, 7, "word"),
+            ]
         if self.divu:
             lines += [
                 "    LDI   r3, 1",
@@ -326,6 +362,8 @@ class Gen:
                 lines = self.op_imm()
             elif k < 0.80:
                 lines = self.op_shift()
+            elif k < 0.86 and self.vsh:
+                lines = self.op_vshift()
             elif k < 0.90 and self.full:
                 lines = self.op_mdu() if self.mulhu and self.rng.random() < 0.5 \
                     else self.op_mul()
@@ -733,6 +771,7 @@ class RC32Gen:
         self.full = cfg["full"]
         self.mulhu = cfg["mulhu"]
         self.divu = cfg["divu"]
+        self.vsh = cfg["vsh"]
         self.label = 0
 
     def new_label(self, stem):
@@ -780,6 +819,11 @@ class RC32Gen:
         amount = self.rng.randint(1, 8) if self.full else 1
         return ["    %-5s %s, %s, %d" %
                 (op, self.reg(), self.reg(), amount)]
+
+    def op_vshift(self):
+        op = self.rng.choice((2, 3, 7))
+        rd, ra = self.rng.randint(1, 6), self.rng.randint(1, 6)
+        return [vshift_asm(rd, ra, op, "short")]
 
     def op_mem(self):
         kind = self.rng.randrange(6)
@@ -836,6 +880,8 @@ class RC32Gen:
                 lines = self.op_imm()
             elif chance < 0.80:
                 lines = self.op_shift()
+            elif chance < 0.86 and self.vsh:
+                lines = self.op_vshift()
             else:
                 lines = self.op_mem()
             if exclude is None or not any((exclude + ",") in line or
@@ -952,6 +998,22 @@ class RC32Gen:
                     "    srai  r4, r2, %d" % amount,
                 ]
             lines.append("    mul   r4, r1, r2")
+        if self.vsh:
+            # Directed count coverage: zero, one, XLEN-1, XLEN, and an
+            # oversized masked count, with all three directions and aliases.
+            lines += [
+                *self.literal_value("r4", 0xA55A0001),
+                *self.literal_value("r5", 0),
+                vshift_asm(4, 5, 2, "short"),
+                *self.literal_value("r5", 1),
+                vshift_asm(4, 5, 3, "short"),
+                *self.literal_value("r5", 31),
+                vshift_asm(4, 5, 7, "short"),
+                *self.literal_value("r5", 32),
+                vshift_asm(4, 5, 2, "short"),
+                *self.literal_value("r4", 3),
+                vshift_asm(4, 4, 7, "short"),
+            ]
         if self.mulhu:
             lines += self.literal_value("r1", 0xffffffff)
             lines += ["    mulhu r3, r1, r1"]  # rb == ra
@@ -1308,8 +1370,11 @@ def sim_base_args(family, config, image, fast_iss):
                      "--rc32-sys" if config == "sys" else
                      "--rc32-full")
         args = [fast_iss, image, rc32_flag]
-        if "-" in config:
-            args.append("--mdu")
+        cfg = parse_config(config)
+        if cfg["mulhu"]:
+            args.append("--mdu" if cfg["divu"] else "--mulhu")
+        if cfg["vsh"]:
+            args.append("--vsh")
         return args
     if family == "nano":
         return [fast_iss, image, "--nano"]
@@ -1320,8 +1385,10 @@ def sim_base_args(family, config, image, fast_iss):
         args.append("--min")
     if cfg["full"]:
         args.append("--full")
-    if cfg["mdu"]:
-        args.append("--mdu")
+    if cfg["mulhu"]:
+        args.append("--mdu" if cfg["divu"] else "--mulhu")
+    if cfg["vsh"]:
+        args.append("--vsh")
     return args
 
 
@@ -1643,17 +1710,20 @@ def build_tb(core, family, config, outdir):
         rtl = os.path.join(RTL, "riscc_nano.v")
         defs = []
     elif core.startswith(("cached-", "cached32-")):
-        if config != "full":
-            raise ValueError("Cached requires --config full")
+        if config not in CACHED_CONFIGS:
+            raise ValueError("Cached requires one of: %s" % ", ".join(CACHED_CONFIGS))
         if core not in ("cached-dsp", "cached-agilex-dsp",
                         "cached32-dsp", "cached32-agilex-dsp"):
             raise ValueError("invalid Cached core name: %s" % core)
-        d = os.path.join(outdir, "v_state_%s" % core)
+        cfg = parse_config(config)
+        d = os.path.join(outdir, "v_state_%s_%s" % (core, config))
         top = "riscc_cached_test_top"
         rtl = os.path.join(RTL, "riscc_cached.v")
         defs = ([] if "agilex" in core else
                 ["-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"])
         defs.append("-GXLEN=%d" % (32 if core.startswith("cached32-") else 16))
+        defs += ["-GMULH=%d" % int(cfg["mulhu"]),
+                 "-GVSH=%d" % int(cfg["vsh"])]
     elif family == "fast" or core.startswith("fast32-"):
         if config != "full":
             raise ValueError("Fast requires --config full")
@@ -1748,13 +1818,24 @@ def main():
                        RC32_CONFIGS if args.family == "rc32" else
                        ("full",) if args.family == "fast" else
                        RC16_CONFIGS)
-    valid_configs = RC16_CONFIGS if args.family == "rc32" else default_configs
+    valid_configs = default_configs
+    if args.family in ("rc16", "rc32"):
+        valid_configs = tuple(dict.fromkeys(RC16_CONFIGS + CACHED_CONFIGS))
+    elif args.family == "fast":
+        valid_configs = CACHED_CONFIGS
     if args.config is not None and args.config not in valid_configs:
         ap.error("--config must be one of: %s" % ", ".join(valid_configs))
     requested_cores = args.cores.split(",") if args.cores else None
+    if (args.config in ("full-vsh", "full-mulh-vsh") and requested_cores and
+            not all(core.startswith(("cached-", "cached32-"))
+                    for core in requested_cores)):
+        ap.error("VSH configurations require cached cores")
     if (args.family == "rc32" and args.config not in (None, *RC32_CONFIGS)
-            and requested_cores != ["wide32"]):
-        ap.error("RC32 MDU configurations require --cores wide32")
+            and not (requested_cores and
+                     ((requested_cores == ["wide32"] and
+                       args.config in ("full-mulh", "full-muldiv")) or
+                      all(c.startswith("cached32-") for c in requested_cores)))):
+        ap.error("RC32 extension configurations require cached32 cores or wide32 MDU")
     if args.random_seed and args.base_seed is not None:
         ap.error("--random-seed and --base-seed are mutually exclusive")
     if args.jobs < 1:
@@ -1786,11 +1867,22 @@ def main():
             if args.family == "nano":
                 cores = ["nano"]
             elif args.family == "rc32":
-                cores = ["rc32-%d" % width for width in RC32_WIDTHS]
+                if config in ("full-mulh", "full-muldiv"):
+                    cores = ["wide32"]
+                elif config in RC32_CONFIGS:
+                    cores = ["rc32-%d" % width for width in RC32_WIDTHS]
+                else:
+                    cores = ["cached32-dsp", "cached32-agilex-dsp"]
             elif args.family == "fast":
-                cores = ["fast-soft", "fast-dsp", "fast-agilex-soft", "fast-agilex-dsp"]
-            elif config == "full-mulh":
-                cores = ["rc16-mulh"]
+                if config == "full":
+                    cores = ["fast-soft", "fast-dsp", "fast-agilex-soft", "fast-agilex-dsp"]
+                else:
+                    cores = ["cached-dsp", "cached-agilex-dsp"]
+            elif config in ("full-mulh", "full-vsh", "full-mulh-vsh"):
+                if config == "full-mulh":
+                    cores = ["rc16-mulh"]
+                else:
+                    cores = ["cached-dsp", "cached-agilex-dsp"]
             elif config == "full-muldiv":
                 cores = ["rc16-muldiv"]
             else:

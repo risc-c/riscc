@@ -50,6 +50,7 @@ SERIAL_CORES = ("serial16-min", "serial16-sys", "serial16-full",
 # The Icepi clock is 66 2/3 MHz. Cached mapping maximizes frequency per
 # LUT site among recipes meeting this clock requirement.
 CACHED_TARGET_MHZ = 66.67
+CACHED_TIMING_WEIGHT = 60
 
 
 @dataclass(frozen=True)
@@ -235,7 +236,7 @@ def synthesize(root: Path, out: Path, target: str, spec: CoreSpec,
 
 
 def route(out: Path, target: str, synth: SynthResult, seed: int,
-          frequency: float):
+          frequency: float, timing_weight: int | None = None):
     directory = synth.json.parent
     log_path = directory / f"seed-{seed}.log"
     command = [
@@ -245,6 +246,8 @@ def route(out: Path, target: str, synth: SynthResult, seed: int,
         "--json", str(synth.json),
         "--textcfg", str(directory / f"seed-{seed}.config"),
     ]
+    if timing_weight is not None:
+        command.extend(("--placer-heap-timingweight", str(timing_weight)))
     try:
         log = run(command, out)
         matches = re.findall(
@@ -535,10 +538,11 @@ def main():
         raise SystemExit("all synthesis recipes failed")
 
     frequency = CACHED_TARGET_MHZ if args.core.startswith("cached") else 40
+    timing_weight = CACHED_TIMING_WEIGHT if args.core.startswith("cached") else None
     seeds = range(args.seed_start, args.seed_start + args.seeds)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        tasks = [pool.submit(route, out, args.target, synth, seed, frequency)
+        tasks = [pool.submit(route, out, args.target, synth, seed, frequency, timing_weight)
                  for synth in synths for seed in seeds]
         for task in as_completed(tasks):
             results.append(task.result())

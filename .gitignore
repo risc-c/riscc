@@ -2,3 +2,5 @@ build/
 __pycache__/
 external/coremark/*
 !external/coremark/UPSTREAM.json
+external/embench/*
+!external/embench/UPSTREAM.json

@@ -29,6 +29,14 @@ SHORT_WARNING = "ERROR! Must execute for at least 10 secs for a valid result!"
 TICKS_RE = re.compile(
     r"^RISCC_COREMARK ticks_hi=(\d+) ticks_lo=(\d+) iterations=(\d+) "
     r"hz=(\d+) short=(\d+) errors=(\d+)$", re.MULTILINE)
+FULL32_CONFIG = (
+    "BENCHMARK_CONFIG core=rc32-full32 xlen=32 profile=2 mdu=0 "
+    "memory_bits=16 rf=sync"
+)
+FULL32_DONE_RE = re.compile(
+    r"^BENCHMARK_DONE core=rc32-full32 cycles=(\d+) result=0x600d$",
+    re.MULTILINE,
+)
 
 
 def check_sources(root: Path = ROOT) -> dict:
@@ -94,53 +102,163 @@ def parse_output(output: str, mode: str, iterations: int, clock_hz: int) -> dict
 
 def parse_core(value: str) -> tuple[str, Path]:
     name, separator, path = value.partition("=")
-    if not separator or name not in ("sram", "cached") or not path:
-        raise argparse.ArgumentTypeError("RTL core must be sram=PATH or cached=PATH")
+    if not separator or name not in ("sram", "cached", "full32") or not path:
+        raise argparse.ArgumentTypeError(
+            "RTL core must be sram=PATH, cached=PATH or full32=PATH"
+        )
     return name, Path(path).resolve()
 
 
+def parse_full32_fixture(output: str, cycle_base: int = 0) -> dict:
+    """Validate the native Full32 fixture envelope and return its metadata."""
+    if not isinstance(cycle_base, int) or not 0 <= cycle_base < 2**64:
+        raise ValueError("Full32 fixture cycle counter base must be uint64")
+
+    # Match all lines with the relevant prefix before checking the exact
+    # spelling. This makes malformed, duplicate and missing records fail
+    # closed instead of being silently ignored.
+    configs = [
+        line for line in output.splitlines()
+        if line.startswith("BENCHMARK_CONFIG")
+    ]
+    if configs != [FULL32_CONFIG]:
+        raise ValueError("missing or incorrect Full32 benchmark configuration")
+    done_lines = [
+        line for line in output.splitlines()
+        if line.startswith("BENCHMARK_DONE")
+    ]
+    if len(done_lines) != 1:
+        raise ValueError("missing or duplicate Full32 terminal result")
+    done = FULL32_DONE_RE.fullmatch(done_lines[0])
+    if not done:
+        raise ValueError("incorrect Full32 terminal result")
+    cycles = int(done.group(1))
+    if cycles <= 0:
+        raise ValueError("Full32 fixture cycle count must be positive")
+    if any(line.startswith("COREMARK_FEATURES") for line in output.splitlines()):
+        raise ValueError("Full32 fixture has unexpected target feature metadata")
+    return {
+        "cycles": cycles,
+        "fixture_cycles": cycles,
+        "btb_entries": 0,
+        "target_features": [],
+        "memory_data_bits": 16,
+        "core_variant": "Full32",
+    }
+
+
+def parse_cached_fixture(output: str, cached: bool, mulhu: bool = False) -> dict:
+    """Validate the shared SRAM/cache fixture used for comparison runs."""
+    lines = output.splitlines()
+    configs = [line for line in lines if line.startswith("COREMARK_CONFIG")]
+    if configs != [f"COREMARK_CONFIG cached={int(cached)} btb_entries=32"]:
+        raise ValueError("missing or incorrect Cached RTL configuration")
+    features = [line for line in lines if line.startswith("COREMARK_FEATURES")]
+    if features != [f"COREMARK_FEATURES mulhu={int(mulhu)} vsh=0"]:
+        raise ValueError("expected Cached feature metadata matching MULHU with VSH disabled")
+    done_lines = [line for line in lines if line.startswith("COREMARK_DONE")]
+    if len(done_lines) != 1:
+        raise ValueError("missing or duplicate Cached terminal result")
+    done = re.fullmatch(rf"COREMARK_DONE cached={int(cached)} cycles=(\d+)", done_lines[0])
+    if not done or int(done.group(1)) <= 0:
+        raise ValueError("incorrect Cached terminal result")
+    return {
+        "fixture_cycles": int(done.group(1)),
+        "btb_entries": 32,
+        "target_features": ["mulhu"] if mulhu else [],
+        "rtl_parameters": {"MULH": int(mulhu), "VSH": 0},
+        "memory_data_bits": 32,
+        "core_variant": "Cached" if cached else "SRAM",
+    }
+
+
 def parse_rtl_output(
-    output: str, mode: str, iterations: int, clock_hz: int, cached: bool
+    output: str, mode: str, iterations: int, clock_hz: int, cached: bool,
+    mulhu: bool = False, core: str | None = None, cycle_base: int = 0,
 ) -> dict:
-    configs = re.findall(
-        r"^COREMARK_CONFIG cached=(\d+) btb_entries=(\d+)$", output, re.MULTILINE
-    )
-    if configs != [(str(int(cached)), "32")]:
-        raise ValueError("missing or incorrect CoreMark RTL configuration")
-    if not re.search(
-        rf"^COREMARK_DONE cached={int(cached)} cycles=\d+$", output, re.MULTILINE
-    ):
-        raise ValueError("missing CoreMark terminal result")
+    if core == "full32":
+        if mulhu:
+            raise ValueError("Full32 fixture does not support --mulhu")
+        fixture = parse_full32_fixture(output, cycle_base)
+    else:
+        fixture = parse_cached_fixture(output, cached, mulhu)
     result = parse_output(output, mode, iterations, clock_hz)
-    result["btb_entries"] = 32
+    if result["timed_cycles"] >= fixture["fixture_cycles"]:
+        raise ValueError("timed interval exceeds total fixture cycles")
+    result.update(fixture)
     return result
 
 
+def rtl_metadata(rtl_cores: list[str], mulhu: bool) -> dict:
+    """Describe and hash the RTL fixtures shared by the benchmark runners."""
+    full32_selected = "full32" in rtl_cores
+    if full32_selected and mulhu:
+        raise ValueError("Full32 RTL does not support --mulhu (its MDU is 0)")
+    cached_selected = not full32_selected or any(name != "full32" for name in rtl_cores)
+    rtl_sources = []
+    if full32_selected:
+        rtl_sources.extend((
+            "rtl/riscc_wide.v",
+            "rtl/riscc_rf.vh",
+            "test/riscc_benchmark.cpp",
+        ))
+    if cached_selected:
+        rtl_sources.extend((
+            "rtl/riscc_cached.v",
+            "rtl/riscc_pipeline_shared.v",
+            "rtl/riscc_rf.vh",
+            "test/riscc_coremark_tb.v",
+        ))
+    if full32_selected and cached_selected:
+        architecture = (
+            "RC32 Full32 native 16-bit data/synchronous RF, hardware low-word "
+            "multiply, software division plus SRAM/Cached native 32-bit"
+        )
+        memory = "Full32: native 16-bit synchronous RF; SRAM/Cached: native 32-bit fast block RF"
+        defines = ["RISCC_INFERRED_SYNC_RF", "RISCC_FAST_BLOCK_RF"]
+    elif full32_selected:
+        architecture = (
+            "RC32 Full32 native 16-bit data, synchronous RF, hardware low-word "
+            "multiply, software division"
+        )
+        memory = "Full32: 64 KiB SRAM, native 16-bit data and synchronous RF"
+        defines = ["RISCC_INFERRED_SYNC_RF"]
+    else:
+        multiply = "paired high/low multiply" if mulhu else "hardware multiply"
+        architecture = f"RC32 Full, {multiply}, software division"
+        memory = "SRAM/Cached: 64 KiB unified SRAM, native 32-bit data and fast block RF"
+        defines = ["RISCC_FAST_BLOCK_RF"]
+    return {
+        "architecture": architecture,
+        "target_features": ["mulhu"] if mulhu else [],
+        "memory": memory,
+        "rtl_defines": defines,
+        "source_sha256": {
+            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            for name in dict.fromkeys(rtl_sources)
+        },
+    }
+
+
 def run(args: argparse.Namespace) -> dict:
+    metadata = rtl_metadata([name for name, _ in args.rtl or []], args.mulhu)
     manifest = check_sources()
     compiler = subprocess.check_output([args.compiler, "--version"], text=True)
+    source_hashes = metadata["source_sha256"]
+    for name in (
+        "test/compiler/coremark/core_portme.c",
+        "test/compiler/coremark/core_portme.h",
+        "test/compiler/coremark/link.ld",
+    ):
+        source_hashes[name] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
     report = {
+        **metadata,
         "benchmark": "CoreMark",
         "upstream_commit": manifest["commit"],
         "compiler": compiler.splitlines()[0],
         "optimization": args.optimization,
         "library_optimization": args.library_optimization,
-        "architecture": "RC32 Full, hardware multiply, software division",
-        "memory": "64 KiB unified SRAM, one-clock native-width responses",
         "cycle_counter_base": args.cycle_base,
-        "rtl_defines": ["RISCC_FAST_BLOCK_RF"],
-        "source_sha256": {
-            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-            for name in (
-                "rtl/riscc_cached.v",
-                "rtl/riscc_pipeline_shared.v",
-                "rtl/riscc_rf.vh",
-                "test/riscc_coremark_tb.v",
-                "test/compiler/coremark/core_portme.c",
-                "test/compiler/coremark/core_portme.h",
-                "test/compiler/coremark/link.ld",
-            )
-        },
         "note": (
             "Short runs report cycles/iteration only, not a compliant CoreMark "
             "score. ISS is correctness-only."
@@ -182,16 +300,30 @@ def run(args: argparse.Namespace) -> dict:
                     ],
                 )
             )
+            if args.mulhu:
+                jobs[-1][1].append("--mulhu")
         for name, binary in args.rtl or []:
+            command = (
+                [
+                    str(binary),
+                    str(image.resolve()),
+                    "--max-cycles",
+                    str(args.max_cycles),
+                    "--cycle-base",
+                    str(args.cycle_base),
+                ]
+                if name == "full32" else
+                [
+                    str(binary),
+                    f"+IMAGE={memh.resolve()}",
+                    f"+MAX_CYCLES={args.max_cycles}",
+                    f"+CYCLE_BASE={args.cycle_base}",
+                ]
+            )
             jobs.append(
                 (
                     name,
-                    [
-                        str(binary),
-                        f"+IMAGE={memh.resolve()}",
-                        f"+MAX_CYCLES={args.max_cycles}",
-                        f"+CYCLE_BASE={args.cycle_base}",
-                    ],
+                    command,
                 )
             )
         for name, command in jobs:
@@ -225,7 +357,7 @@ def run(args: argparse.Namespace) -> dict:
             else:
                 result = parse_rtl_output(
                     completed.stdout, mode, args.iterations, args.clock_hz,
-                    name == "cached",
+                    name == "cached", args.mulhu, name, args.cycle_base,
                 )
             result.update(
                 {
@@ -258,6 +390,8 @@ def main() -> int:
     parser.add_argument("--library-optimization", required=True)
     parser.add_argument("--iss", type=Path)
     parser.add_argument("--rtl", action="append", type=parse_core)
+    parser.add_argument("--mulhu", action="store_true",
+                        help="enable and validate the paired high/low MULHU feature")
     parser.add_argument("--max-insns", type=int, default=200_000_000)
     parser.add_argument("--max-cycles", type=int, default=200_000_000)
     parser.add_argument("--timeout", type=int, default=300)

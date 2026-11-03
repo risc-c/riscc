@@ -93,7 +93,8 @@
  *
  * The multiplier is copied from its stack argument into fixed leaf scratch.
  * The loop stops when its remaining high bits are zero, which is particularly
- * useful for the 53-bit significands passed by the binary64 runtime.
+ * useful for the 53-bit significands passed by the binary64 runtime. Mainline
+ * keeps the intermediate carry in caller-saved s4 instead of stack scratch.
  */
 
         FUNCTION __muldi3
@@ -151,11 +152,19 @@
         MOV     r0, r5
         ADD     r5, r5, r6
         SLTU    r0, r5, r0
+#ifdef __RISCC_NANO__
         ST     r0, [r7 - 22]
+#else
+        MTS     s4, r0
+#endif
         MOV     r0, r5
         ADD     r5, r5, r2
         SLTU    r6, r5, r0
+#ifdef __RISCC_NANO__
         LD     r0, [r7 - 22]
+#else
+        MFS     r0, s4
+#endif
         OR      r6, r6, r0
         ST     r5, [r7 - 8]
 
@@ -163,11 +172,19 @@
         MOV     r0, r5
         ADD     r5, r5, r6
         SLTU    r0, r5, r0
+#ifdef __RISCC_NANO__
         ST     r0, [r7 - 22]
+#else
+        MTS     s4, r0
+#endif
         MOV     r0, r5
         ADD     r5, r5, r3
         SLTU    r6, r5, r0
+#ifdef __RISCC_NANO__
         LD     r0, [r7 - 22]
+#else
+        MFS     r0, s4
+#endif
         OR      r6, r6, r0
         ST     r5, [r7 - 10]
 
@@ -432,3 +449,5 @@
         MUL_RETURN
         .size __mulsi3, . - __mulsi3
 #endif
+
+#include "../builtins/widen_mul.inc"

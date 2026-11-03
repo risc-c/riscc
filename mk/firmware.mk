@@ -2,11 +2,18 @@ FIRMWARE_RULES := Makefile mk/firmware.mk
 
 # Keep library variants separate so changing optimization cannot reuse stale
 # archives. The default retains the established compact-runtime paths.
+RISCC_TARGET_FEATURES ?=
+RISCC_FEATURE_EMPTY :=
+RISCC_FEATURE_SPACE := $(RISCC_FEATURE_EMPTY) $(RISCC_FEATURE_EMPTY)
+# Sort feature names before incorporating them into an archive directory.  The
+# empty list deliberately preserves all pre-existing no-feature paths.
+RISCC_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(sort $(RISCC_TARGET_FEATURES)))
+RISCC_FEATURE_RUNTIME_SUFFIX := $(if $(RISCC_FEATURE_TAG),-$(RISCC_FEATURE_TAG))
 RISCC_LIB_OPT ?= -Oz
 ifeq ($(filter $(RISCC_LIB_OPT),-O0 -O1 -O2 -O3 -Os -Oz),)
 $(error RISCC_LIB_OPT must be -O0, -O1, -O2, -O3, -Os or -Oz)
 endif
-RISCC_RUNTIME_SUFFIX := $(if $(filter -Oz,$(RISCC_LIB_OPT)),,$(RISCC_LIB_OPT))
+RISCC_RUNTIME_SUFFIX := $(RISCC_FEATURE_RUNTIME_SUFFIX)$(if $(filter -Oz,$(RISCC_LIB_OPT)),,$(RISCC_LIB_OPT))
 
 RISCC_XLEN ?= 16
 ifeq ($(filter $(RISCC_XLEN),16 32),)
@@ -39,12 +46,12 @@ RISCC_STARTUP_ARCH ?= $(RISCC_ARCH)
 ifeq ($(RISCC_XLEN),32)
 RISCC_LINKER_SCRIPT := firmware/rc32/unified.ld
 endif
-RISCC_TARGET_FEATURES ?=
 RISCC_TARGET_FLAGS ?= --target=riscc-none-elf -mcpu=$(PROFILE) \
 	$(RISCC_XLEN_FLAGS) $(addprefix -m,$(RISCC_TARGET_FEATURES))
 SIM_PROFILE_FLAGS := $(SIM_FLAGS_$(PROFILE)) \
 	$(RISCC_SIM_XLEN_FLAGS) \
-	$(patsubst mdu,--mdu,$(filter mdu,$(RISCC_TARGET_FEATURES)))
+	$(patsubst mdu,--mdu,$(filter mdu,$(RISCC_TARGET_FEATURES))) \
+	$(patsubst mulhu,--mulhu,$(filter mulhu,$(RISCC_TARGET_FEATURES)))
 RISCC_ASFLAGS ?= -ffreestanding
 RISCC_CFLAGS ?= $(if $(filter nano min,$(PROFILE)),-Oz,-Os) -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables \
@@ -68,7 +75,7 @@ IRQ_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/irq/, \
 	$(addsuffix .o,$(IRQ_MODULES)))
 IRQ_LIB := $(RISCC_FIRMWARE_BUILD)/libirq.a
 ifeq ($(RISCC_XLEN),32)
-INTEGER_C_MODULES :=
+INTEGER_C_MODULES := wide_mul_fast
 INTEGER_ASM_MODULES := integer shift constant_shift wide_shift wide_mul wide_div misc
 else
 INTEGER_C_MODULES := wide
@@ -79,7 +86,8 @@ INTEGER_C_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/builtins/, \
 	$(addsuffix .o,$(INTEGER_C_MODULES)))
 INTEGER_ASM_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/builtins/, \
 	$(addsuffix .o,$(INTEGER_ASM_MODULES)))
-INTEGER_OBJS := $(INTEGER_C_OBJS) $(INTEGER_ASM_OBJS)
+INTEGER_COMMON_OBJS := $(RISCC_FIRMWARE_BUILD)/builtins/bit_masks.o
+INTEGER_OBJS := $(INTEGER_C_OBJS) $(INTEGER_ASM_OBJS) $(INTEGER_COMMON_OBJS)
 COMPILER_RT_BUILTINS := external/llvm-project/compiler-rt/lib/builtins
 SOFT_FLOAT_MODULES := fp_mode \
 	addsf3 subsf3 mulsf3 divsf3 comparesf2 \
@@ -181,8 +189,23 @@ $(INTEGER_ASM_OBJS): \
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
 
+$(INTEGER_COMMON_OBJS): \
+		$(RISCC_FIRMWARE_BUILD)/builtins/%.o: \
+		firmware/builtins/%.S $(FIRMWARE_RULES) $(RISCC_CLANG)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
+
 $(filter %/div.o %/integer.o %/wide_div.o,$(INTEGER_ASM_OBJS)): \
 		firmware/builtins/div_tail.inc
+
+$(filter %/constant_shift.o,$(INTEGER_ASM_OBJS)): \
+		firmware/builtins/rotate.inc
+
+$(filter %/constant_shift.o %/shift.o,$(INTEGER_ASM_OBJS)): \
+		firmware/builtins/compact_shift.inc
+
+$(filter %/mul.o %/wide_mul.o,$(INTEGER_ASM_OBJS)): \
+		firmware/builtins/widen_mul.inc
 
 SOFT_FLOAT_SOURCE_DIR := firmware/$(if $(filter nano,$(PROFILE)),nano,$(RISCC_ARCH))
 
@@ -218,12 +241,14 @@ $(RISCC_FIRMWARE_BUILD)/libc/%.o: firmware/libc/%.c \
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) -Ifirmware/include -c $< -o $@
 
 $(LIBM_COMMON_C_OBJS): $(RISCC_FIRMWARE_BUILD)/libm/%.o: firmware/libm/%.c \
-		firmware/libm/internal.h $(LIBC_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
+		firmware/libm/internal.h firmware/libm/shift.h firmware/libm/arithmetic.h \
+		$(LIBC_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) -Ifirmware/include -c $< -o $@
 
 $(LIBM_ARCH_C_OBJS): $(RISCC_FIRMWARE_BUILD)/libm/arch/%.o: \
 		firmware/$(RISCC_ARCH)/%.c firmware/libm/internal.h \
+		firmware/libm/shift.h firmware/libm/arithmetic.h \
 		$(LIBC_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) \

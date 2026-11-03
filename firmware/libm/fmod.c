@@ -2,6 +2,8 @@
 #include <stdint.h>
 
 #include "internal.h"
+#include "arithmetic.h"
+#include "shift.h"
 
 static uint32_t quiet_float_nan(uint32_t bits)
 {

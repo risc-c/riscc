@@ -54,6 +54,22 @@ s16 __divmodhi4(s16 numerator, s16 denominator, s16 *remainder)
     return (s16)quotient;
 }
 
+/* Low/high return words are quotient/remainder, without a memory result. */
+u32 __riscc_udivmodhi(u16 numerator, u16 denominator);
+
+u32 __riscc_divmodhi(s16 numerator, s16 denominator)
+{
+    u16 numerator_sign = (u16)-(numerator < 0);
+    u16 denominator_sign = (u16)-(denominator < 0);
+    u16 quotient_sign = numerator_sign ^ denominator_sign;
+    u32 pair = __riscc_udivmodhi(
+        ((u16)numerator ^ numerator_sign) - numerator_sign,
+        ((u16)denominator ^ denominator_sign) - denominator_sign);
+    u16 quotient = ((u16)pair ^ quotient_sign) - quotient_sign;
+    u16 remainder = ((u16)(pair >> 16) ^ numerator_sign) - numerator_sign;
+    return ((u32)remainder << 16) | quotient;
+}
+
 typedef union
 {
     u32 all;

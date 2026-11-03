@@ -93,6 +93,16 @@ static __attribute__((noinline)) u32 shifted_byte(const u32 *p)
     return (*p << 3) & 0x7f8u;
 }
 
+static __attribute__((noinline)) u32 shifted_register_byte(u32 value)
+{
+    return (value << 8) & 0xff03u;
+}
+
+static __attribute__((noinline)) u64 shifted_register_wide(u64 value)
+{
+    return (value << 8) & 0xff00ull;
+}
+
 static __attribute__((noinline)) u32 shifted_half(const u32 *p)
 {
     return (*p << 3) & 0x7fff8u;
@@ -189,6 +199,12 @@ u16 rc32_test_codegen(void)
     value = ~value;
     if (shifted_byte(&value) != 0x438u || shifted_half(&value) != 0x54c38u)
         return 7;
+    if (shifted_register_byte(masked_merge_a) != 0x7800u ||
+        shifted_register_byte(masked_merge_ones) != 0xff00u ||
+        shifted_register_byte(masked_merge_zero) != 0 ||
+        shifted_register_wide(0x123456789abcdef0ull) != 0xf000ull ||
+        shifted_register_wide(0xffffffffffffffffull) != 0xff00ull)
+        return 15;
     if (equality_mask(value, value) != 0xffffffffu ||
         equality_mask(value, 0) != 0 || equality_mask(0, 0) != 0xffffffffu ||
         equality_mask(0x80000000u, 0) != 0)

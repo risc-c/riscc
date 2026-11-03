@@ -2,6 +2,8 @@
 `default_nettype none
 module riscc_cached_bench_tb #(
     parameter integer XLEN = 32,
+    parameter integer MULH = 0,
+    parameter integer VSH = 0,
     parameter integer CACHED = 1
 );
     reg clk = 0;
@@ -27,7 +29,7 @@ module riscc_cached_bench_tb #(
     reg i_ack = 0;
     reg [15:0] i_rdata = 0;
     generate if (CACHED != 0) begin : cached
-        riscc_cached #(.XLEN(XLEN)) dut (
+        riscc_cached #(.XLEN(XLEN), .MULH(MULH), .VSH(VSH)) dut (
             .clk(clk), .rst(rst), .irq(1'b0),
             .mem_cacheable(), .mem_addr(addr), .mem_wdata(wdata), .mem_wmask(sel), .mem_we(we),
             .mem_rdata(rdata), .mem_cyc(cyc), .mem_stb(stb), .mem_stall(1'b0), .mem_ack(ack)
@@ -43,7 +45,7 @@ module riscc_cached_bench_tb #(
         assign d_refill = dut.dcache.refill_accept && dut.dcache.refill_addr_beat == 0;
     end else begin : direct
         // Direct SRAM has the same held, one-clock replies as the board SRAM.
-        riscc_cached_pipe #(.XLEN(XLEN)) dut (
+        riscc_cached_pipe #(.XLEN(XLEN), .MULH(MULH), .VSH(VSH)) dut (
         .iflush_req(), .iflush_ack(1'b1),
             .clk(clk), .rst(rst), .irq(1'b0),
             .imem_local(),
