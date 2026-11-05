@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run architectural MULHU/VSH checks for riscc_cached.
+"""Run architectural MULHU/VSH/ADDS checks for riscc_cached.
 
 The Verilog fixture is intentionally parameterized so a focused edit can run
-one XLEN/feature/frontend tuple, while the default covers base, MULH, VSH and
-combined configurations on both RC16 and RC32.
+one XLEN/feature/frontend tuple.  The default retains the full base/MULH/VSH
+matrix and adds ADDS coverage without MULHU, with MULHU, and with combined
+MULHU+VSH on both widths and both register-file frontends.
 """
 
 from __future__ import annotations
@@ -17,14 +18,15 @@ from pathlib import Path
 
 
 def build_one(root: Path, verilator: str, xlen: int, mulh: int, vsh: int,
+              adds: int,
               frontend: str, timeout: int) -> tuple[str, Path]:
-    name = f"x{xlen}-mulh{mulh}-vsh{vsh}-{frontend}"
+    name = f"x{xlen}-mulh{mulh}-vsh{vsh}-adds{adds}-{frontend}"
     out = root / "build/test-cached-extensions" / name
     out.mkdir(parents=True, exist_ok=True)
     command = [
         verilator, "--binary", "--timing", "--top-module",
         "riscc_cached_extensions_tb", f"-GXLEN={xlen}", f"-GMULH={mulh}",
-        f"-GVSH={vsh}", "--Mdir", str(out), "-j", "4",
+        f"-GVSH={vsh}", f"-GADDS={adds}", "--Mdir", str(out), "-j", "4",
     ]
     if frontend == "ecp5":
         command.append("-DRISCC_ECP5")
@@ -79,6 +81,7 @@ def main() -> None:
     parser.add_argument("--xlen", type=int, choices=(16, 32), action="append")
     parser.add_argument("--mulh", type=int, choices=(0, 1), action="append")
     parser.add_argument("--vsh", type=int, choices=(0, 1), action="append")
+    parser.add_argument("--adds", type=int, choices=(0, 1), action="append")
     parser.add_argument("--frontend", choices=("ecp5", "agilex", "all"),
                         default="all")
     parser.add_argument("--timeout", type=int, default=120,
@@ -96,23 +99,36 @@ def main() -> None:
     mulhs = args.mulh or [0, 1]
     vshs = args.vsh or [0, 1]
     frontends = ("ecp5", "agilex") if args.frontend == "all" else (args.frontend,)
-    for xlen in xlens:
-        for mulh in mulhs:
-            for vsh in vshs:
-                for frontend in frontends:
-                    name, out = build_one(root, args.verilator, xlen, mulh, vsh,
-                                          frontend, args.timeout)
-                    irq_cycles = args.irq_cycle
-                    if irq_cycles is None:
-                        cycles = run_one(root, name, out, args.timeout,
-                                         args.stall_seed, -1, args.stall_mode)
-                        # Choose positions within this program's measured run,
-                        # including when stalls are disabled or latency changes.
-                        irq_cycles = ([cycles // 10, cycles // 3, 2 * cycles // 3]
-                                      if mulh or vsh else [])
-                    for irq_cycle in irq_cycles:
-                        run_one(root, name, out, args.timeout, args.stall_seed,
-                                irq_cycle, args.stall_mode)
+    if args.adds is None:
+        # Preserve the established baseline matrix.  ADDS is then exercised
+        # with no multiplier, with MULHU, and with MULHU+VSH.  Keep the
+        # extension filters effective for focused invocations as well.
+        configs = [(xlen, mulh, vsh, 0, frontend)
+                   for xlen in xlens for mulh in mulhs for vsh in vshs
+                   for frontend in frontends]
+        configs += [(xlen, mulh, vsh, 1, frontend)
+                    for xlen in xlens
+                    for mulh, vsh in ((0, 0), (1, 0), (1, 1))
+                    if mulh in mulhs and vsh in vshs
+                    for frontend in frontends]
+    else:
+        configs = [(xlen, mulh, vsh, adds, frontend)
+                   for xlen in xlens for mulh in mulhs for vsh in vshs
+                   for adds in args.adds for frontend in frontends]
+    for xlen, mulh, vsh, adds, frontend in configs:
+        name, out = build_one(root, args.verilator, xlen, mulh, vsh, adds,
+                              frontend, args.timeout)
+        irq_cycles = args.irq_cycle
+        if irq_cycles is None:
+            cycles = run_one(root, name, out, args.timeout,
+                             args.stall_seed, -1, args.stall_mode)
+            # Choose positions within this program's measured run, including
+            # when stalls are disabled or latency changes.
+            irq_cycles = ([cycles // 10, cycles // 3, 2 * cycles // 3]
+                          if mulh or vsh or adds else [])
+        for irq_cycle in irq_cycles:
+            run_one(root, name, out, args.timeout, args.stall_seed,
+                    irq_cycle, args.stall_mode)
 
 
 if __name__ == "__main__":

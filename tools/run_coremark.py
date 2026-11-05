@@ -147,15 +147,22 @@ def parse_full32_fixture(output: str, cycle_base: int = 0) -> dict:
     }
 
 
-def parse_cached_fixture(output: str, cached: bool, mulhu: bool = False) -> dict:
+def parse_cached_fixture(
+    output: str, cached: bool, mulhu: bool = False, adds: bool = False,
+    vsh: bool = False,
+) -> dict:
     """Validate the shared SRAM/cache fixture used for comparison runs."""
     lines = output.splitlines()
     configs = [line for line in lines if line.startswith("COREMARK_CONFIG")]
     if configs != [f"COREMARK_CONFIG cached={int(cached)} btb_entries=32"]:
         raise ValueError("missing or incorrect Cached RTL configuration")
     features = [line for line in lines if line.startswith("COREMARK_FEATURES")]
-    if features != [f"COREMARK_FEATURES mulhu={int(mulhu)} vsh=0"]:
-        raise ValueError("expected Cached feature metadata matching MULHU with VSH disabled")
+    if features != [
+        f"COREMARK_FEATURES mulhu={int(mulhu)} adds={int(adds)} vsh={int(vsh)}"
+    ]:
+        raise ValueError(
+            "expected Cached feature metadata matching MULHU/ADDS/VSH"
+        )
     done_lines = [line for line in lines if line.startswith("COREMARK_DONE")]
     if len(done_lines) != 1:
         raise ValueError("missing or duplicate Cached terminal result")
@@ -165,8 +172,12 @@ def parse_cached_fixture(output: str, cached: bool, mulhu: bool = False) -> dict
     return {
         "fixture_cycles": int(done.group(1)),
         "btb_entries": 32,
-        "target_features": ["mulhu"] if mulhu else [],
-        "rtl_parameters": {"MULH": int(mulhu), "VSH": 0},
+        "target_features": (
+            (["mulhu"] if mulhu else [])
+            + (["adds"] if adds else [])
+            + (["vsh"] if vsh else [])
+        ),
+        "rtl_parameters": {"MULH": int(mulhu), "ADDS": int(adds), "VSH": int(vsh)},
         "memory_data_bits": 32,
         "core_variant": "Cached" if cached else "SRAM",
     }
@@ -175,13 +186,14 @@ def parse_cached_fixture(output: str, cached: bool, mulhu: bool = False) -> dict
 def parse_rtl_output(
     output: str, mode: str, iterations: int, clock_hz: int, cached: bool,
     mulhu: bool = False, core: str | None = None, cycle_base: int = 0,
+    adds: bool = False, vsh: bool = False,
 ) -> dict:
     if core == "full32":
-        if mulhu:
-            raise ValueError("Full32 fixture does not support --mulhu")
+        if mulhu or adds or vsh:
+            raise ValueError("Full32 fixture does not support optional Cached features")
         fixture = parse_full32_fixture(output, cycle_base)
     else:
-        fixture = parse_cached_fixture(output, cached, mulhu)
+        fixture = parse_cached_fixture(output, cached, mulhu, adds, vsh)
     result = parse_output(output, mode, iterations, clock_hz)
     if result["timed_cycles"] >= fixture["fixture_cycles"]:
         raise ValueError("timed interval exceeds total fixture cycles")
@@ -189,11 +201,12 @@ def parse_rtl_output(
     return result
 
 
-def rtl_metadata(rtl_cores: list[str], mulhu: bool) -> dict:
+def rtl_metadata(rtl_cores: list[str], mulhu: bool, adds: bool = False,
+                 vsh: bool = False) -> dict:
     """Describe and hash the RTL fixtures shared by the benchmark runners."""
     full32_selected = "full32" in rtl_cores
-    if full32_selected and mulhu:
-        raise ValueError("Full32 RTL does not support --mulhu (its MDU is 0)")
+    if full32_selected and (mulhu or adds or vsh):
+        raise ValueError("Full32 RTL does not support optional Cached features")
     cached_selected = not full32_selected or any(name != "full32" for name in rtl_cores)
     rtl_sources = []
     if full32_selected:
@@ -225,12 +238,18 @@ def rtl_metadata(rtl_cores: list[str], mulhu: bool) -> dict:
         defines = ["RISCC_INFERRED_SYNC_RF"]
     else:
         multiply = "paired high/low multiply" if mulhu else "hardware multiply"
-        architecture = f"RC32 Full, {multiply}, software division"
+        adds_text = ", ADD with S-register source" if adds else ""
+        vsh_text = ", variable shifts" if vsh else ""
+        architecture = f"RC32 Full, {multiply}{adds_text}{vsh_text}, software division"
         memory = "SRAM/Cached: 64 KiB unified SRAM, native 32-bit data and fast block RF"
         defines = ["RISCC_FAST_BLOCK_RF"]
     return {
         "architecture": architecture,
-        "target_features": ["mulhu"] if mulhu else [],
+        "target_features": (
+            (["mulhu"] if mulhu else [])
+            + (["adds"] if adds else [])
+            + (["vsh"] if vsh else [])
+        ),
         "memory": memory,
         "rtl_defines": defines,
         "source_sha256": {
@@ -241,7 +260,9 @@ def rtl_metadata(rtl_cores: list[str], mulhu: bool) -> dict:
 
 
 def run(args: argparse.Namespace) -> dict:
-    metadata = rtl_metadata([name for name, _ in args.rtl or []], args.mulhu)
+    metadata = rtl_metadata(
+        [name for name, _ in args.rtl or []], args.mulhu, args.adds, args.vsh
+    )
     manifest = check_sources()
     compiler = subprocess.check_output([args.compiler, "--version"], text=True)
     source_hashes = metadata["source_sha256"]
@@ -302,6 +323,10 @@ def run(args: argparse.Namespace) -> dict:
             )
             if args.mulhu:
                 jobs[-1][1].append("--mulhu")
+            if args.adds:
+                jobs[-1][1].append("--adds")
+            if args.vsh:
+                jobs[-1][1].append("--vsh")
         for name, binary in args.rtl or []:
             command = (
                 [
@@ -357,7 +382,8 @@ def run(args: argparse.Namespace) -> dict:
             else:
                 result = parse_rtl_output(
                     completed.stdout, mode, args.iterations, args.clock_hz,
-                    name == "cached", args.mulhu, name, args.cycle_base,
+                    name == "cached", mulhu=args.mulhu, core=name,
+                    cycle_base=args.cycle_base, adds=args.adds, vsh=args.vsh,
                 )
             result.update(
                 {
@@ -392,6 +418,10 @@ def main() -> int:
     parser.add_argument("--rtl", action="append", type=parse_core)
     parser.add_argument("--mulhu", action="store_true",
                         help="enable and validate the paired high/low MULHU feature")
+    parser.add_argument("--adds", action="store_true",
+                        help="enable and validate ADD with an S-register source")
+    parser.add_argument("--vsh", action="store_true",
+                        help="enable and validate the optional variable-shift feature")
     parser.add_argument("--max-insns", type=int, default=200_000_000)
     parser.add_argument("--max-cycles", type=int, default=200_000_000)
     parser.add_argument("--timeout", type=int, default=300)

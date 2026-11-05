@@ -2,20 +2,22 @@
 //
 // The test uses the public backing port only.  Programs write every result to
 // an architectural result area, so the checker does not depend on
-// pipeline state or extension latency.  MULHU is enabled by MULH and compact
-// register-count shifts by VSH.
+// pipeline state or extension latency.  MULHU is enabled by MULH, compact
+// register-count shifts by VSH, and direct S-register addition by ADDS.
 
 `default_nettype none
 
 module riscc_cached_extensions_tb #(
     parameter integer XLEN = 16,
     parameter integer MULH = 0,
-    parameter integer VSH = 0
+    parameter integer VSH = 0,
+    parameter integer ADDS = 0
 );
     localparam integer MEM_WORDS = 1 << 14;
-    localparam integer RESULT_BASE = 32'h00001000;
-    localparam integer DATA_BASE = 32'h00001400;
-    localparam integer DONE_BASE = 32'h00001800;
+    // Leave enough low memory for the generated RC32 MULHU+VSH+ADDS image.
+    localparam integer RESULT_BASE = 32'h00004000;
+    localparam integer DATA_BASE = 32'h00004400;
+    localparam integer DONE_BASE = 32'h00004800;
     localparam integer RESULT_SLOTS = 64;
     localparam integer RESULT_SLOT_BAD = 14;
     localparam integer RESULT_SLOT_IRQ = 15;
@@ -37,6 +39,8 @@ module riscc_cached_extensions_tb #(
     localparam integer SHIFT_RANDOM = 4;
     localparam integer SHIFT_TOTAL = SHIFT_CASES + SHIFT_RANDOM;
     localparam integer MUL_VECTORS = 10;
+    localparam integer ADDS_VECTORS = 16;
+    localparam integer ADDS_RESULTS = ADDS_VECTORS + 2 + MULH;
     localparam integer IMMEDIATE_CASES = 16;
     localparam integer STREAMS = 8;
     localparam integer STREAM_CASES = SHIFT_TOTAL;
@@ -80,6 +84,8 @@ module riscc_cached_extensions_tb #(
     reg seen [0:RESULT_SLOTS-1];
     reg [31:0] stream_expected [0:STREAMS-1][0:STREAM_CASES-1];
     integer stream_seen [0:STREAMS-1];
+    reg [31:0] adds_expected [0:ADDS_RESULTS-1];
+    integer adds_seen;
 
     assign mem_ack = response_pending_q;
     assign mem_rdata = response_data_q;
@@ -98,6 +104,7 @@ module riscc_cached_extensions_tb #(
         .XLEN(XLEN),
         .MULH(MULH),
         .VSH(VSH),
+        .ADDS(ADDS),
         .RESET_PC(0)
     ) dut (
         .clk(clk), .rst(rst), .irq(irq),
@@ -306,6 +313,31 @@ module riscc_cached_extensions_tb #(
         end
     endtask
 
+    task automatic emit_mts(
+        inout [31:0] pc, input [2:0] sreg, input [2:0] rs);
+        begin
+            emit_r(pc, sreg, rs, 5'h1f, 3'd3); // MTS S[sreg], r[rs]
+        end
+    endtask
+
+    task automatic emit_cli(inout [31:0] pc);
+        begin emit_r(pc, 3'd2, 3'd0, 5'h1f, 3'd0); end
+    endtask
+
+    task automatic emit_sti(inout [31:0] pc);
+        begin emit_r(pc, 3'd7, 3'd0, 5'h1f, 3'd0); end
+    endtask
+
+    // The encoding places the S-register on the existing RF A port and the
+    // GPR on port B.  Keep the public spelling in the task as ADDS rd, Sa, rb.
+    task automatic emit_adds(
+        inout [31:0] pc, input [2:0] rd, input [2:0] sreg,
+        input [2:0] rb);
+        begin
+            emit_r(pc, rd, sreg, 5'h18, rb);
+        end
+    endtask
+
     task automatic emit_store_base(
         inout [31:0] pc, input [2:0] rs, input [2:0] base,
         input integer slot);
@@ -321,9 +353,7 @@ module riscc_cached_extensions_tb #(
         inout [31:0] pc, input [2:0] rs, input integer slot);
         reg [31:0] next_pc;
         begin
-            // Keep the large RC32 generated program observable to Verilator's
-            // task lowering; this is elaboration-time only and emits a few
-            // concise markers, not per-cycle tracing.
+            // Keep the caller PC explicit while composing a nested store.
             next_pc = pc;
             emit_store_base(next_pc, rs, 3'd7, slot);
             pc = next_pc;
@@ -358,6 +388,8 @@ module riscc_cached_extensions_tb #(
                 end
             end
             pc = next_pc;
+            // Keep nested task PC updates observable in the large RC32 image.
+            codegen_checksum_q = codegen_checksum_q ^ pc;
         end
     endtask
 
@@ -374,6 +406,13 @@ module riscc_cached_extensions_tb #(
         input [XLEN-1:0] value);
         begin
             stream_expected[stream][index] = {{(32-XLEN){1'b0}}, value};
+        end
+    endtask
+
+    task automatic expect_adds(
+        input integer index, input [XLEN-1:0] value);
+        begin
+            adds_expected[index] = {{(32-XLEN){1'b0}}, value};
         end
     endtask
 
@@ -399,7 +438,7 @@ module riscc_cached_extensions_tb #(
         reg [2*XLEN-1:0] product;
         reg [XLEN-1:0] va;
         reg [XLEN-1:0] vb;
-        integer next_pc;
+        reg [31:0] next_pc;
         begin
             next_pc = pc;
             emit_const(next_pc, 3'd4, MUL_A);
@@ -446,7 +485,7 @@ module riscc_cached_extensions_tb #(
     endtask
 
     task automatic emit_immediate_vector(inout [31:0] pc, input integer index);
-        reg [31:0] next_pc;
+        integer next_pc;
         reg [XLEN-1:0] value;
         integer count;
         begin
@@ -465,6 +504,71 @@ module riscc_cached_extensions_tb #(
             emit_store(next_pc, 3'd0, 26);
             expect_stream(7, index, $signed(value) >>> count);
             pc = next_pc;
+        end
+    endtask
+
+    task automatic emit_adds_vector(
+        inout [31:0] pc, input integer index, input [2:0] rd,
+        input [2:0] ra, input [2:0] sreg);
+        reg [XLEN-1:0] gpr_value;
+        reg [XLEN-1:0] s_value;
+        reg [XLEN-1:0] result;
+        reg [31:0] next_pc;
+        begin
+            case (((index >> 3) + index) & 3)
+                0: begin gpr_value = {XLEN{1'b1}}; s_value = {{(XLEN-1){1'b0}}, 1'b1}; end
+                1: begin gpr_value = {XLEN{1'b1}}; s_value = {XLEN{1'b1}}; end
+                2: begin gpr_value = {1'b1, {(XLEN-1){1'b0}}}; s_value = {{(XLEN-1){1'b0}}, 1'b1}; end
+                default: begin gpr_value = {{(XLEN-1){1'b0}}, 1'b1}; s_value = {1'b1, {(XLEN-1){1'b0}}}; end
+            endcase
+            result = gpr_value + s_value;
+            next_pc = pc;
+            if ((sreg == 3'd0) || (ra == 3'd7))
+                emit_cli(next_pc);
+            emit_const(next_pc, ra, gpr_value);
+            if (ra == 3'd6)
+                emit_const(next_pc, 3'd5, s_value);
+            else
+                emit_const(next_pc, 3'd6, s_value);
+            if (ra == 3'd6)
+                emit_mts(next_pc, sreg, 3'd5);
+            else
+                emit_mts(next_pc, sreg, 3'd6);
+            emit_adds(next_pc, rd, sreg, ra);
+            if (ra == 3'd7)
+                emit_const(next_pc, 3'd7, xlen_value(RESULT_BASE));
+            if ((sreg == 3'd0) || (ra == 3'd7))
+                emit_sti(next_pc);
+            emit_store(next_pc, rd, 27);
+            expect_adds(index, result);
+            pc = next_pc;
+        end
+    endtask
+
+    // Keep r7's result copy and IRQ-base restoration explicit before STI.
+    task automatic emit_adds_r7_vector(
+        inout [31:0] pc, input integer index);
+        reg [XLEN-1:0] gpr_value;
+        reg [XLEN-1:0] s_value;
+        reg [XLEN-1:0] result;
+        begin
+            case (((index >> 3) + index) & 3)
+                0: begin gpr_value = {XLEN{1'b1}}; s_value = {{(XLEN-1){1'b0}}, 1'b1}; end
+                1: begin gpr_value = {XLEN{1'b1}}; s_value = {XLEN{1'b1}}; end
+                2: begin gpr_value = {1'b1, {(XLEN-1){1'b0}}}; s_value = {{(XLEN-1){1'b0}}, 1'b1}; end
+                default: begin gpr_value = {{(XLEN-1){1'b0}}, 1'b1}; s_value = {1'b1, {(XLEN-1){1'b0}}}; end
+            endcase
+            result = gpr_value + s_value;
+            emit_cli(pc);
+            emit_const(pc, 3'd6, gpr_value);
+            emit_const(pc, 3'd5, s_value);
+            emit_mts(pc, 3'd6, 3'd5);
+            emit_adds(pc, 3'd7, 3'd6, 3'd6);
+            emit_r(pc, 3'd6, 3'd7, 5'h05, 3'd7);
+            emit_const(pc, 3'd7, xlen_value(RESULT_BASE));
+            emit_sti(pc);
+            emit_store(pc, 3'd6, 27);
+            expect_adds(index, result);
         end
     endtask
 
@@ -495,7 +599,7 @@ module riscc_cached_extensions_tb #(
             emit_const(pc, 3'd5, xlen_value(DATA_BASE));
             emit_i(pc, 3'd1, 3'd0, 8'd1);
             // STI: enable interrupts after architectural setup.
-            put16(pc, enc_r(3'd7, 3'd0, 5'h1f, 3'd0)); pc = pc + 2;
+            emit_sti(pc);
 
             if (MULH != 0) begin
                 emit_mulhu(pc, 3'd3, 3'd4, 3'd2, 0, 1);
@@ -581,6 +685,67 @@ module riscc_cached_extensions_tb #(
                 expect_slot(0, funnel_value |
                             {{(XLEN-1){1'b0}}, MUL_B[XLEN-1]});
                 emit_store(pc, 3'd5, 0);
+            end
+
+            if (ADDS != 0) begin
+                // Cover every GPR and S-register source.  Interrupts are
+                // masked while S0 or r7 is temporarily overwritten; each
+                // vector restores the handler base before re-enabling IRQs.
+                for (k = 0; k < ADDS_VECTORS; k = k + 1) begin
+                    case (k % 8)
+                        0: emit_adds_vector(pc, k, 3'd0, 3'd0, 3'd0);
+                        1: emit_adds_vector(pc, k, 3'd1, 3'd1, 3'd1);
+                        2: emit_adds_vector(pc, k, 3'd2, 3'd2, 3'd2);
+                        3: emit_adds_vector(pc, k, 3'd3, 3'd3, 3'd3);
+                        4: emit_adds_vector(pc, k, 3'd4, 3'd4, 3'd4);
+                        5: emit_adds_vector(pc, k, 3'd5, 3'd5, 3'd5);
+                        6: emit_adds_r7_vector(pc, k);
+                        default: emit_adds_vector(pc, k, 3'd6, 3'd7, 3'd7);
+                    endcase
+                end
+
+                // ADDS -> ADD -> store and a sign branch consume the result
+                // without an intervening move.  The branch must be taken.
+                emit_const(pc, 3'd1, {1'b1, {(XLEN-1){1'b0}}});
+                emit_const(pc, 3'd2, {{(XLEN-1){1'b0}}, 1'b1});
+                emit_mts(pc, 3'd4, 3'd2);
+                emit_adds(pc, 3'd1, 3'd4, 3'd1);
+                emit_const(pc, 3'd0, {XLEN{1'b0}});
+                emit_r(pc, 3'd0, 3'd1, 5'h00, 3'd0);
+                expect_slot(28, {1'b1, {(XLEN-1){1'b0}}} +
+                            {{(XLEN-1){1'b0}}, 1'b1});
+                emit_store(pc, 3'd0, 28);
+                emit_branch_bad(pc, 3'd2, RESULT_SLOT_BAD);
+
+                // A load result is the GPR source of ADDS.  Then load r2
+                // while ADDS reads r4 and S2: the same numeric load/S-bank
+                // index must not create a false S-bank load-use dependency.
+                emit_const(pc, 3'd5, xlen_value(DATA_BASE));
+                emit_mts(pc, 3'd3, 3'd2);
+                emit_load(pc, 3'd3, 3'd5, 0);
+                emit_adds(pc, 3'd4, 3'd3, 3'd3);
+                expect_adds(ADDS_VECTORS, MUL_B + {{(XLEN-1){1'b0}}, 1'b1});
+                emit_store(pc, 3'd4, 27);
+                emit_const(pc, 3'd4, MUL_B);
+                emit_const(pc, 3'd1, {XLEN{1'b1}});
+                emit_mts(pc, 3'd2, 3'd1);
+                emit_load(pc, 3'd2, 3'd5, 0);
+                emit_adds(pc, 3'd5, 3'd2, 3'd4);
+                expect_adds(ADDS_VECTORS + 1, MUL_B + {XLEN{1'b1}});
+                emit_store(pc, 3'd5, 27);
+
+                // A MULHU completion can immediately feed MTS and then ADDS.
+                if (MULH != 0) begin
+                    emit_const(pc, 3'd4, MUL_A);
+                    emit_const(pc, 3'd2, MUL_B);
+                    emit_r(pc, 3'd3, 3'd4, 5'h14, 3'd2);
+                    emit_mts(pc, 3'd5, 3'd3);
+                    emit_adds(pc, 3'd6, 3'd5, 3'd4);
+                    product = MUL_A * MUL_B;
+                    expect_adds(ADDS_VECTORS + 2,
+                                product[XLEN-1:0] + product[2*XLEN-1:XLEN]);
+                    emit_store(pc, 3'd6, 27);
+                end
             end
 
             if (VSH != 0) begin
@@ -691,8 +856,8 @@ module riscc_cached_extensions_tb #(
     task automatic fail(input [8*96-1:0] message);
         begin
             failures_q = failures_q + 1;
-            $display("FAIL XLEN=%0d MULH=%0d VSH=%0d cycle=%0d: %0s",
-                     XLEN, MULH, VSH, cycle_q, message);
+            $display("FAIL XLEN=%0d MULH=%0d VSH=%0d ADDS=%0d cycle=%0d: %0s",
+                     XLEN, MULH, VSH, ADDS, cycle_q, message);
             $fatal(1, "cached extension test failed");
         end
     endtask
@@ -763,7 +928,16 @@ module riscc_cached_extensions_tb #(
                         if (slot == RESULT_SLOT_SHIFT + 1) stream_id = 1;
                         if (slot == RESULT_SLOT_SHIFT + 2) stream_id = 2;
                         if (slot >= 24 && slot <= 26) stream_id = slot - 19;
-                        if (stream_id >= 0) begin
+                        if (slot == 27) begin
+                            if (adds_seen >= ADDS_RESULTS)
+                                fail("too many repeated ADDS result stores");
+                            if (write_value !== adds_expected[adds_seen]) begin
+                                $display("ADDS_MISMATCH index=%0d got=%08x expected=%08x",
+                                         adds_seen, write_value, adds_expected[adds_seen]);
+                                fail("repeated ADDS result mismatch");
+                            end
+                            adds_seen = adds_seen + 1;
+                        end else if (stream_id >= 0) begin
                             stream_index = stream_seen[stream_id];
                             if (stream_index >=
                                 (stream_id >= 5 ? IMMEDIATE_CASES :
@@ -826,6 +1000,9 @@ module riscc_cached_extensions_tb #(
             for (slot = 0; slot < STREAM_CASES; slot = slot + 1)
                 stream_expected[i][slot] = 32'b0;
         end
+        adds_seen = 0;
+        for (i = 0; i < ADDS_RESULTS; i = i + 1)
+            adds_expected[i] = 32'b0;
         put_word(DATA_BASE, MUL_B32);
         codegen_checksum_q = 0;
         build_program();
@@ -833,11 +1010,10 @@ module riscc_cached_extensions_tb #(
             for (i = 16; i < 80; i = i + 2)
                 codegen_checksum_q = codegen_checksum_q ^ backing[i >> 2];
         end
-        // Nested emitters intentionally use local PC temporaries.  Reassert
-        // the two fixed vectors after generation so no malformed alias can
-        // ever turn a data-program fragment into the reset/IRQ entry.
+        // Keep the reset and IRQ entries outside the generated program.
         put16(0, enc_branch(3'd4, 8'sd7));
-        put16(4, enc_mem(1'b1, 3'd0, 3'd7, imm8(RESULT_SLOT_IRQ*WORD_BYTES)));
+        put16(4, enc_mem(1'b1, 3'd0, 3'd7,
+                         imm8(RESULT_SLOT_IRQ*WORD_BYTES)));
         put16(6, enc_r(3'd5, 3'd0, 5'h1f, 3'd0));
         max_cycles_q = 200000;
         irq_cycle_q = IRQ_DEFAULT;
@@ -874,14 +1050,17 @@ module riscc_cached_extensions_tb #(
                 fail("immediate-shift result store missing");
             if (bad_writes_q != 0)
                 fail("wrong-path branch store observed");
-            if ((MULH != 0 || VSH != 0) && irq_cycle_q >= 0 && irq_entries_q == 0)
+            if ((MULH != 0 || VSH != 0 || ADDS != 0) && irq_cycle_q >= 0 && irq_entries_q == 0)
                 fail("IRQ did not reach the architectural handler");
-            $display("PASS XLEN=%0d MULH=%0d VSH=%0d cycles=%0d results=%0d irq_entries=%0d stalls=%0d",
-                     XLEN, MULH, VSH, cycle_q, result_writes_q,
+            if (ADDS != 0 && adds_seen != ADDS_RESULTS)
+                fail("ADDS result store missing");
+            $display("PASS XLEN=%0d MULH=%0d VSH=%0d ADDS=%0d cycles=%0d results=%0d irq_entries=%0d stalls=%0d",
+                     XLEN, MULH, VSH, ADDS, cycle_q, result_writes_q,
                      irq_entries_q, stall_enable_q);
             $finish;
         end
     end
+
 endmodule
 
 `default_nettype wire

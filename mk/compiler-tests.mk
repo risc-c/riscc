@@ -21,7 +21,7 @@ COMPILER_MAX_INSNS ?= 1000000
 # the ordinary profile matrix keeps its established sliced-core fixtures.
 COMPILER_RTL_MDU := $(if $(filter mdu,$(RISCC_TARGET_FEATURES)),2,$(if $(filter mulhu,$(RISCC_TARGET_FEATURES)),1,0))
 compiler_native_tb = $(if $(filter-out 0,$(COMPILER_RTL_MDU)),build/test/wide/$(1)/$(PROFILE)/$(COMPILER_RTL_MDU)/native/tb,$(if $(filter 32,$(1)),build/test/rc32/$(PROFILE)/16/tb,build/test/rc16/native/$(PROFILE)/16/tb))
-COMPILER_SIM_FEATURE_FLAGS := $(addprefix --,$(filter mulhu mdu,$(RISCC_TARGET_FEATURES)))
+COMPILER_SIM_FEATURE_FLAGS := $(addprefix --,$(filter mulhu mdu adds vsh,$(RISCC_TARGET_FEATURES)))
 # The feature suite exercises software-emulated arithmetic on bit-serial Nano.
 FEATURE_MAX_INSNS ?= 2000000
 FEATURE_RTL_MAX_CYCLES ?= 60000000
@@ -804,13 +804,19 @@ BENCHMARK_RTL_TIMEOUT ?= 300
 # Select cache to measure the separate I/D caches and backing SRAM instead.
 BENCHMARK_CACHED_MEMORY ?= sram
 BENCHMARK_RTL_MULHU := $(if $(filter mulhu mdu,$(RISCC_TARGET_FEATURES)),1,0)
+BENCHMARK_RTL_ADDS := $(if $(filter adds,$(RISCC_TARGET_FEATURES)),1,0)
+BENCHMARK_RTL_VSH := $(if $(filter vsh,$(RISCC_TARGET_FEATURES)),1,0)
 ifneq ($(filter compiler-benchmarks-rtl,$(MAKECMDGOALS)),)
 ifneq ($(filter mdu,$(RISCC_TARGET_FEATURES)),)
 $(error Cached comparisons use software division; select RISCC_TARGET_FEATURES=mulhu)
 endif
 endif
-ifeq ($(BENCHMARK_RTL_MULHU),1)
-BENCHMARK_CACHED_DSP := build/compiler-rtl/cached/$(RISCC_XLEN)/mulhu/$(BENCHMARK_CACHED_MEMORY)/Vriscc_cached_bench_tb
+BENCHMARK_CACHED_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(strip \
+	$(if $(filter 1,$(BENCHMARK_RTL_MULHU)),mulhu) \
+	$(if $(filter 1,$(BENCHMARK_RTL_ADDS)),adds) \
+	$(if $(filter 1,$(BENCHMARK_RTL_VSH)),vsh)))
+ifneq ($(BENCHMARK_CACHED_FEATURE_TAG),)
+BENCHMARK_CACHED_DSP := build/compiler-rtl/cached/$(RISCC_XLEN)/$(BENCHMARK_CACHED_FEATURE_TAG)/$(BENCHMARK_CACHED_MEMORY)/Vriscc_cached_bench_tb
 BENCHMARK_RTL_FAST_TBS :=
 BENCHMARK_RTL_FAST_ARGS :=
 else
@@ -822,26 +828,27 @@ BENCHMARK_RTL_FAST_ARGS := \
 	--core fast-dsp="$(abspath build/test/$(call fast_family,$(RISCC_XLEN))/ecp5-block/dsp/tb)"
 endif
 BENCHMARK_CACHED_ARGS := --native-core cached-$(BENCHMARK_CACHED_MEMORY)-dsp="$(abspath $(BENCHMARK_CACHED_DSP))"
-BENCHMARK_RTL_BASE_TB := $(call wide_tb,$(RISCC_XLEN),full,$(BENCHMARK_RTL_MULHU),native)
+BENCHMARK_RTL_BASE_TB := $(if $(filter 1,$(BENCHMARK_RTL_ADDS) $(BENCHMARK_RTL_VSH)),,$(call wide_tb,$(RISCC_XLEN),full,$(BENCHMARK_RTL_MULHU),native))
 BENCHMARK_RTL_TBS := $(BENCHMARK_RTL_BASE_TB) \
 	$(BENCHMARK_RTL_FAST_TBS) \
 	$(BENCHMARK_CACHED_DSP)
 
-# MULHU comparisons use the same 32-entry BTB and synchronous block RF as
-# CoreMark/Embench. Fast has no MULHU extension and remains in the base matrix.
-define COMPILER_MULHU_CACHED_TB
-build/compiler-rtl/cached/$(1)/mulhu/$(2)/Vriscc_cached_bench_tb: \
+# Optional arithmetic comparisons use the same 32-entry BTB and synchronous
+# block RF as CoreMark/Embench. ADDS is only available on Cached fixtures.
+define COMPILER_CACHED_EXTENSION_TB
+build/compiler-rtl/cached/$(1)/$(3)/$(2)/Vriscc_cached_bench_tb: \
 		rtl/riscc_pipeline_shared.v rtl/riscc_cached.v $(RISCC_RF_RTL) \
 		test/riscc_cached_bench_tb.v $(COMPILER_RULES)
 	@mkdir -p $$(@D)
 	+$$(VERILATOR) --binary --timing -j 4 $$(VERILATOR_MAKEFLAGS_ARG) \
-	  --top-module riscc_cached_bench_tb -GXLEN=$(1) -GMULH=1 -GVSH=0 \
+	  --top-module riscc_cached_bench_tb -GXLEN=$(1) -GVSH=$(if $(findstring vsh,$(3)),1,0) \
+	  -GMULH=$(if $(findstring mulhu,$(3)),1,0) -GADDS=$(if $(findstring adds,$(3)),1,0) \
 	  -GCACHED=$(if $(filter sram,$(2)),0,1) --Mdir $$(@D) \
 	  -DRISCC_FAST_BLOCK_RF \
 	  rtl/riscc_pipeline_shared.v rtl/riscc_cached.v test/riscc_cached_bench_tb.v
 endef
-$(foreach xlen,16 32,$(foreach memory,sram cache, \
-	$(eval $(call COMPILER_MULHU_CACHED_TB,$(xlen),$(memory)))))
+$(foreach xlen,16 32,$(foreach memory,sram cache,$(foreach feature,adds mulhu mulhu-adds vsh adds-vsh mulhu-vsh mulhu-adds-vsh, \
+	$(eval $(call COMPILER_CACHED_EXTENSION_TB,$(xlen),$(memory),$(feature))))))
 
 DHRYSTONE_OPT ?= -O2
 .PHONY: dhrystone
@@ -864,8 +871,10 @@ compiler-benchmarks-rtl: $(BENCHMARK_BINS) $(BENCHMARK_RTL_TBS) \
 	  --timeout $(BENCHMARK_RTL_TIMEOUT) \
 	  --xlen $(RISCC_XLEN) --profile $(PROFILE) \
 	  $(if $(filter 1,$(BENCHMARK_RTL_MULHU)),--mulhu) \
+	  $(if $(filter 1,$(BENCHMARK_RTL_ADDS)),--adds) \
+	  $(if $(filter 1,$(BENCHMARK_RTL_VSH)),--vsh) \
 	  --output "$(abspath $(COMPILER_BUILD)/benchmarks/rtl-cycles-$(BENCHMARK_CACHED_MEMORY).json)" \
-	  --core full-native="$(abspath $(BENCHMARK_RTL_BASE_TB))" \
+	  $(if $(BENCHMARK_RTL_BASE_TB),--core full-native="$(abspath $(BENCHMARK_RTL_BASE_TB))") \
 	  $(BENCHMARK_RTL_FAST_ARGS) \
 	  $(BENCHMARK_CACHED_ARGS)
 else
@@ -1068,7 +1077,8 @@ compiler-libc-size: $(COMPILER_BUILD)/libc/os/all.elf
 # Assembler encodings and full suite
 
 .PHONY: check-llvm-mc-encodings check-nano-mc-encodings \
-	check-rc32-mc-encodings check-runtime-sections test-isa test-compiler
+	check-rc32-mc-encodings check-runtime-sections test-isa test-compiler \
+	test-adds-compiler
 
 check-runtime-sections: test/compiler/check_runtime_sections.py \
 		$(RISCC_CLANG) $(RISCC_LLD)
@@ -1110,6 +1120,7 @@ test-isa: check-version check-llvm-mc-encodings check-nano-mc-encodings \
 	$(RC32_SYS_ISS_BIN) $(ISA_IRQ_BIN) $(ISA_IRQ_MDU_BIN) \
 	$(RC32_ISA_IRQ_BIN) $(RC32_FULL_ISA_IRQ_BIN) $(RC32_MDU_BIN) \
 	build/bin/rc32-mulh.bin test/compiler/test_mulhu_sim.py \
+	test/compiler/test_adds_sim.py \
 	$(ISA_IRQ_RC16_TBS) $(ISA_IRQ_PIPELINE_TBS) \
 	$(ISA_IRQ_RC32_SYS_TBS) $(ISA_IRQ_RC32_FULL_TBS) \
 	tools/test_irq_cycles.py
@@ -1118,6 +1129,7 @@ test-isa: check-version check-llvm-mc-encodings check-nano-mc-encodings \
 	$(RISCC_SIM) $(RC32_SYS_ISS_BIN) --rc32-sys --max-insns 5000
 	$(RISCC_SIM) $(RC32_MDU_BIN) --rc32-full --mdu --max-insns 5000
 	$(PYTHON) test/compiler/test_mulhu_sim.py --cpp $(RISCC_SIM)
+	$(PYTHON) test/compiler/test_adds_sim.py --cpp $(RISCC_SIM)
 	@for tb in $(ISA_IRQ_RC16_TBS) $(ISA_IRQ_PIPELINE_TBS); do \
 	  $(PYTHON) tools/test_irq_cycles.py --tb $$tb --image $(ISA_IRQ_BIN) \
 	    --jobs $(RISCC_BUILD_JOBS) $(ISA_IRQ_STALL_ARGS) \
@@ -1152,6 +1164,19 @@ TEST_COMPILER_PROFILE_RUNS := \
 # job starts.
 test-compiler: check-llvm-mc-encodings check-nano-mc-encodings \
 	check-rc32-mc-encodings check-runtime-sections $(TEST_COMPILER_PROFILE_RUNS)
+
+test-adds-compiler: llvm-riscc $(RISCC_SIM) \
+	test/compiler/adds_functional.c test/compiler/test_adds_functional.py
+	$(PYTHON) test/compiler/test_adds_functional.py \
+	  --llvm-bin $(LLVM_BIN) --sim $(RISCC_SIM) \
+	  --jobs $(RISCC_BUILD_JOBS)
+
+.PHONY: test-vsh-compiler
+test-vsh-compiler: llvm-riscc $(RISCC_SIM) \
+	test/compiler/vsh_functional.c test/compiler/test_vsh_functional.py
+	$(PYTHON) test/compiler/test_vsh_functional.py \
+	  --llvm-bin $(LLVM_BIN) --sim $(RISCC_SIM) \
+	  --jobs $(RISCC_BUILD_JOBS)
 
 test-compiler-rc16-nano: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 PROFILE=nano \

@@ -62,7 +62,9 @@ NANO_CONFIGS = ("nano",)
 RC32_CONFIGS = ("min", "sys", "full")
 RC32_WIDTHS = (1, 2, 4, 8, 16)
 RC16_CONFIGS = ("min", "sys", "full", "full-mulh", "full-muldiv")
-CACHED_CONFIGS = ("full", "full-mulh", "full-vsh", "full-mulh-vsh")
+CACHED_CONFIGS = ("full", "full-mulh", "full-vsh", "full-mulh-vsh",
+                  "full-adds", "full-mulh-adds", "full-vsh-adds",
+                  "full-mulh-vsh-adds")
 SERIAL16_WIDTHS = (1, 2, 4, 8)
 
 
@@ -97,6 +99,7 @@ def parse_config(config):
         "divu": "muldiv" in extensions,
         "mdu": bool(extensions & {"mulh", "muldiv"}),
         "vsh": "vsh" in extensions,
+        "adds": "adds" in extensions,
     }
 
 
@@ -113,6 +116,7 @@ class Gen:
         self.mulhu = cfg["mulhu"]
         self.divu = cfg["divu"]
         self.vsh = cfg["vsh"]
+        self.adds = cfg["adds"]
         self.label = 0
 
     def new_label(self, stem):
@@ -152,6 +156,14 @@ class Gen:
         op = self.rng.choice((2, 3, 7))
         rd, ra = self.rng.randint(1, 6), self.rng.randint(1, 6)
         return [vshift_asm(rd, ra, op, "word")]
+
+    def op_adds(self):
+        rd = self.rng.randint(1, 6)
+        rb = self.rng.randint(1, 6)
+        # S0..S2 belong to the fixture's interrupt ABI: S2 is the handler's
+        # GPR spill slot, so random ADDS must not depend on those registers.
+        sreg = self.rng.randint(3, 6)
+        return ["    ADDS  r%d, S%d, r%d" % (rd, sreg, rb)]
 
     def op_mdu(self):
         if self.divu and self.rng.random() < 0.5:
@@ -299,6 +311,13 @@ class Gen:
             "    RET   S4",
             "%s:" % reg_done,
         ]
+        if self.adds:
+            # Exercise the mixed-bank add with a non-special S register.
+            lines += [
+                "    MTS   S3, r1",
+                "    ADDS  r4, S3, r2",
+                "    ADDS  r2, S3, r4",
+            ]
         if self.full:
             lines += [
                 "    SLLI  r4, r2, 4",
@@ -364,6 +383,8 @@ class Gen:
                 lines = self.op_shift()
             elif k < 0.86 and self.vsh:
                 lines = self.op_vshift()
+            elif k < 0.90 and self.adds:
+                lines = self.op_adds()
             elif k < 0.90 and self.full:
                 lines = self.op_mdu() if self.mulhu and self.rng.random() < 0.5 \
                     else self.op_mul()
@@ -772,6 +793,7 @@ class RC32Gen:
         self.mulhu = cfg["mulhu"]
         self.divu = cfg["divu"]
         self.vsh = cfg["vsh"]
+        self.adds = cfg["adds"]
         self.label = 0
 
     def new_label(self, stem):
@@ -824,6 +846,14 @@ class RC32Gen:
         op = self.rng.choice((2, 3, 7))
         rd, ra = self.rng.randint(1, 6), self.rng.randint(1, 6)
         return [vshift_asm(rd, ra, op, "short")]
+
+    def op_adds(self):
+        rd = self.rng.randint(1, 6)
+        rb = self.rng.randint(1, 6)
+        # S0..S2 belong to the fixture's interrupt ABI: S2 is the handler's
+        # GPR spill slot, so random ADDS must not depend on those registers.
+        sreg = self.rng.randint(3, 6)
+        return ["    adds  r%d, s%d, r%d" % (rd, sreg, rb)]
 
     def op_mem(self):
         kind = self.rng.randrange(6)
@@ -882,6 +912,8 @@ class RC32Gen:
                 lines = self.op_shift()
             elif chance < 0.86 and self.vsh:
                 lines = self.op_vshift()
+            elif chance < 0.90 and self.adds:
+                lines = self.op_adds()
             else:
                 lines = self.op_mem()
             if exclude is None or not any((exclude + ",") in line or
@@ -973,6 +1005,12 @@ class RC32Gen:
             "    .long %s" % after_jmp,
             "%s:" % after_jmp,
         ]
+        if self.adds:
+            lines += [
+                "    mts   s3, r1",
+                "    adds  r4, s3, r2",
+                "    adds  r2, s3, r4",
+            ]
         if self.sys:
             long_sub = self.new_label("cover_long_sub")
             long_done = self.new_label("cover_long_done")
@@ -1135,12 +1173,14 @@ class RC32Gen:
         return "\n".join(head + body + tail + ["%s:" % sub] + sub_body) + "\n"
 
 
-def assemble(asm_path, bin_path, profile=None, mdu=False):
+def assemble(asm_path, bin_path, profile=None, mdu=False, adds=False):
     cmd = [sys.executable, os.path.join(HERE, "riscc_asm.py")]
     if profile is not None:
         cmd += ["--profile", profile]
     if mdu:
         cmd.append("--mdu")
+    if adds:
+        cmd.append("--adds")
     cmd += [asm_path, "-o", bin_path]
     subprocess.run(cmd, check=True,
                    stdout=subprocess.DEVNULL)
@@ -1162,6 +1202,8 @@ def assemble_rc32(asm_path, bin_path, config):
     cfg = parse_config(config)
     features = "+rc32" + (",+mdu" if cfg["divu"] else
                           ",+mulhu" if cfg["mulhu"] else "")
+    if cfg["adds"]:
+        features += ",+adds"
     obj_path = bin_path + ".o"
     elf_path = bin_path + ".elf"
     subprocess.run([mc, "-triple=riscc-none-elf", "-mcpu=" + cfg["profile"],
@@ -1237,7 +1279,8 @@ def make_rc16_case(seed, config, outdir):
     stem = os.path.join(outdir, "fuzz_%s_%d" % (config, seed))
     with open(stem + "_probe.asm", "w") as f:
         f.write(g.emit(None))
-    assemble(stem + "_probe.asm", stem + "_probe.bin", cfg["profile"], cfg["mdu"])
+    assemble(stem + "_probe.asm", stem + "_probe.bin", cfg["profile"],
+             cfg["mdu"], cfg["adds"])
     sim = rc16_state(stem + "_probe.bin", config)
     if sim["outcome"] != "DONE":
         raise RuntimeError("probe did not finish (seed %d)" % seed)
@@ -1252,7 +1295,8 @@ def make_rc16_case(seed, config, outdir):
     g2 = Gen(seed, config)
     with open(stem + ".asm", "w") as f:
         f.write(g2.emit(expect))
-    assemble(stem + ".asm", stem + ".bin", cfg["profile"], cfg["mdu"])
+    assemble(stem + ".asm", stem + ".bin", cfg["profile"],
+             cfg["mdu"], cfg["adds"])
     chk = rc16_state(stem + ".bin", config, dump_window=False)
     if chk["outcome"] != "DONE" or chk["result"] != 0x600D:
         raise RuntimeError("self-check failed under ISS (seed %d, result 0x%04X)"
@@ -1375,6 +1419,8 @@ def sim_base_args(family, config, image, fast_iss):
             args.append("--mdu" if cfg["divu"] else "--mulhu")
         if cfg["vsh"]:
             args.append("--vsh")
+        if cfg["adds"]:
+            args.append("--adds")
         return args
     if family == "nano":
         return [fast_iss, image, "--nano"]
@@ -1389,6 +1435,8 @@ def sim_base_args(family, config, image, fast_iss):
         args.append("--mdu" if cfg["divu"] else "--mulhu")
     if cfg["vsh"]:
         args.append("--vsh")
+    if cfg["adds"]:
+        args.append("--adds")
     return args
 
 
@@ -1723,7 +1771,8 @@ def build_tb(core, family, config, outdir):
                 ["-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"])
         defs.append("-GXLEN=%d" % (32 if core.startswith("cached32-") else 16))
         defs += ["-GMULH=%d" % int(cfg["mulhu"]),
-                 "-GVSH=%d" % int(cfg["vsh"])]
+                 "-GVSH=%d" % int(cfg["vsh"]),
+                 "-GADDS=%d" % int(cfg["adds"])]
     elif family == "fast" or core.startswith("fast32-"):
         if config != "full":
             raise ValueError("Fast requires --config full")
@@ -1830,6 +1879,11 @@ def main():
             not all(core.startswith(("cached-", "cached32-"))
                     for core in requested_cores)):
         ap.error("VSH configurations require cached cores")
+    if (args.config in CACHED_CONFIGS and parse_config(args.config)["adds"] and
+            requested_cores and
+            not all(core.startswith(("cached-", "cached32-"))
+                    for core in requested_cores)):
+        ap.error("ADDS configurations require cached cores")
     if (args.family == "rc32" and args.config not in (None, *RC32_CONFIGS)
             and not (requested_cores and
                      ((requested_cores == ["wide32"] and
@@ -1878,7 +1932,9 @@ def main():
                     cores = ["fast-soft", "fast-dsp", "fast-agilex-soft", "fast-agilex-dsp"]
                 else:
                     cores = ["cached-dsp", "cached-agilex-dsp"]
-            elif config in ("full-mulh", "full-vsh", "full-mulh-vsh"):
+            elif config in ("full-mulh", "full-vsh", "full-mulh-vsh",
+                            "full-adds", "full-mulh-adds", "full-vsh-adds",
+                            "full-mulh-vsh-adds"):
                 if config == "full-mulh":
                     cores = ["rc16-mulh"]
                 else:

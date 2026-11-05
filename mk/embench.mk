@@ -20,12 +20,19 @@ endif
 ifeq ($(filter $(EMBENCH_OPT),-O0 -O1 -O2 -O3 -Os -Oz),)
 $(error EMBENCH_OPT must be -O0, -O1, -O2, -O3, -Os or -Oz)
 endif
-EMBENCH_BUILD := build/embench/rc32/$(patsubst -%,%,$(EMBENCH_OPT))/scale$(EMBENCH_SCALE)-warm$(EMBENCH_WARMUP)
 EMBENCH_FULL32_BUILD ?= build/embench/full32/$(patsubst -%,%,$(EMBENCH_OPT))/scale$(EMBENCH_SCALE)-warm$(EMBENCH_WARMUP)
 EMBENCH_FEATURES := $(strip $(RISCC_TARGET_FEATURES))
-EMBENCH_FEATURE_ARGS := $(if $(filter mulhu mdu,$(EMBENCH_FEATURES)),--mulhu,)
+EMBENCH_FEATURE_ARGS := $(if $(filter mulhu mdu,$(EMBENCH_FEATURES)),--mulhu,) \
+	$(if $(filter adds,$(EMBENCH_FEATURES)),--adds,) \
+	$(if $(filter vsh,$(EMBENCH_FEATURES)),--vsh,)
 EMBENCH_RTL_MULH := $(if $(filter mulhu mdu,$(EMBENCH_FEATURES)),1,0)
-EMBENCH_RTL_FEATURE_TAG := $(if $(filter 1,$(EMBENCH_RTL_MULH)),mulhu,)
+EMBENCH_RTL_ADDS := $(if $(filter adds,$(EMBENCH_FEATURES)),1,0)
+EMBENCH_RTL_VSH := $(if $(filter vsh,$(EMBENCH_FEATURES)),1,0)
+EMBENCH_RTL_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(strip \
+	$(if $(filter 1,$(EMBENCH_RTL_MULH)),mulhu) \
+	$(if $(filter 1,$(EMBENCH_RTL_ADDS)),adds) \
+	$(if $(filter 1,$(EMBENCH_RTL_VSH)),vsh)))
+EMBENCH_BUILD := build/embench/rc32/$(patsubst -%,%,$(EMBENCH_OPT))$(if $(filter 1,$(EMBENCH_RTL_VSH)),/$(EMBENCH_RTL_FEATURE_TAG))/scale$(EMBENCH_SCALE)-warm$(EMBENCH_WARMUP)
 EMBENCH_RTL_DIR := build/coremark/rtl/btb32$(if $(EMBENCH_RTL_FEATURE_TAG),/$(EMBENCH_RTL_FEATURE_TAG))
 EMBENCH_RTL_TBS := $(foreach cached,0 1,$(EMBENCH_RTL_DIR)/$(cached)/Vriscc_coremark_tb)
 # Read the tracked manifest, so a first build works before sources are fetched.

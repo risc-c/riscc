@@ -361,6 +361,7 @@ Unless specified otherwise, `ddd`, `aaa`, and `bbb` select `rd`, `ra`, and
 | `10000` | `DIVU rr, rq, rb` | paired unsigned divide/remainder; Appendix B |
 | `10001` | two-operand group | section 5.1 |
 | `10100` | `MULHU rl, rh, rb` | paired unsigned product; Appendix B |
+| `11000` | `ADDS rd, Sa, rb` | mixed-bank add; Appendix F |
 | `11111` | control and S-register group | section 6 |
 
 All unlisted `fffff` values are reserved and undefined. The load and store
@@ -368,6 +369,11 @@ encodings in this table are specified in section 3.
 
 `ADD` adds the two source registers and writes the low XLEN bits of the result
 to `rd`.
+
+`ADDS rd, Sa, rb` is the optional S-bank add in Appendix F. It adds one
+S-register and one ordinary register and writes the low XLEN bits to `rd`.
+The S source occupies the `aaa` encoding field and the ordinary source
+occupies `bbb`.
 
 `SUB` subtracts `rb` from `ra` and writes the low XLEN bits of the result to
 `rd`.
@@ -602,6 +608,7 @@ smaller profile's defined instructions is valid on a larger profile.
 | `JALR Sd, ra` | X | X | X |
 | `MFS rd, Sa` | X | X | X |
 | `MTS Sd, ra` | X | X | X |
+| `ADDS rd, Sa, rb` § |  |  |  |
 | `RETI Sa` |  | X | X |
 | `CLI` |  | X | X |
 | `STI` |  | X | X |
@@ -610,8 +617,9 @@ smaller profile's defined instructions is valid on a larger profile.
 
 
 § `SLL`, `SRL`, and `SRA` are optional Appendix E instructions. `MULHU` and
-`DIVU` are optional Appendix B instructions. `IFLUSH` requires the optional
-`iflush` extension and a Sys/Full profile. None is required by any profile.
+`DIVU` are optional Appendix B instructions. `ADDS` is the optional Appendix F
+instruction. `IFLUSH` requires the optional `iflush` extension and a Sys/Full
+profile. None is required by any profile.
 
 # Appendices
 
@@ -1156,7 +1164,28 @@ forms from section D.2:
 Here `n = X[xb] & 31`, from zero through 31. All source operands are read
 before `Xd` is written.
 
-## Appendix F. Complete Instruction Encoding Table
+## Appendix F. ADDS Extension
+
+ADDS is an optional mixed-bank add for RC16 and RC32, independent of MULHU
+and VSH. It has no Nano form. The compact encoding is:
+
+```text
+11 ddd aaa 11000 bbb
+```
+
+For `ADDS rd, Sa, rb`, `ddd` selects the ordinary destination `R[d]`, `aaa`
+selects the S-bank source `S[a]`, and `bbb` selects the ordinary source `R[b]`:
+
+```text
+R[d] ← (S[a] + R[b]) mod 2^XLEN
+```
+
+Both operands are read before writing `rd`, including when `rd` is the
+ordinary source. No other architectural state changes. All eight ordinary
+registers and all eight S-registers are valid operands. The encoding is
+reserved when the extension is absent.
+
+## Appendix G. Complete Instruction Encoding Table
 
 This table indexes every defined instruction encoding in RC16, RC32, Nano, and
 the optional extensions. In the profile / extension column, `all` includes
@@ -1211,6 +1240,7 @@ encoding.
 | `11dddaaa10001011` | — | `SRL rd, ra` | RC16 VSH |
 | `11dddaaa10001111` | — | `SRA rd, ra` | RC16 VSH |
 | `11dddaaa10100bbb` | — | `MULHU rl, rh, rb` | RC16 MDU |
+| `11dddaaa11000bbb` | — | `ADDS rd, Sa, rb` | RC16/RC32 ADDS |
 | `11000aaa11111000` | — | `RET Sa` | RC16 |
 | `11101aaa11111000` | — | `RETI Sa` | RC16 sys |
 | `11dddaaa11111001` | — | `JALR Sd, ra` | RC16 |

@@ -48,6 +48,11 @@ class CoreMarkTests(unittest.TestCase):
         self.assertEqual(result["memory_data_bits"], 16)
         self.assertEqual(result["btb_entries"], 0)
         self.assertEqual(result["target_features"], [])
+        with self.assertRaises(ValueError):
+            parse_rtl_output(
+                text, "performance", 100, 100000000, False,
+                core="full32", vsh=True,
+            )
         self.assertEqual(parse_full32_fixture(text)["fixture_cycles"], 200000)
 
     def test_full32_cycle_base_is_uint64(self):
@@ -93,7 +98,7 @@ class CoreMarkTests(unittest.TestCase):
         for cached in (False, True):
             config = f"COREMARK_CONFIG cached={int(cached)} btb_entries=32\n"
             done = f"COREMARK_DONE cached={int(cached)} cycles=200000\n"
-            text = config + "COREMARK_FEATURES mulhu=0 vsh=0\n" + output() + done
+            text = config + "COREMARK_FEATURES mulhu=0 adds=0 vsh=0\n" + output() + done
             result = parse_rtl_output(text, "performance", 100, 100000000, cached)
             self.assertEqual(result["btb_entries"], 32)
             for invalid in (
@@ -106,18 +111,24 @@ class CoreMarkTests(unittest.TestCase):
                     parse_rtl_output(invalid, "performance", 100, 100000000, cached)
             with self.assertRaises(ValueError):
                 parse_rtl_output(text, "performance", 100, 100000000, not cached)
+            with self.assertRaises(ValueError):
+                parse_rtl_output(
+                    text, "performance", 100, 100000000, cached, vsh=True,
+                )
 
     def test_comparison_feature_metadata(self):
         config = "COREMARK_CONFIG cached=0 btb_entries=32\n"
         done = "COREMARK_DONE cached=0 cycles=200000\n"
         for mulhu in (False, True):
-            features = f"COREMARK_FEATURES mulhu={int(mulhu)} vsh=0\n"
+            features = f"COREMARK_FEATURES mulhu={int(mulhu)} adds=0 vsh=0\n"
             text = config + features + output() + done
             result = parse_rtl_output(
                 text, "performance", 100, 100000000, False, mulhu
             )
             self.assertEqual(result["target_features"], ["mulhu"] if mulhu else [])
-            self.assertEqual(result["rtl_parameters"], {"MULH": int(mulhu), "VSH": 0})
+            self.assertEqual(
+                result["rtl_parameters"], {"MULH": int(mulhu), "ADDS": 0, "VSH": 0}
+            )
             for invalid in (
                 text.replace(features, ""), text + features,
                 text.replace("vsh=0", "vsh=1"), text.replace(" vsh=0", ""),
@@ -126,6 +137,21 @@ class CoreMarkTests(unittest.TestCase):
             ):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     parse_rtl_output(invalid, "performance", 100, 100000000, False, mulhu)
+
+        text = config + "COREMARK_FEATURES mulhu=0 adds=1 vsh=0\n" + output() + done
+        result = parse_rtl_output(
+            text, "performance", 100, 100000000, False, adds=True,
+        )
+        self.assertEqual(result["target_features"], ["adds"])
+        self.assertEqual(result["rtl_parameters"], {"MULH": 0, "ADDS": 1, "VSH": 0})
+
+        text = config + "COREMARK_FEATURES mulhu=1 adds=1 vsh=1\n" + output() + done
+        result = parse_rtl_output(
+            text, "performance", 100, 100000000, False,
+            mulhu=True, adds=True, vsh=True,
+        )
+        self.assertEqual(result["target_features"], ["mulhu", "adds", "vsh"])
+        self.assertEqual(result["rtl_parameters"], {"MULH": 1, "ADDS": 1, "VSH": 1})
 
     def test_upstream_sources_unchanged(self):
         self.assertEqual(check_sources()["commit"], "1f483d5b8316753a742cbf5590caf5bd0a4e4777")

@@ -45,9 +45,11 @@ def main():
                 run = subprocess.run([str(out / 'Vriscc_cached_bench_tb'), f'+IMAGE={image}'],
                                      capture_output=True, text=True, check=True, timeout=30)
                 (out / 'run.log').write_text(run.stdout)
-                line = run.stdout.splitlines()[0]
-                if not line.startswith('PASS '):
+                passes = [line for line in run.stdout.splitlines()
+                          if line.startswith('PASS ')]
+                if len(passes) != 1:
                     raise RuntimeError(run.stdout)
+                line = passes[0]
                 values = {key: int(value) for key, value in re.findall(r'(\w+)=(\d+)', line)}
                 results.append(dict(xlen=xlen, multiplier='dsp', memory=memory,
                                     cached=cached, fetch_bits=16,

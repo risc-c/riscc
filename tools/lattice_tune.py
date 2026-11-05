@@ -247,7 +247,8 @@ def route(out: Path, target: str, synth: SynthResult, seed: int,
         "--textcfg", str(directory / f"seed-{seed}.config"),
     ]
     if timing_weight is not None:
-        command.extend(("--placer-heap-timingweight", str(timing_weight)))
+        command.extend(("--placer-heap-timingweight", str(timing_weight),
+                        "--tmg-ripup"))
     try:
         log = run(command, out)
         matches = re.findall(

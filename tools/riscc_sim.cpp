@@ -241,6 +241,7 @@ struct Opts
     bool full = false;
     bool mdu = false;
     bool mulhu = false;
+    bool adds = false;
     bool vsh = false;
     bool iflush = false;
     bool nano = false;
@@ -300,6 +301,11 @@ struct Opts
     bool has_vsh() const
     {
         return vsh && has_full();
+    }
+
+    bool has_adds() const
+    {
+        return adds && !nano;
     }
 
     bool has_iflush() const
@@ -840,6 +846,16 @@ struct Sim
                     // the final quotient shift: 82 post-decode clocks.
                     instr_cycles = 85;
                 }
+            }
+            else if (func == 0x18)
+            {
+                if (!opts.has_adds())
+                    throw std::runtime_error("ADDS instruction without the adds extension");
+                // ADDS encodes S[a] in aaa (ra here) and R[b] in bbb (rb).
+                // Capture both values before writing rd, including aliases.
+                const uint16_t s_value = s[ra];
+                r[rd] = static_cast<uint16_t>(r[rb] + s_value);
+                instr_cycles = cycle.reg_alu;
             }
             else if (func == 0x11 && (rb == 2 || rb == 3 || rb == 7))
             {
@@ -1440,6 +1456,13 @@ struct RC32Sim
                     r[rd] = static_cast<uint32_t>(dividend % divisor);
                 }
             }
+            else if (func == 0x18)
+            {
+                if (!opts.has_adds())
+                    throw std::runtime_error("ADDS instruction without the adds extension");
+                const uint32_t s_value = s[ra];
+                r[rd] = r[rb] + s_value;
+            }
             else if (func == 0x11 && (rb == 2 || rb == 3 || rb == 7))
             {
                 if (!opts.has_vsh())
@@ -1742,7 +1765,7 @@ void print_usage(const char *prog)
     std::cerr
         << "RISC-C simulator " << RISCC_VERSION << "\n"
         << "usage: " << prog << " image.bin [options]\n"
-        << "  --min --full [--mulhu] [--mdu] [--vsh] [--iflush]\n"
+        << "  --min --full [--mulhu] [--mdu] [--adds] [--vsh] [--iflush]\n"
         << "  --rc32                     RC32 Min architectural model\n"
         << "  --rc32-sys                 RC32 Sys architectural model\n"
         << "  --rc32-full                RC32 Full architectural model\n"
@@ -1814,6 +1837,10 @@ Opts parse_args(int argc, char **argv)
         else if (opt == "--mulhu")
         {
             opts.mulhu = true;
+        }
+        else if (opt == "--adds")
+        {
+            opts.adds = true;
         }
         else if (opt == "--vsh")
         {
@@ -1922,6 +1949,8 @@ Opts parse_args(int argc, char **argv)
         throw std::runtime_error("--mdu requires --full");
     if (opts.mulhu && !opts.full)
         throw std::runtime_error("--mulhu requires --full");
+    if (opts.adds && opts.nano)
+        throw std::runtime_error("--adds is unavailable in the nano profile");
     if (opts.vsh && !opts.has_full())
         throw std::runtime_error("--vsh requires a full profile");
     if (opts.iflush && !(opts.has_sys() || opts.rc32_sys))

@@ -128,12 +128,15 @@ def project_specs(root: Path, family: str):
             specs.append((name, name, xlen, root / "rtl/riscc_cached.v",
                           macros, top))
             if family == "cached":
-                for extension, mulh, vsh in (("mulh", 1, 0), ("vsh", 0, 1),
-                                             ("mulh-vsh", 1, 1)):
+                for extension, mulh, vsh, adds in (
+                        ("mulh", 1, 0, 0), ("vsh", 0, 1, 0),
+                        ("mulh-vsh", 1, 1, 0), ("adds", 0, 0, 1),
+                        ("mulh-adds", 1, 0, 1), ("mulh-vsh-adds", 1, 1, 1)):
                     specs.append((f"{name}_{extension}", name + "_" + extension,
                                   xlen, root / "rtl/riscc_cached.v",
                                   macros + [f"RISCC_FMAX_CACHED_MULH={mulh}",
-                                            f"RISCC_FMAX_CACHED_VSH={vsh}"], top))
+                                            f"RISCC_FMAX_CACHED_VSH={vsh}",
+                                            f"RISCC_FMAX_CACHED_ADDS={adds}"], top))
     return specs
 
 

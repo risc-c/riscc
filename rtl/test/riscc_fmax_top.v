@@ -42,7 +42,12 @@ module riscc_fmax_top (
 `else
     localparam integer VSH = 0;
 `endif
-    riscc_cached #(.XLEN(XLEN), .MULH(MULH), .VSH(VSH)) cpu (
+`ifdef RISCC_FMAX_CACHED_ADDS
+    localparam integer ADDS = `RISCC_FMAX_CACHED_ADDS;
+`else
+    localparam integer ADDS = 0;
+`endif
+    riscc_cached #(.XLEN(XLEN), .MULH(MULH), .VSH(VSH), .ADDS(ADDS)) cpu (
         .clk(clk), .rst(rst), .irq(irq_q),
         .mem_cacheable(), .mem_addr(addr), .mem_rdata(rdata_q), .mem_wdata(wdata),
         .mem_wmask(sel), .mem_we(we), .mem_cyc(cyc), .mem_stb(stb),

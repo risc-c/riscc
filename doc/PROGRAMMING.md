@@ -148,9 +148,37 @@ build/tools/riscc_sim application.bin --rc32-full --mulhu
 ```
 
 Cached's optional [VSH extension](HARDWARE.md#cached-core-with-internal-caches)
-is independent of MULHU and disabled by default. The compiler does not yet
-select VSH instructions; assembly must emit their Appendix E encodings
-directly. The C++ ISS accepts `--vsh` with a Full profile.
+is independent of MULHU and disabled by default. Enable it with
+`RISCC_TARGET_FEATURES=vsh` or Clang's `-mvsh`; the compiler defines
+`__RISCC_VSH__`. Native-width variable shifts use `SLL`, `SRL` and `SRA`,
+and variable rotations use two shifts and an OR. Constant shifts retain
+their immediate instructions. Assembly can select `--mattr=+vsh`; the C++
+ISS accepts `--vsh` with a Full profile. Run `make -j16 test-vsh-compiler`
+to check compiler-generated shifts on both widths.
+
+Cached's optional ADDS extension is independent of MULHU and VSH and is
+disabled by default. Enable it with `RISCC_TARGET_FEATURES=adds` or Clang's
+`-madds`; the compiler defines `__RISCC_ADDS__`. ADDS is currently implemented
+only by Cached hardware and accepts `ADDS rd, Sa, rb`, reading one S-register
+and one ordinary register through the existing ALU path. Assembly can enable
+the feature with `--mattr=+adds`; the C++ ISS accepts `--adds` on non-Nano profiles.
+Combine it with multiply-high using `RISCC_TARGET_FEATURES='mulhu adds'`.
+The Python assembler accepts `--adds` and defines `RISCC_ADDS` for conditional
+assembly.
+
+With ADDS enabled, the compiler removes S-to-GPR transfers whose consumers can
+all read the S-register directly, including separated and repeated ADD uses.
+Speed builds also place addends in caller-saved S-registers when repeated ADD
+uses can repay the transfer cost and reduce GPR pressure. Registers are assigned
+to value lifetimes, so disjoint loops can share an S-register and calls outside
+that lifetime do not prevent placement. Ordinary consumers in the same block
+share a GPR reload; the cost model accounts for that GPR lifetime and for values
+that can be rematerialized. This shortens the addends' GPR live ranges
+before allocation. The spill allocator counts removable reloads when ranking
+slots, reuses S-registers across disjoint lifetimes, and accounts for the
+save/restore cost of S5/S6. `-Os`/`-Oz` use this spill planning and transfer
+folding, keeping pre-allocation placement disabled to avoid speculative growth.
+The ABI and the ordinary register allocator's register classes are unchanged.
 
 RC32X remains unsupported and `-mrc32x` is intentionally rejected.
 
@@ -196,8 +224,8 @@ The supplied flags use one section per function or data item and link with
 
 Nano and Min default to `-Oz`; Sys and Full default to `-Os`. Append `-O2`
 for speed-oriented application builds. Runtime C libraries default to `-Oz`.
-RC32 Full uses compact two-bit helpers for general variable shifts at
-`-Os`/`-Oz`; RC16 Full lowers them to inline loops. Speed builds on both
+With VSH disabled, RC32 Full uses compact two-bit helpers for general variable
+shifts at `-Os`/`-Oz`; RC16 Full lowers them to inline loops. Speed builds on both
 widths share unrolled helpers, linked only for the shift directions used.
 Proven-small counts use inline loops: up to seven in speed builds, fifteen
 at `-Os`, and three at `-Oz`.
@@ -229,7 +257,8 @@ helper. With `-mmulhu`, native widening products use hardware high-half
 multiplication, including signed products with sign correction.
 LLVM derives integer ranges from element-aligned loads of small immutable
 arrays, allowing redundant masks and range checks to disappear. Identical
-array elements can also fold to a constant.
+array elements can also fold to a constant. These optimizations are shared
+by all targets.
 
 With `-mmulhu`, native constant division uses reciprocal high products at
 both speed and size optimization levels. A quotient/remainder pair shares
@@ -388,8 +417,8 @@ build/llvm-riscc/bin/ld.lld -T firmware/rc16/unified.ld \
 build/llvm-riscc/bin/llvm-objcopy -O binary program.elf program.bin
 ```
 
-Use `--mattr=+rc32` for RC32 assembly and `--mattr=+mdu` when assembling the
-optional MDU instructions. The [ISA specification](RISC-C-ISA.md) is the
+Use `--mattr=+rc32` for RC32 assembly, `--mattr=+mdu` for the optional MDU
+instructions, and `--mattr=+adds` for ADDS. The [ISA specification](RISC-C-ISA.md) is the
 instruction reference; the [ABI](RISC-C-ABI.md) gives register and stack rules
 for assembly that calls C or is called by C.
 
@@ -535,8 +564,10 @@ explicit `RISCC_TARGET_FEATURES` selection.
 CoreMark and Embench track application and linker flags to rebuild changed
 images. Runtime directories distinguish feature and optimization settings;
 custom runtime flags require a separate `RISCC_FIRMWARE_BUILD` directory.
-Their Cached RTL reports validate and record `MULH` and `VSH`; the comparison
-runners require VSH to be disabled.
+Their Cached RTL reports validate and record `MULH`, `ADDS` and `VSH` against
+the requested features. For an optional comparison with all three extensions,
+set `RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` on `coremark`, `embench` or
+`dhrystone`. The default comparison continues to use MULHU alone.
 
 Run the Dhrystone comparison with `make -j16 dhrystone`; it uses `-O2`,
 separate translation units with inlining disabled, and the Cached core's

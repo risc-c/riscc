@@ -643,7 +643,7 @@ fuzz-cached32: $(RISCC_SIM) llvm-riscc
 
 .PHONY: fuzz-cached-extensions
 fuzz-cached-extensions: $(RISCC_SIM) llvm-riscc
-	@for config in full-mulh full-vsh full-mulh-vsh; do \
+	@for config in full-mulh full-vsh full-mulh-vsh full-adds full-mulh-adds full-vsh-adds full-mulh-vsh-adds; do \
 	  for family in fast rc32; do \
 	    case $$family in fast) cores=cached-dsp,cached-agilex-dsp;; \
 	      rc32) cores=cached32-dsp,cached32-agilex-dsp;; esac; \

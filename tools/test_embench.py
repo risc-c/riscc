@@ -2,13 +2,14 @@
 """Tests for Embench result parsing and runner validation."""
 import argparse
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import run_embench
-from compare_embench_size import feature_metadata
+from compare_embench_size import feature_metadata, validate_rc32_row
 from run_coremark import FULL32_CONFIG
 
 
@@ -22,11 +23,12 @@ def rtl_output(
     status=0,
     done_cycles=500,
     mulhu=0,
+    adds=0,
     vsh=0,
 ):
     return (
         f"COREMARK_CONFIG cached={cached} btb_entries=32\n"
-        f"COREMARK_FEATURES mulhu={mulhu} vsh={vsh}\n"
+        f"COREMARK_FEATURES mulhu={mulhu} adds={adds} vsh={vsh}\n"
         f"COREMARK_DONE cached={cached} cycles={done_cycles}\n"
         f"RISCC_EMBENCH ticks_hi={high} ticks_lo={low} scale={scale} "
         f"warmup={warmup} status={status}\n"
@@ -45,38 +47,34 @@ def full32_output(*, high=0, low=123, scale=10, warmup=2, status=0,
 
 class EmbenchParserTests(unittest.TestCase):
     def test_feature_metadata_ordered_flags(self):
+        cases = (
+            ("", []),
+            ("-mmulhu", ["mulhu"]),
+            ("-mmdu -mno-mdu", []),
+            ("-mmdu -mmulhu -mno-mdu", ["mulhu"]),
+            ("-mmdu -mno-mulhu -mmulhu", ["mdu", "mulhu"]),
+            ("-mmdu -mno-mulhu", []),
+            ("-madds", ["adds"]),
+            ("-madds -mno-adds", []),
+            ("-mvsh", ["vsh"]),
+            ("-mvsh -mno-vsh", []),
+            ("-mvsh -mno-vsh -madds -mvsh", ["adds", "vsh"]),
+            ("-mmdu -mno-mdu -madds -mvsh", ["adds", "vsh"]),
+            ("-mmulhu -madds -mvsh", ["adds", "mulhu", "vsh"]),
+        )
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.txt"
-            config.write_text("--target=riscc-none-elf -mrc32 -mmulhu -O2\n")
-            flags, features, states = feature_metadata(config)
-            self.assertIn("-mmulhu", flags)
-            self.assertEqual(features, ["mulhu"])
-            self.assertEqual(states, {"mulhu": True, "mdu": False})
-
-            config.write_text("--target=riscc-none-elf -mrc32 -mmdu -mno-mdu -O2\n")
-            _, features, states = feature_metadata(config)
-            self.assertEqual(features, [])
-            self.assertEqual(states, {"mulhu": False, "mdu": False})
-
-            config.write_text("-mmdu -mmulhu -mno-mdu\n")
-            _, features, states = feature_metadata(config)
-            self.assertEqual(features, ["mulhu"])
-            self.assertEqual(states, {"mulhu": True, "mdu": False})
-
-            config.write_text("-mmdu -mno-mulhu -mmulhu\n")
-            _, features, states = feature_metadata(config)
-            self.assertEqual(features, ["mdu", "mulhu"])
-            self.assertEqual(states, {"mulhu": True, "mdu": True})
-
-            config.write_text("--target=riscc-none-elf -mrc32 -mmdu -mno-mulhu -O2\n")
-            _, features, states = feature_metadata(config)
-            self.assertEqual(features, [])
-            self.assertEqual(states, {"mulhu": False, "mdu": False})
-
-            config.write_text("--target=riscc-none-elf -mrc32 -O2\n")
-            _, features, states = feature_metadata(config)
-            self.assertEqual(features, [])
-            self.assertEqual(states, {"mulhu": False, "mdu": False})
+            for options, expected in cases:
+                with self.subTest(options=options):
+                    line = f"--target=riscc-none-elf -mrc32 {options} -O2"
+                    config.write_text(line + "\n")
+                    flags, features, states = feature_metadata(config)
+                    self.assertEqual(flags, line.split())
+                    self.assertEqual(features, expected)
+                    self.assertEqual(states, {
+                        name: name in expected
+                        for name in ("mulhu", "mdu", "adds", "vsh")
+                    })
 
     def test_reference_normalization_and_scaling(self):
         # A four-second reference run at 16 MHz and scale 16 costs four
@@ -105,6 +103,11 @@ class EmbenchParserTests(unittest.TestCase):
         self.assertEqual(result["memory_data_bits"], 16)
         self.assertEqual(result["core_variant"], "Full32")
         self.assertEqual(result["target_features"], [])
+        with self.assertRaises(ValueError):
+            run_embench.parse_rtl_output(
+                full32_output(), "crc32", 10, 2, False,
+                core="full32", vsh=True,
+            )
 
     def test_full32_envelope_rejects_malformed_completion(self):
         base = full32_output()
@@ -143,7 +146,9 @@ class EmbenchParserTests(unittest.TestCase):
                 rtl_output(mulhu=int(mulhu)), "crc32", 10, 2, False, mulhu
             )
             self.assertEqual(result["target_features"], ["mulhu"] if mulhu else [])
-            self.assertEqual(result["rtl_parameters"], {"MULH": int(mulhu), "VSH": 0})
+            self.assertEqual(
+                result["rtl_parameters"], {"MULH": int(mulhu), "ADDS": 0, "VSH": 0}
+            )
             for invalid in (
                 rtl_output(mulhu=int(not mulhu)),
                 rtl_output(mulhu=2), rtl_output(mulhu=int(mulhu), vsh=1),
@@ -151,6 +156,23 @@ class EmbenchParserTests(unittest.TestCase):
             ):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     run_embench.parse_rtl_output(invalid, "crc32", 10, 2, False, mulhu)
+            with self.assertRaises(ValueError):
+                run_embench.parse_rtl_output(
+                    rtl_output(mulhu=int(mulhu)), "crc32", 10, 2, False,
+                    mulhu=mulhu, vsh=True,
+                )
+        result = run_embench.parse_rtl_output(
+            rtl_output(adds=1), "crc32", 10, 2, False, adds=True,
+        )
+        self.assertEqual(result["target_features"], ["adds"])
+        self.assertEqual(result["rtl_parameters"], {"MULH": 0, "ADDS": 1, "VSH": 0})
+
+        result = run_embench.parse_rtl_output(
+            rtl_output(mulhu=1, adds=1, vsh=1), "crc32", 10, 2, False,
+            mulhu=True, adds=True, vsh=True,
+        )
+        self.assertEqual(result["target_features"], ["mulhu", "adds", "vsh"])
+        self.assertEqual(result["rtl_parameters"], {"MULH": 1, "ADDS": 1, "VSH": 1})
 
     def test_bad_status_rejected(self):
         with self.assertRaises(ValueError):
@@ -217,6 +239,28 @@ class EmbenchParserTests(unittest.TestCase):
             run_embench.validate_benchmarks(["missing"], manifest)
         with self.assertRaises(ValueError):
             run_embench.validate_benchmarks(["crc32", "crc32"], manifest)
+
+    def test_rc32_validation_passes_all_enabled_features(self):
+        test_root = Path(__file__).resolve().parents[1] / "build"
+        test_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="embench-size-test-",
+                                          dir=test_root) as directory:
+            directory = Path(directory)
+            row = {
+                "image": "embench.bin",
+                "log": "embench.log",
+                "target_features": ["mulhu", "adds", "vsh"],
+            }
+            completed = subprocess.CompletedProcess(
+                ["mock-simulator"], 0, "result=0x600d: PASS\n", ""
+            )
+            with patch("compare_embench_size.ROOT", directory), patch(
+                "compare_embench_size.subprocess.run", return_value=completed
+            ) as run:
+                validate_rc32_row(row, Path("mock-simulator"))
+            command = run.call_args.args[0]
+            self.assertEqual(command[-3:], ["--mulhu", "--adds", "--vsh"])
+            self.assertTrue(row["validated"])
 
 
 class EmbenchMainTests(unittest.TestCase):

@@ -91,13 +91,16 @@ def validate_benchmarks(selected: list[str], manifest: dict) -> None:
 def parse_rtl_output(
     output: str, benchmark: str, scale: int, warmup: int, cached: bool,
     mulhu: bool = False, core: str | None = None, cycle_base: int = 0,
+    adds: bool = False, vsh: bool = False,
 ) -> dict:
     if core == "full32":
-        if mulhu:
-            raise ValueError(f"{benchmark}: Full32 fixture does not support --mulhu")
+        if mulhu or adds or vsh:
+            raise ValueError(
+                f"{benchmark}: Full32 fixture does not support optional Cached features"
+            )
         fixture = parse_full32_fixture(output, cycle_base)
     else:
-        fixture = parse_cached_fixture(output, cached, mulhu)
+        fixture = parse_cached_fixture(output, cached, mulhu, adds, vsh)
 
     summaries = SUMMARY_RE.findall(output)
     if len(summaries) != 1:
@@ -162,7 +165,9 @@ def _run_command(command: list[str], log: Path, timeout: int, label: str) -> str
 
 
 def run(args: argparse.Namespace) -> dict:
-    metadata = rtl_metadata([name for name, _ in args.rtl or []], args.mulhu)
+    metadata = rtl_metadata(
+        [name for name, _ in args.rtl or []], args.mulhu, args.adds, args.vsh
+    )
     manifest = check_sources()
     validate_benchmarks(args.benchmarks, manifest)
     baseline = json.loads((ROOT / "external/embench/baseline-data/speed.json").read_text())
@@ -239,6 +244,10 @@ def run(args: argparse.Namespace) -> dict:
                 ]
                 if args.mulhu:
                     command.append("--mulhu")
+                if args.adds:
+                    command.append("--adds")
+                if args.vsh:
+                    command.append("--vsh")
             else:
                 command = [
                     str(binary),
@@ -267,7 +276,8 @@ def run(args: argparse.Namespace) -> dict:
             else:
                 result = parse_rtl_output(
                     output, benchmark, args.scale, args.warmup, core == "cached",
-                    args.mulhu, core, args.cycle_base,
+                    mulhu=args.mulhu, core=core, cycle_base=args.cycle_base,
+                    adds=args.adds, vsh=args.vsh,
                 )
                 result["relative_throughput_per_mhz"] = relative_throughput(
                     baseline[benchmark], result["timed_cycles"], args.scale
@@ -314,6 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rtl", action="append", type=parse_core)
     parser.add_argument("--mulhu", action="store_true",
                         help="enable and validate the paired high/low MULHU feature")
+    parser.add_argument("--adds", action="store_true",
+                        help="enable and validate ADD with an S-register source")
+    parser.add_argument("--vsh", action="store_true",
+                        help="enable and validate the optional variable-shift feature")
     parser.add_argument("--max-insns", type=_positive, default=500_000_000)
     parser.add_argument("--max-cycles", type=_positive, default=500_000_000)
     parser.add_argument("--timeout", type=_positive, default=300)

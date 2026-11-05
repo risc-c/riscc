@@ -40,14 +40,19 @@ Higher is better; Embench is normalized to Cortex-M4. See
 | Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz |
 |---|---|---:|---:|---:|
 | RISC-C RC32 Cached + MULHU | Direct SRAM | 1.410 | 2.9927 | 0.979 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.410 | 3.0117 | 1.009 |
 | RISC-C RC32 Full /32 | Direct SRAM | 0.431 | 0.8342 | 0.221 |
 | VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — |
 | VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 |
 | PicoRV32 | Uncached | 0.305 | — | 0.290 |
 | Arm Cortex-M4 | Reference platform | 1.25 | 3.54 | 1.000 reference |
 
-RC32 Cached uses `MULH=1, VSH=0`. Both RISC-C CoreMark scores use the
+The MULHU-only baseline uses `MULH=1, ADDS=0, VSH=0`. The MULHU + ADDS + VSH
+row enables all three options and has the highest measured RISC-C scores
+in this table. See [option costs and both memory paths](doc/HARDWARE.md#cached-option-comparison).
+RISC-C CoreMark scores use the
 [documented tuned `-O3` build](doc/PROGRAMMING.md#coremark).
+Embench uses `-O2`.
 `—` means no verified result.
 
 ### Binary-size summary
@@ -58,6 +63,7 @@ See [build settings and per-workload sizes](doc/HARDWARE.md#benchmark-binary-siz
 | Core / ISA build | Dhrystone | CoreMark | Embench |
 |---|---:|---:|---:|
 | RISC-C RC32 + MULHU | 1,764 | 7,232 | 5,174 |
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,160 | 5,144 |
 | RISC-C RC32 Full /32 | 1,764 | 7,224 | 5,293 |
 | VexRiscv / PicoRV32, RV32IC+Zmmul | 2,196 | 7,840 | 5,230 |
 | Arm Cortex-M4 | 1,943 | 7,172 | 4,983 |
@@ -73,6 +79,7 @@ across families.
 | RISC-C RC32 Min /1 (with RF) | Agilex 3 | 121.3 ALMs | 301.66 |
 | RISC-C RC32 Full /32 (with RF) | Agilex 3 | 251.2 ALMs | 213.77 |
 | RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 842.9 ALMs | 205.00 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 898.7 ALMs | 213.27 |
 | RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |

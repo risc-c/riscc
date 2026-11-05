@@ -13,7 +13,8 @@ module riscc_cached #(
     parameter SRAM_HEX = "",
     parameter [XLEN-1:0] RESET_PC = 0,
     parameter integer MULH = 0,
-    parameter integer VSH = 0
+    parameter integer VSH = 0,
+    parameter integer ADDS = 0
 ) (
     input  wire                   clk,
     input  wire                   rst,
@@ -75,6 +76,7 @@ module riscc_cached #(
         .XLEN(XLEN),
         .MULH(MULH),
         .VSH(VSH),
+        .ADDS(ADDS),
         .RESET_PC(RESET_PC),
         .LOCAL_ADDR_BITS(SRAM_ADDR_BITS)
     ) cpu (
@@ -405,7 +407,8 @@ module riscc_cached_pipe #(
     parameter integer LOCAL_ADDR_BITS = 0,
     parameter [XLEN-1:0] RESET_PC = 0,  // halfword address
     parameter integer MULH = 0,
-    parameter integer VSH = 0
+    parameter integer VSH = 0,
+    parameter integer ADDS = 0
 ) (
     input  wire                   clk,
     input  wire                   rst,
@@ -572,9 +575,13 @@ module riscc_cached_pipe #(
     wire d_branch = d_immediate & (d_aaa == 3'b111);
     wire d_ldpc = (XLEN == 32) && d_immediate && d_aaa == 1;
     wire d_imm_alu = d_immediate & ~d_branch & ~d_ldpc;
-    wire d_reg_alu_group = d_register & (d_f5[4:3] == 2'b00);
+    // ADDS uses the otherwise reserved 11000 function. Its S operand is
+    // encoded in aaa, keeping the existing S-capable RF port on input A.
+    wire d_adds = (ADDS != 0) && d_register && d_f5[4] && d_f5[3] && !d_f5[0];
+    wire d_reg_alu_group = (d_register & (d_f5[4:3] == 2'b00)) | d_adds;
     wire d_reg_mem = d_register & (d_f5[4:3] == 2'b01);
-    wire d_system = d_register & d_f5[4] & d_f5[3];
+    wire d_system = d_register & d_f5[4] & d_f5[3] &
+        ((ADDS == 0) || d_f5[0]);
     wire d_reg_store = d_reg_mem & ~d_f5[2] & d_f5[1] & d_f5[0];
     wire d_mulh = HAS_MULH && d_register && d_f5[4] && !d_f5[3] &&
         d_f5[2] && !d_f5[0];
@@ -621,12 +628,12 @@ module riscc_cached_pipe #(
     // Compact funnels read old rd on A and ra on B before writing rd.
     wire d_src_a_is_ddd = d_class[1] &
         (~d_class[0] | d_funnel_group);
-    wire [3:0] d_src_a = {d_system & ~d_bbb[0],
+    wire [3:0] d_src_a = {d_adds | (d_system & ~d_bbb[0]),
         d_src_a_is_ddd ? d_ddd : d_aaa};
     // B is used by register ALU/LDX (bbb), stores (ddd), and funnels
     // (aaa). Other instructions ignore this port.
     wire d_src_b_is_ddd = ~d_class[1] | (d_f5[3] & d_f5[0]);
-    wire d_src_b_is_aaa = d_f5[4] & (!HAS_MULH || d_f5[0]);
+    wire d_src_b_is_aaa = d_f5[4] & (!HAS_MULH || d_f5[0]) & !d_adds;
     wire [3:0] d_src_b = {1'b0,
         d_src_b_is_ddd ? d_ddd :
         d_src_b_is_aaa ? d_aaa : d_bbb};
@@ -659,7 +666,7 @@ module riscc_cached_pipe #(
     // for a write-first RF read on the load response edge.
     // Compare source fields before the RF address mux. Loads only write
     // ordinary registers, so reads of system registers cannot conflict.
-    wire d_reads_aaa = d_class[0] &&
+    wire d_reads_aaa = d_class[0] && !d_adds &&
         (!d_class[1] || !d_f5[4] || !d_f5[3] || d_bbb[0]);
     wire d_reads_ddd = d_store || d_funnel ||
         (d_immediate && (d_aaa[2] || d_aaa[1]) && !d_branch);
@@ -676,7 +683,7 @@ module riscc_cached_pipe #(
     // Share field comparisons with load-use detection. Compare before
     // the source-address mux so forwarding does not extend the RF path.
     wire match_a = d_system ? (match_aaa && x_dst_q[3] != d_bbb[0]) :
-        (!x_dst_q[3] && (d_src_a_is_ddd ? match_ddd : match_aaa));
+        ((!x_dst_q[3] ^ d_adds) && (d_src_a_is_ddd ? match_ddd : match_aaa));
     wire match_b = !x_dst_q[3] &&
         (d_src_b_is_ddd ? match_ddd : d_src_b_is_aaa ? match_aaa : match_bbb);
     wire forward_a = x_valid_q && x_we_q && !x_load_q && match_a;

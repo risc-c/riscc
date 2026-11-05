@@ -51,7 +51,9 @@ RISCC_TARGET_FLAGS ?= --target=riscc-none-elf -mcpu=$(PROFILE) \
 SIM_PROFILE_FLAGS := $(SIM_FLAGS_$(PROFILE)) \
 	$(RISCC_SIM_XLEN_FLAGS) \
 	$(patsubst mdu,--mdu,$(filter mdu,$(RISCC_TARGET_FEATURES))) \
-	$(patsubst mulhu,--mulhu,$(filter mulhu,$(RISCC_TARGET_FEATURES)))
+	$(patsubst mulhu,--mulhu,$(filter mulhu,$(RISCC_TARGET_FEATURES))) \
+	$(patsubst adds,--adds,$(filter adds,$(RISCC_TARGET_FEATURES))) \
+	$(patsubst vsh,--vsh,$(filter vsh,$(RISCC_TARGET_FEATURES)))
 RISCC_ASFLAGS ?= -ffreestanding
 RISCC_CFLAGS ?= $(if $(filter nano min,$(PROFILE)),-Oz,-Os) -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables \

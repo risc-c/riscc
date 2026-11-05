@@ -62,6 +62,9 @@ R_FUNC = {
     "MUL": 0x07,
     "DIVU": 0x10,
     "MULHU": 0x14,
+    # The S operand is encoded in aaa so the RTL can reuse its existing
+    # S-capable A read port and ordinary ALU adder.
+    "ADDS": 0x18,
     "LDX": 0x08,
     "LDB": 0x0A,
     "STB": 0x0B,
@@ -462,7 +465,7 @@ def enc_long(rd: int, imm16: int) -> bytes:
 
 
 def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
-                iflush: bool = False) -> bytes:
+                iflush: bool = False, adds: bool = False) -> bytes:
     op = op.upper()
     if op in ("JALL", "JMPL"):
         op = MNEMONIC_ALIASES[op]
@@ -547,6 +550,15 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
         n_ops(2, f"{op} rd, ra")
         return encode_word(enc_r(reg(operands[0]), reg(operands[1]),
                                  R_FUNC[op], int(op == "FSR1")))
+
+    if op == "ADDS":
+        if not adds:
+            raise AsmError("ADDS requires the adds extension")
+        n_ops(3, "ADDS rd, Sa, rb")
+        # Encode S[a] in aaa and R[b] in bbb; this is the port-A/port-B
+        # ordering used by the hardware implementation.
+        return encode_word(enc_r(reg(operands[0]), sreg(operands[1]),
+                                 R_FUNC[op], reg(operands[2])))
 
     if op in (
         "ADD", "SUB", "AND", "OR", "XOR", "SLT", "SLTU", "MUL",
@@ -637,14 +649,14 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
 
 
 def emit_item(item: Item, labels: Dict[str, int], bases: Dict[str, int],
-              iflush: bool = False) -> bytes:
+              iflush: bool = False, adds: bool = False) -> bytes:
     pc = bases[item.section] + item.offset
     if item.kind == "INSN":
         if pc & 1:
             raise AsmError(
                 f"line {item.lineno}: instruction address not 2-byte-aligned")
         try:
-            return encode_insn(item.op, item.operands, labels, pc, iflush)
+            return encode_insn(item.op, item.operands, labels, pc, iflush, adds)
         except AsmError as exc:
             raise AsmError(f"line {item.lineno}: {exc}") from exc
     if item.kind == "BYTE":
@@ -668,8 +680,10 @@ def emit_item(item: Item, labels: Dict[str, int], bases: Dict[str, int],
 
 
 def assemble(lines: List[str], defines: set[str] | None = None,
-             iflush: bool = False) -> bytes:
+             iflush: bool = False, adds: bool = False) -> bytes:
     active_defines = defines or set()
+    if adds and "RISCC_NANO" in active_defines:
+        raise AsmError("--adds is unavailable in the nano profile")
     if iflush and not ({"RISCC_SYS", "RISCC_FULL"} & active_defines):
         raise AsmError("--iflush requires the sys or full profile")
     filtered = preprocess_source(lines, active_defines)
@@ -683,7 +697,7 @@ def assemble(lines: List[str], defines: set[str] | None = None,
 
     blobs = {name: bytearray(sizes[name]) for name in SECTION_ORDER}
     for item in items:
-        data = emit_item(item, labels, bases, iflush)
+        data = emit_item(item, labels, bases, iflush, adds)
         if len(data) != item.size:
             raise AsmError(
                 f"line {item.lineno}: internal size mismatch for {item.op}: "
@@ -713,6 +727,8 @@ def main() -> int:
                         help="define MDU capability symbols (requires --profile full)")
     parser.add_argument("--iflush", action="store_true",
                         help="enable IFLUSH (requires --profile sys or full)")
+    parser.add_argument("--adds", action="store_true",
+                        help="enable ADDS rd, Sa, rb (requires a non-Nano profile)")
     parser.add_argument("input")
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("-D", "--define", action="append", default=[],
@@ -725,6 +741,8 @@ def main() -> int:
             raise AsmError("--mdu requires --profile full")
         if args.iflush and args.profile not in ("sys", "full"):
             raise AsmError("--iflush requires --profile sys or full")
+        if args.adds and args.profile == "nano":
+            raise AsmError("--adds is unavailable in the nano profile")
         defines.add(f"RISCC_{args.profile.upper()}")
         if args.profile == "full":
             defines.add("RISCC_SYS")
@@ -732,8 +750,11 @@ def main() -> int:
             defines.update(("RISCC_MDU", "RISCC_MULHU", "RISCC_DIVU"))
         if args.iflush:
             defines.add("RISCC_IFLUSH")
+        if args.adds:
+            defines.add("RISCC_ADDS")
         with open(args.input, "r", encoding="utf-8") as src:
-            image = assemble(src.readlines(), defines, iflush=args.iflush)
+            image = assemble(src.readlines(), defines, iflush=args.iflush,
+                             adds=args.adds)
         with open(args.output, "wb") as out:
             out.write(image)
     except (OSError, AsmError, SyntaxError) as exc:
