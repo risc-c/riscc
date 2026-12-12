@@ -97,7 +97,8 @@ it with the other register's bit stream and writes the result back.
 
 Memory instructions first calculate and retain an address, then transfer
 data between the 16-bit memory port and the bit-serial register file.
-Stores assemble a complete halfword before writing it. Nano requires
+Stores assemble a complete halfword before writing it. Byte stores repeat
+the low byte in both lanes and enable only the addressed lane. Nano requires
 fixed-latency synchronous memory and has no interrupts or wait-state support.
 
 ### Serial cores
@@ -116,7 +117,8 @@ Loads and stores use an address-calculation pass followed by a memory
 transfer. An address register holds the request stable while memory waits;
 a response register holds load data while it is copied into the register
 file. Stores assemble their slices into a halfword before issuing the write.
-Native RC32 accesses use two successive 16-bit transfers. Once the
+Native RC32 accesses use two successive 16-bit transfers. The slice counter
+tracks which halfword is next, including across memory stalls. Once the
 instruction completes, the core advances to the next fetch.
 
 ![RC16 and RC32 serial multicycle datapath](riscc_multicycle_datapath.svg)
@@ -143,7 +145,9 @@ before the next instruction begins. Immediate operations can skip the
 second operand read.
 
 During a load, staging holds the address while a separate scratch register
-collects returned data, including both halfwords of an RC32 word. Stores
+collects returned data, including both halfwords of an RC32 word. The core
+records the active lanes and sign with the data. Narrow loads share the
+ALU subtraction gates for sign extension. Stores
 keep their source on the register-file read port until the transfer finishes.
 Multiply and divide reuse the datapath over multiple cycles rather than
 requiring a separate fully parallel arithmetic unit.
@@ -177,7 +181,7 @@ another and executing a third:
 | Stage | Work |
 | --- | --- |
 | Fetch | Request the next instruction through the shared memory port. |
-| Decode / register read | Decode the instruction and read both source operands. |
+| Decode / register read | Read both operands and select the immediate sign and alignment bits. |
 | Execute | Perform the operation, access data memory if needed, and write the result back. |
 
 Two register-file read ports supply both operands together. Forwarding makes
@@ -198,10 +202,20 @@ Byte and halfword loads/stores add one clock; native RC32 accesses add two.
 Taken branches, jumps, and returns add one bubble. Memory stalls stop the pipeline;
 interrupts wait for the current instruction to finish.
 
-DSP multiplication takes two Execute clocks. `RISCC_FAST_SOFT_MUL` uses
-fabric logic instead, taking `XLEN/2 + 1` clocks.
+DSP multiplication takes two Execute clocks. With `RISCC_ECP5`, RC32
+registers the low 18 × 18 product and the sum of the two cross terms
+in parallel, then adds the cross terms into bits 31:18 during writeback.
+Branches test zero by combining the registered nonzero flags for each
+four-bit group of `r0`.
+
+`RISCC_FAST_SOFT_MUL` uses
+fabric logic instead, taking `XLEN/2 + 1` clocks. Each radix-4 Booth digit
+reuses one bit from the preceding digit and selects two new bits. The digit
+controls clear on exit so the shared adder needs no separate MUL gate.
 Signed and unsigned comparisons share the subtractor; the operand signs
-adjust its borrow result for signed comparisons.
+adjust its borrow result for signed comparisons. Arithmetic and Boolean
+operations share the low-byte operand selector. Taken branches and data
+accesses use the same path from the ALU to the memory address port.
 
 ![RISC-C/fast pipeline](riscc_fast_pipeline.svg)
 
@@ -294,6 +308,8 @@ between the two addresses on a late BTB match. Stores use a short address
 adder with region checks evaluated in parallel. Small registered reductions
 keep local-region detection off the CPU's full address-adder path.
 
+For indirect jumps, Execute compares the forwarded register target against
+the fetched successor. Conditional branches need only a direction check.
 The frontend uses a direct-mapped BTB with full address tags: 16 entries
 on ECP5 and 32 on Agilex. Instruction fetches are 16 bits. Correctly predicted branches, JALR/RET and JALL
 sustain one instruction per clock when operands and memory responses are ready.
@@ -398,19 +414,26 @@ an unsupported configuration.
 
 ECP5 results target the LFE5U-25F, speed grade 6. Area is the minimum LUT4
 site count across usable mapping recipes. Clock rates are medians over routing
-seeds 1–32, or 1–128 for Nano. Serial and wide cores use the minimum block-RF
-area, with ties resolved by median Fmax. Fast uses the recipe with
-the highest median MIPS per LUT4 site. Efficiency uses the area of that
-timed recipe. Cached ECP5 results use Yosys 0.33 and nextpnr-ecp5 0.6-3build5
-at seed 1. Base Cached mappings maximize MIPS per LUT4 site while meeting the
-66.67 MHz board clock; smaller area breaks an efficiency tie. Optional Cached
-configurations favor the smallest tested mapping that meets that clock.
-The unconstrained minimum area is listed separately and may not meet it.
+seeds 1–32, or 1–128 for Nano. Serial and Wide use the minimum block-RF
+area, with ties resolved by median Fmax, except for the four timing
+mappings listed below.
 
-Agilex 3 results use Quartus Pro 26.1 and seed 1. Cached configurations target
-small area while meeting 200 MHz, with a 4 ns fitter constraint. Mapping
-recipes do not change cycle counts. Full, MulH, and MulDiv use
-Aggressive Area, and the remaining profiles use High Performance Effort.
+Fast and Cached must meet 67 MHz on every requested routing seed. Among
+passing mappings for the same configuration, choose the highest median
+MIPS/kLUT4, breaking ties by smaller area. Mapping does not change CPI, so
+the tuner can rank by median MHz per LUT4 site. Use the actual timed area,
+not the separately reported minimum. Fast uses LUTRAM and `-abc9` across
+seeds 1–32 with `--tmg-ripup` and `--placer-heap-timingweight` set to
+60/150 for RC16 DSP/soft and 100/40 for RC32 DSP/soft.
+Cached, including optional arithmetic, uses seed 1 with Yosys
+0.33 and nextpnr-ecp5 0.6-3build5.
+
+Agilex 3 results use Quartus Pro 26.1 and seed 1. Fast and Cached require
+at least 200 MHz restricted Fmax, with a 4 ns core-only fitter constraint.
+Compare passing mappings by MIPS/kLE. Both widths use Aggressive Area for
+Serial Full. RC16 also uses it for Nano, Serial and Wide Min, base Wide Full,
+and Fast soft; RC32 uses it for Wide MulDiv. All other configurations use
+High Performance Effort.
 Area is Quartus's **ALMs needed** for the core and MLAB
 register file, accounting for estimated dense packing. Fmax is the post-fit
 restricted-Fmax estimate; it does not guarantee timing closure at that clock. One ALM counts as
@@ -425,69 +448,81 @@ target-specific BTB sizes above.
 
 | ECP5 LUT4 sites (+ 1 RF EBR) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 123 | 137 | 169 | 193 | 232 | — |
-| RC16 Sys | 145 | 155 | 187 | 221 | 253 | — |
-| RC16 Full | 175 | 188 | 228 | 297 | 313 | — |
-| RC16 Full + MulH | — | — | — | — | 323 | — |
-| RC16 Full + MulDiv | — | — | — | — | 357 | — |
-| RC32 Min | 147 | 161 | 184 | 217 | 299 | 382 |
-| RC32 Sys | 172 | 181 | 212 | 250 | 335 | 410 |
-| RC32 Full | 203 | 220 | 259 | 303 | 430 | 508 |
-| RC32 Full + MulH | — | — | — | — | — | 518 |
-| RC32 Full + MulDiv | — | — | — | — | — | 569 |
+| RC16 Min | 124 | 137 | 165 | 194 | 221 | — |
+| RC16 Sys | 143 | 153 | 185 | 219 | 240 | — |
+| RC16 Full | 166 | 183 | 218 | 284 | 300 | — |
+| RC16 Full + MulH | — | — | — | — | 308 | — |
+| RC16 Full + MulDiv | — | — | — | — | 341 | — |
+| RC32 Min | 143 | 153 | 182 | 204 | 295 | 346 |
+| RC32 Sys | 167 | 180 | 208 | 240 | 332 | 369 |
+| RC32 Full | 194 | 209 | 244 | 285 | 408 | 460 |
+| RC32 Full + MulH | — | — | — | — | — | 469 |
+| RC32 Full + MulDiv | — | — | — | — | — | 520 |
 
 | ECP5 LUT4 sites (LUTRAM RF included) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 165 | 179 | 206 | 225 | 256 | — |
-| RC16 Sys | 187 | 198 | 223 | 255 | 277 | — |
-| RC16 Full | 218 | 229 | 264 | 330 | 337 | — |
-| RC16 Full + MulH | — | — | — | — | 347 | — |
-| RC16 Full + MulDiv | — | — | — | — | 381 | — |
-| RC32 Min | 233 | 244 | 260 | 284 | 364 | 430 |
-| RC32 Sys | 256 | 265 | 289 | 319 | 401 | 458 |
-| RC32 Full | 289 | 305 | 335 | 372 | 496 | 556 |
-| RC32 Full + MulH | — | — | — | — | — | 566 |
-| RC32 Full + MulDiv | — | — | — | — | — | 617 |
+| RC16 Min | 164 | 177 | 201 | 226 | 245 | — |
+| RC16 Sys | 185 | 196 | 221 | 254 | 264 | — |
+| RC16 Full | 207 | 225 | 254 | 318 | 324 | — |
+| RC16 Full + MulH | — | — | — | — | 332 | — |
+| RC16 Full + MulDiv | — | — | — | — | 365 | — |
+| RC32 Min | 226 | 235 | 257 | 271 | 359 | 394 |
+| RC32 Sys | 250 | 262 | 284 | 308 | 398 | 417 |
+| RC32 Full | 281 | 296 | 320 | 354 | 475 | 508 |
+| RC32 Full + MulH | — | — | — | — | — | 517 |
+| RC32 Full + MulDiv | — | — | — | — | — | 568 |
 
 | Agilex 3 ALMs (MLAB RF included) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 96.4 | 111.0 | 113.3 | 122.0 | 121.8 | — |
-| RC16 Sys | 112.6 | 117.8 | 121.7 | 130.2 | 150.3 | — |
-| RC16 Full | 107.4 | 115.0 | 123.0 | 143.3 | 153.8 | — |
-| RC16 Full + MulH | — | — | — | — | 169.1 | — |
-| RC16 Full + MulDiv | — | — | — | — | 178.5 | — |
-| RC32 Min | 121.3 | 136.3 | 135.0 | 144.0 | 190.1 | 222.6 |
-| RC32 Sys | 130.1 | 143.0 | 150.5 | 159.8 | 219.1 | 237.5 |
-| RC32 Full | 130.5 | 143.4 | 150.1 | 171.5 | 223.7 | 251.2 |
-| RC32 Full + MulH | — | — | — | — | — | 253.4 |
-| RC32 Full + MulDiv | — | — | — | — | — | 261.8 |
+| RC16 Min | 86.1 | 93.1 | 95.9 | 111.9 | 109.2 | — |
+| RC16 Sys | 104.0 | 115.9 | 119.9 | 129.2 | 138.7 | — |
+| RC16 Full | 102.7 | 116.5 | 116.3 | 145.9 | 141.3 | — |
+| RC16 Full + MulH | — | — | — | — | 168.0 | — |
+| RC16 Full + MulDiv | — | — | — | — | 182.2 | — |
+| RC32 Min | 115.5 | 126.8 | 132.2 | 146.8 | 184.0 | 210.4 |
+| RC32 Sys | 133.3 | 143.6 | 147.9 | 154.3 | 211.9 | 222.9 |
+| RC32 Full | 131.1 | 135.4 | 153.0 | 167.1 | 218.9 | 279.4 |
+| RC32 Full + MulH | — | — | — | — | — | 268.0 |
+| RC32 Full + MulDiv | — | — | — | — | — | 266.6 |
 
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
 |---|---:|---:|---:|---:|
-| Nano | 94 | 115 | 94 | 78.9 |
-| RC16 Fast DSP | 499 | 546 | 499 | 260.7 |
-| RC16 Fast soft | 557 | 591 | 572 | 253.4 |
-| RC32 Fast DSP | 880 | 958 | 880 | 423.7 |
-| RC32 Fast soft | 949 | 1043 | 953 | 437.8 |
-| RC16 Cached DSP | — | 1232 | 1234 | 539.2 |
-| RC32 Cached DSP | — | 1916 | 1924 | 859.8 |
+| Nano | 85 | 106 | 85 | 75.2 |
+| RC16 Fast DSP | 465 | 518 | 526 | 234.4 |
+| RC16 Fast soft | 513 | 565 | 567 | 232.3 |
+| RC32 Fast DSP | 786 | 870 | 896 | 400.5 |
+| RC32 Fast soft | 879 | 968 | 1013 | 405.9 |
+| RC16 Cached DSP | — | 1220 | 1270 | 540.4 |
+| RC32 Cached DSP | — | 1900 | 1900 | 827.8 |
 
-ECP5 Nano uses one RF EBR. ECP5 Fast DSP uses one DSP block at XLEN=16 and
+Nano uses the same ABC mapping in `mk/measure.mk` for area and timing.
+The block-RF implementation uses 85 sites and one EBR. Timing-driven
+routing uses heap timing weight 70. Seed 1 reaches 81.76 MHz; the median
+across seeds 1–128 is 83.44 MHz.
+
+ECP5 Fast DSP uses one DSP block at XLEN=16 and
 three at XLEN=32; Agilex uses one and two. Default Cached uses the same DSP counts.
 The LUTRAM column includes the complete register file. Cached includes both
 2 KiB caches, their tags, and the register file. Cache data uses two memory
 blocks; tags and valid bits use LUTRAM on ECP5 and MLABs on Agilex.
 Cached's RF also uses LUTRAM/MLABs. Timed ECP5 results use the block RF for
-Nano and Fast, and LUTRAM for Cached.
-Fast ECP5 timing uses the median over seeds 1–32; Cached uses seed 1.
+Nano and LUTRAM for Fast and Cached.
 
-The ECP5 area columns use the recorded mapping recipes. The timed-recipe
-area column is used for Fmax and efficiency comparisons. Cached's base
-minimum-area recipes are `-abc2` for RC16 and `-abc2 -dff` for RC32; its timed
-recipes are `-abc2 -dff` for RC16 and the default mapping for RC32. Both use
-heap timing weight 60 and timing-driven routing at seed 1. Native
-RC32 Sys/Full and arithmetic extensions use a minimum block-area recipe for
-timing.
+Fmax and efficiency use the area of the timed mapping. Four Serial
+configurations use a few extra sites to improve median Fmax or meet the
+seed-1 timing limits. The remaining Serial and Wide entries use the block-RF
+area above.
+
+| Serial core | Minimum sites | Timed sites | Timed Yosys options |
+|---|---:|---:|---|
+| RC16 Min /8 | 194 | 195 | `-dff` |
+| RC32 Full /1 | 194 | 195 | `-noccu2` |
+| RC32 Full /2 | 209 | 211 | `-noccu2` |
+| RC32 Full /8 | 285 | 289 | `-dff` |
+
+Cached's base minimum-area recipes are `-abc2` for RC16 and `-dff` for
+RC32. The timed mappings use `-abc9` with heap timing weight 200 for RC16
+and `-dff` with weight 60 for RC32. Both use timing-driven routing at seed 1.
 
 Cached's optional arithmetic configurations include the same caches and
 distributed register file. MULH, VSH and ADDS are independent and disabled by
@@ -502,31 +537,26 @@ For benchmark results and area efficiency, see the
 
 | Core | Enabled options | ECP5 minimum sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
 |---|---|---:|---:|---:|---:|---:|
-| RC16 Cached | MULH | 1260 | 1260 | 67.83 | 565.8 | 209.78 |
-| RC16 Cached | VSH | 1287 | 1292 | 68.79 | 569.9 | 216.54 |
-| RC16 Cached | MULH + VSH | 1300 | 1300 | 67.31 | 580.8 | 209.16 |
-| RC16 Cached | ADDS | 1235 | 1238 | 69.78 | 535.9 | 221.53 |
-| RC16 Cached | MULH + ADDS | 1264 | 1264 | 68.18 | 561.3 | 209.38 |
-| RC16 Cached | MULH + ADDS + VSH | 1303 | 1303 | 67.63 | 594.5 | 212.22 |
-| RC32 Cached | MULH | 2011 | 2011 | 68.40 | 842.9 | 205.00 |
-| RC32 Cached | VSH | 2081 | 2081 | 68.32 | 886.9 | 212.04 |
-| RC32 Cached | MULH + VSH | 2087 | 2087 | 67.62 | 900.9 | 219.73 |
-| RC32 Cached | ADDS | 1919 | 1932 | 67.29 | 847.5 | 201.53 |
-| RC32 Cached | MULH + ADDS | 2014 | 2019 | 68.35 | 839.7 | 214.92 |
-| RC32 Cached | MULH + ADDS + VSH | 2092 | 2109 | 68.49 | 898.7 | 213.27 |
+| RC16 Cached | MULH | 1237 | 1242 | 71.35 | 559.5 | 216.78 |
+| RC16 Cached | VSH | 1273 | 1289 | 73.42 | 569.9 | 210.13 |
+| RC16 Cached | MULH + VSH | 1287 | 1287 | 70.66 | 568.4 | 215.66 |
+| RC16 Cached | ADDS | 1219 | 1281 | 72.98 | 541.8 | 215.89 |
+| RC16 Cached | MULH + ADDS | 1247 | 1250 | 70.02 | 562.4 | 207.81 |
+| RC16 Cached | MULH + ADDS + VSH | 1289 | 1289 | 69.66 | 574.6 | 217.16 |
+| RC32 Cached | MULH | 2003 | 2008 | 70.08 | 855.3 | 218.58 |
+| RC32 Cached | VSH | 2074 | 2151 | 71.24 | 909.8 | 211.42 |
+| RC32 Cached | MULH + VSH | 2069 | 2084 | 69.09 | 903.4 | 207.51 |
+| RC32 Cached | ADDS | 1902 | 1944 | 70.01 | 827.0 | 201.53 |
+| RC32 Cached | MULH + ADDS | 2002 | 2010 | 70.62 | 864.9 | 204.96 |
+| RC32 Cached | MULH + ADDS + VSH | 2077 | 2089 | 71.75 | 912.1 | 212.63 |
 
-Optional ECP5 minimum area is the smaller of the `-dff` and `-abc2 -dff`
-mappings, both with the same distributed RF.
-Timed recipes are `-abc2 -dff` for RC16 MULH, MULH+VSH, MULH+ADDS and
-MULH+ADDS+VSH; `-abc2` for RC16 VSH; and `-dff` for RC16 ADDS and all six
-RC32 configurations.
-They use timing-driven routing at seed 1 with a 66.67 MHz constraint and heap
-timing weight 60; minimum area need not meet timing.
-The 2,092-site RC32 MULH+ADDS+VSH mapping reaches 61.18 MHz; its timed
-mapping uses 2,109 sites to meet the board clock.
+ECP5 minimum area is the smallest of default, `-dff`, `-abc2`, `-abc2 -dff`
+and `-abc9`, without a timing requirement. Timed configurations maximize MHz
+per site among mappings that meet 67 MHz at seed 1. The synthesis options and
+heap timing weights for each configuration are in [`mk/measure.mk`](../mk/measure.mk).
 Agilex uses High Performance Effort, a 4 ns constraint and
 seed 1. Fitter packing and retiming affect the area differences between rows.
-All listed configurations meet 66.67 MHz on ECP5 and 200 MHz on Agilex.
+All listed configurations meet 67 MHz on ECP5 and 200 MHz on Agilex.
 Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;
 RC16 still uses one. Agilex needs one DSP block for RC16 and two for RC32.
 ADDS does not change these DSP counts.
@@ -552,39 +582,39 @@ register-file implementations and all option combinations.
 
 | ECP5 Fmax (MHz, EBR RF) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 88.16 | 79.58 | 72.38 | 69.91 | 74.73 | — |
-| RC16 Sys | 82.78 | 80.24 | 75.44 | 71.01 | 74.28 | — |
-| RC16 Full | 78.40 | 78.12 | 71.70 | 68.17 | 74.52 | — |
-| RC16 Full + MulH | — | — | — | — | 73.79 | — |
-| RC16 Full + MulDiv | — | — | — | — | 72.25 | — |
-| RC32 Min | 86.84 | 79.40 | 70.17 | 64.01 | 65.92 | 68.40 |
-| RC32 Sys | 80.38 | 78.63 | 73.97 | 63.00 | 65.89 | 71.35 |
-| RC32 Full | 75.64 | 81.16 | 71.47 | 63.83 | 67.99 | 72.37 |
-| RC32 Full + MulH | — | — | — | — | — | 73.19 |
-| RC32 Full + MulDiv | — | — | — | — | — | 71.35 |
+| RC16 Min | 81.55 | 79.94 | 70.94 | 71.42 | 74.32 | — |
+| RC16 Sys | 82.00 | 79.17 | 71.54 | 71.58 | 74.72 | — |
+| RC16 Full | 81.71 | 80.17 | 71.88 | 68.12 | 74.41 | — |
+| RC16 Full + MulH | — | — | — | — | 73.16 | — |
+| RC16 Full + MulDiv | — | — | — | — | 72.49 | — |
+| RC32 Min | 85.25 | 80.35 | 71.80 | 68.51 | 65.02 | 69.96 |
+| RC32 Sys | 81.58 | 78.94 | 71.45 | 68.24 | 65.07 | 71.22 |
+| RC32 Full | 81.03 | 79.80 | 74.05 | 70.90 | 67.74 | 73.22 |
+| RC32 Full + MulH | — | — | — | — | — | 72.20 |
+| RC32 Full + MulDiv | — | — | — | — | — | 70.59 |
 
 | Agilex 3 Fmax (MHz, MLAB RF) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 314.47 | 301.30 | 266.88 | 270.86 | 273.75 | — |
-| RC16 Sys | 318.07 | 308.17 | 282.33 | 273.37 | 260.96 | — |
-| RC16 Full | 290.44 | 279.49 | 265.04 | 262.33 | 223.61 | — |
-| RC16 Full + MulH | — | — | — | — | 245.28 | — |
-| RC16 Full + MulDiv | — | — | — | — | 242.31 | — |
-| RC32 Min | 301.66 | 283.53 | 268.46 | 261.78 | 238.04 | 239.06 |
-| RC32 Sys | 295.07 | 287.85 | 273.30 | 267.17 | 253.23 | 247.89 |
-| RC32 Full | 267.31 | 291.63 | 267.45 | 243.96 | 217.49 | 213.77 |
-| RC32 Full + MulH | — | — | — | — | — | 205.80 |
-| RC32 Full + MulDiv | — | — | — | — | — | 218.25 |
+| RC16 Min | 280.43 | 270.56 | 303.31 | 238.38 | 230.57 | — |
+| RC16 Sys | 308.93 | 292.65 | 278.09 | 262.74 | 268.67 | — |
+| RC16 Full | 269.69 | 267.95 | 266.10 | 266.24 | 232.83 | — |
+| RC16 Full + MulH | — | — | — | — | 248.82 | — |
+| RC16 Full + MulDiv | — | — | — | — | 231.59 | — |
+| RC32 Min | 287.52 | 306.75 | 252.91 | 265.46 | 244.68 | 233.86 |
+| RC32 Sys | 310.46 | 276.17 | 272.70 | 254.07 | 250.13 | 231.54 |
+| RC32 Full | 284.58 | 270.27 | 274.42 | 242.48 | 204.54 | 221.93 |
+| RC32 Full + MulH | — | — | — | — | — | 226.71 |
+| RC32 Full + MulDiv | — | — | — | — | — | 203.50 |
 
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
 |---|---:|---:|
-| Nano | 87.11 | 291.80 |
-| RC16 Fast DSP | 60.60 | 239.12 |
-| RC16 Fast soft | 58.09 | 250.00 |
-| RC32 Fast DSP | 53.72 | 218.10 |
-| RC32 Fast soft | 55.91 | 239.87 |
-| RC16 Cached DSP | 70.08 | 210.35 |
-| RC32 Cached DSP | 67.91 | 210.35 |
+| Nano | 83.44 | 273.52 |
+| RC16 Fast DSP | 107.70 | 238.10 |
+| RC16 Fast soft | 101.25 | 244.50 |
+| RC32 Fast DSP | 96.49 | 221.58 |
+| RC32 Fast soft | 89.13 | 243.25 |
+| RC16 Cached DSP | 74.18 | 213.17 |
+| RC32 Cached DSP | 72.33 | 209.03 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32; Cached uses seed 1.
 
@@ -602,23 +632,23 @@ uses one-clock native 32-bit SRAM and includes cold-cache initialization and
 misses; serial/wide benchmarks use the ready-memory fixture.
 
 Throughput combines the clock rates above with recorded Verilator timing.
-ECP5 uses the block RF except for Cached's LUTRAM RF.
+ECP5 uses LUTRAM for Fast and Cached and the block RF for the other cores.
 Cached timing differs between targets because their BTB sizes differ;
 other cores use the same timing model on both targets.
 
 | Core | ECP5 MIPS | Agilex MIPS | ECP5 MIPS/kLUT4 | Agilex MIPS/kLE |
 |---|---:|---:|---:|---:|
-| RC16 Full /1 | 2.29 | 8.47 | 13.1 | 26.7 |
-| RC16 Full /2 | 4.28 | 15.33 | 22.8 | 45.2 |
-| RC16 Full /4 | 7.03 | 25.98 | 30.8 | 71.6 |
-| RC16 Full /8 | 11.02 | 42.41 | 37.1 | 100.3 |
-| RC16 Full /16 | 24.76 | 74.29 | 79.1 | 163.7 |
-| RC16 Full + MulH /16 | 24.52 | 81.49 | 75.9 | 163.4 |
-| RC16 Full + MulDiv /16 | 24.00 | 80.50 | 67.2 | 152.9 |
-| Nano | 2.80 | 9.40 | 29.8 | 40.4 |
-| RC16 Fast DSP | 45.32 | 178.86 | 90.8 | 232.6 |
-| RC16 Fast soft | 39.38 | 169.46 | 68.8 | 226.7 |
-| RC16 Cached DSP | 54.52 | 163.89 | 44.2 | 103.0 |
+| RC16 Full /1 | 2.38 | 7.86 | 14.3 | 25.9 |
+| RC16 Full /2 | 4.40 | 14.69 | 24.0 | 42.8 |
+| RC16 Full /4 | 7.04 | 26.08 | 32.3 | 76.0 |
+| RC16 Full /8 | 11.01 | 43.04 | 38.8 | 100.0 |
+| RC16 Full /16 | 24.72 | 77.36 | 82.4 | 185.6 |
+| RC16 Full + MulH /16 | 24.30 | 82.67 | 78.9 | 166.8 |
+| RC16 Full + MulDiv /16 | 24.08 | 76.94 | 70.6 | 143.2 |
+| Nano | 2.69 | 8.81 | 31.6 | 39.7 |
+| RC16 Fast DSP | 80.55 | 178.09 | 153.1 | 257.6 |
+| RC16 Fast soft | 68.63 | 165.73 | 121.0 | 241.8 |
+| RC16 Cached DSP | 57.71 | 166.08 | 45.4 | 104.2 |
 
 ### RC32 benchmark throughput
 
@@ -630,15 +660,15 @@ instruction-count differences. Memory fixtures match those described above.
 
 | Core | Dhrystone DMIPS/MHz¹ | ECP5 MIPS | Agilex MIPS | ECP5 MIPS/kLUT4 | Agilex MIPS/kLE |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| RC32 Full /1 | 0.02088 | 0.95 | 3.36 | 4.7 | 8.7 |
-| RC32 Full /2 | 0.04025 | 1.98 | 7.12 | 9.0 | 16.8 |
-| RC32 Full /4 | 0.07507 | 3.30 | 12.35 | 12.7 | 27.9 |
-| RC32 Full /8 | 0.11426 | 4.43 | 16.94 | 14.6 | 33.5 |
-| RC32 Full /16 | 0.18965 | 8.11 | 25.94 | 18.9 | 39.3 |
-| RC32 Full /32 | 0.43084 | 20.20 | 59.66 | 39.8 | 80.5 |
-| RC32 Fast soft | 0.81656 | 30.23 | 129.72 | 31.7 | 100.4 |
-| RC32 Fast DSP | 0.83452 | 34.84 | 141.46 | 39.6 | 113.2 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 50.65 | 157.01 | 26.3 | 61.9 |
+| RC32 Full /1 | 0.02088 | 1.02 | 3.58 | 5.2 | 9.3 |
+| RC32 Full /2 | 0.04025 | 1.95 | 6.60 | 9.2 | 16.5 |
+| RC32 Full /4 | 0.07507 | 3.42 | 12.68 | 14.0 | 28.1 |
+| RC32 Full /8 | 0.11426 | 4.92 | 16.84 | 17.0 | 34.2 |
+| RC32 Full /16 | 0.18965 | 8.08 | 24.40 | 19.8 | 37.8 |
+| RC32 Full /32 | 0.43084 | 20.44 | 61.94 | 44.4 | 75.2 |
+| RC32 Fast soft | 0.81656 | 48.20 | 131.54 | 47.6 | 109.9 |
+| RC32 Fast DSP | 0.83452 | 62.58 | 143.72 | 69.8 | 121.6 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 53.95 | 156.02 | 28.4 | 63.9 |
 
 ¹ Dhrystone uses `-O2`, separate translation units with inlining disabled,
 1,000 iterations and ready SRAM; only its benchmark loop is timed. All rows
@@ -798,12 +828,12 @@ Embench is the geometric mean of all 19 workloads; CoreMark uses the
 
 | Options | Memory path | ECP5 LUT4 sites | Agilex ALMs | Embench O2 | Embench Os | CoreMark | Dhrystone DMIPS | CoreMark/kLUT4 | CoreMark/kALM |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| MULHU (base) | SRAM | 2,011 | 842.9 | 0.9790 | 0.8616 | 2.9927 | 1.4104 | 1.4882 | 3.5505 |
-| MULHU (base) | Caches | 2,011 | 842.9 | 0.6751 | 0.6566 | 2.7738 | 0.9580 | 1.3793 | 3.2908 |
-| MULHU + ADDS | SRAM | 2,019 | 839.7 | 0.9914 | 0.8653 | 3.0117 | 1.4104 | 1.4917 | 3.5866 |
-| MULHU + ADDS | Caches | 2,019 | 839.7 | 0.6906 | 0.6621 | 2.9252 | 0.9580 | 1.4488 | 3.4836 |
-| MULHU + ADDS + VSH | SRAM | 2,109 | 898.7 | 1.0087 | 0.8869 | 3.0117 | 1.4104 | 1.4280 | 3.3512 |
-| MULHU + ADDS + VSH | Caches | 2,109 | 898.7 | 0.7027 | 0.6942 | 2.9252 | 0.9580 | 1.3870 | 3.2549 |
+| MULHU (base) | SRAM | 2,008 | 855.3 | 0.9790 | 0.8616 | 2.9927 | 1.4104 | 1.4904 | 3.4990 |
+| MULHU (base) | Caches | 2,008 | 855.3 | 0.6751 | 0.6566 | 2.7738 | 0.9580 | 1.3814 | 3.2431 |
+| MULHU + ADDS | SRAM | 2,010 | 864.9 | 0.9914 | 0.8653 | 3.0117 | 1.4104 | 1.4984 | 3.4821 |
+| MULHU + ADDS | Caches | 2,010 | 864.9 | 0.6906 | 0.6621 | 2.9252 | 0.9580 | 1.4553 | 3.3821 |
+| MULHU + ADDS + VSH | SRAM | 2,089 | 912.1 | 1.0087 | 0.8869 | 3.0117 | 1.4104 | 1.4417 | 3.3019 |
+| MULHU + ADDS + VSH | Caches | 2,089 | 912.1 | 0.7027 | 0.6942 | 2.9252 | 0.9580 | 1.4003 | 3.2071 |
 
 The last two columns divide CoreMark/MHz by thousands of LUT4 sites or ALMs;
 they compare efficiency at the same clock. They use the timed core areas,
@@ -1025,10 +1055,10 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 
 | Core | Configuration | FPGA | Logic area | Fmax (MHz) | Source |
 |---|---|---|---:|---:|---|
-| RISC-C RC16 Nano (with RF) | 16-bit architecture, one-bit serial datapath, MLAB RF | Agilex 3 | 78.9 ALMs | 291.80 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 121.3 ALMs | 301.66 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 251.2 ALMs | 213.77 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1, VSH=0` | Agilex 3 | 842.9 ALMs | 205.00 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano (with RF) | 16-bit architecture, one-bit serial datapath, MLAB RF | Agilex 3 | 75.2 ALMs | 273.52 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 115.5 ALMs | 287.52 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 279.4 ALMs | 221.93 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1` | Agilex 3 | 855.3 ALMs | 218.58 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | Artix-7 | 125 LUTs | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Cyclone V | 1,166 ALMs | 141 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Artix-7 | 1,840 LUTs | 199 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
@@ -1177,6 +1207,9 @@ A clock bridge transfers CPU cache lines between the CPU and SDRAM clock
 domains. CPU and video share the memory port.
 SDRAM runs at 166⅔ MHz on Icepi and 125 MHz on Atum and DE23-Lite.
 CPU clocks are 66.67 MHz on Icepi and 200 MHz on Atum and DE23-Lite.
+The Agilex demo targets check the full SoC after fitting: `sys_clk` must be
+configured for 200 MHz, its restricted Fmax must reach 200 MHz, and the
+reported timing checks must have nonnegative slack.
 All use separate PLL output dividers for CPU and memory.
 Atum and DE23-Lite use High Performance Effort with seed 1. Icepi uses heap
 timing weight 60 with the CPU datapath near the register file and SRAM,
@@ -1317,8 +1350,8 @@ quartus_pgm -c "Atum A3 Nano [USB-0]" -m jtag \
   -o "p;build/atum_a3_nano/quartus/output_files/atum_a3_nano.sof"
 ```
 
-The seed-1 build uses 1,508 ALMs and reaches 201.53 MHz on the CPU clock.
-All 35 timing checks pass; the minimum reported slack is +0.013 ns.
+The seed-1 build uses 1,532 ALMs and reaches 201.53 MHz on the CPU clock.
+All 35 timing checks pass; the minimum slack is +0.013 ns on `sdram_clk` hold.
 
 Persistent QSPI programming is outside the normal flow; see Terasic's
 [Atum A3 Nano documentation](https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=44&Language=English&No=1373&PartNo=4).
@@ -1345,5 +1378,5 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,603 ALMs and reaches 201.53 MHz on the CPU clock.
-All 35 timing checks pass; the minimum reported slack is +0.012 ns.
+The seed-1 build uses 1,590 ALMs and reaches 201.53 MHz on the CPU clock.
+All 35 timing checks pass; the minimum slack is +0.001 ns on `sys_clk` hold.

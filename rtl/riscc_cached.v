@@ -952,10 +952,7 @@ module riscc_cached_pipe #(
     wire younger_present = d_valid_q || i_pending_q;
     // Fixed targets are valid until IFLUSH. Only indirect jumps need a
     // full successor comparison; branches check their predicted direction.
-    // Compare both sources in parallel; forwarding selects one bit rather
-    // than preceding the full-width comparison on the redirect path.
-    wire successor_wrong = x_forward_a_q ?
-        (w_result_q[XLEN-1:1] != f_pc_q) : (rf_read_a[XLEN-1:1] != f_pc_q);
+    wire successor_wrong = rf_a[XLEN-1:1] != f_pc_q;
     // Consume a separately fetched JALL payload through the existing flush
     // path. No payload instruction may issue, and no BTB recovery is needed.
     wire jall_payload_done = normal_x && x_jall_q && !x_jall_hit_q && d_valid;

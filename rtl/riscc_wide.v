@@ -79,7 +79,7 @@ module riscc_wide #(
     reg [XLEN-1:0] scratch_q;
     reg [COUNT_BITS-1:0] count_q;
     reg boundary_q, dividend_bit_q;
-    localparam [1:0] PASS_B = 0, AND_B = 1, OR_B = 2, XOR_B = 3;
+    localparam [1:0] AND_B = 0, OR_B = 1, XOR_B = 2, PASS_B = 3;
     reg [1:0] logic_mode_q;
     // Comparison and division save their decision until writeback.
     wire saved_bit = boundary_q;
@@ -141,7 +141,6 @@ module riscc_wide #(
         ((rd[1] ? negative_q : zero_q) ^ rd[0]));
     wire stage_rb = alu_group || indexed_load || mulhu || divide;
     wire needs_operand = stage_rb || funnel || (HAS_FULL && shift);
-    wire counted_op = product || divide || (HAS_FULL && shift);
 
     // MUL adds the multiplicand when data_q[0] is set, then shifts the product.
     // DIV keeps quotient in ra, remainder in rd, and divisor in data_q:
@@ -150,7 +149,8 @@ module riscc_wide #(
     //   WRITEBACK: repeat that sum, or just shift if subtraction failed.
     // The decision is registered, so RF write-enable never waits for the adder.
     // DIVU requires distinct ra, rb and rd, with initial remainder < divisor.
-    wire count_done = (product || divide) ? !(|count_q) : !(|count_q[2:0]);
+    // Shift counts are zero-extended at staging, so all iterations share one test.
+    wire count_done = !(|count_q);
     wire product_step = iterating && product;
     wire shift_step = iterating && shift;
     wire quotient_step = divide && (iter_read || executing);
@@ -179,7 +179,7 @@ module riscc_wide #(
     wire read_rd = immediate || executing || (accessing && store) ||
         (iter_read && shift) || (staging && funnel) || quotient_step ||
         (iterating && divide);
-    wire read_rb = decoding && needs_operand && stage_rb;
+    wire read_rb = decoding && stage_rb;
     wire [2:0] read_reg = read_rd ? rd : read_rb ? rb : ra;
     wire read_system = decoding && system_group && !rb[0];
     wire write_aux = quotient_step || mulhu_high;
@@ -197,22 +197,20 @@ module riscc_wide #(
 
     // The immediate selector shares the encoded low byte. PC arithmetic
     // supplies bit zero separately; native memory ignores its alignment bits.
-    wire pc_relative = (decoding && branch_taken) || (executing && ldpc);
+    wire pc_relative = branch || ldpc;
     wire immediate_sign = pc_relative ? instr_q[0] :
         native_immediate ? ((XLEN == 32) ? instr_q[1] : instr_q[7]) :
         (immediate_arithmetic && instr_q[7]);
     wire [7:0] immediate_byte = {instr_q[7:2],
         instr_q[1] && !(XLEN == 32 && native_immediate),
         instr_q[0] && !pc_relative};
-    wire [XLEN-1:0] immediate_value = {{(XLEN-8){1'b0}}, immediate_byte};
-    wire [XLEN-1:0] upper_value = {{(XLEN-16){1'b0}}, instr_q[7:0], 8'b0};
     wire right_step = (executing && (funnel_right || right_shift)) ||
                       (shift_step && !left_shift);
     wire right_bit = funnel_right ? data_q[0] : op[0] && rf_rdata[XLEN-1];
     wire [XLEN-1:0] right_result = {right_bit, rf_rdata[XLEN-1:1]};
     wire shift_a = HAS_DIV && (divide_shift || remainder_step || divide_commit ||
                    (shift_step && left_shift) || (executing && funnel_left));
-    wire logic_step = |logic_mode_q;
+    wire logic_step = logic_mode_q != PASS_B;
     wire subtract = (executing && (register_subtract || compare_immediate)) ||
                     remainder_step || (divide_commit && boundary_q);
     wire pc_step = decoding || linking;
@@ -228,58 +226,49 @@ module riscc_wide #(
     wire [XLEN-1:0] register_a = shift_a ? shifted_a : rf_rdata;
     wire [XLEN-1:0] alu_a = a_pc ? {pc_q, pc_step} :
         a_zero ? {XLEN{1'b0}} : register_a;
+
     // B selects the staged operand, memory response/product high, or an
     // immediate. The remaining states need zero (operand copy, shift, jump).
-    reg b_data, b_immediate, b_scratch, b_upper;
+    reg b_data, b_immediate, b_upper;
     always @* begin
         b_data = 1'b0;
         b_immediate = 1'b0;
-        b_scratch = 1'b0;
         b_upper = 1'b0;
         case (state_q)
             DECODE: b_immediate = branch_taken;
             EXECUTE: begin
-                b_data = alu_group || indexed_load || mulhu_low;
-                b_immediate = ldi || immediate_arithmetic || immediate_logic ||
-                              native_immediate || ldpc;
+                b_data = alu_group || indexed_load || mulhu;
+                b_immediate = native_immediate || (immediate && !lui);
                 b_upper = lui;
             end
-            WRITEBACK: begin
-                b_data = !memory_op && !mulhu_high && (!divide || boundary_q);
-                b_scratch = memory_op || mulhu_high;
-            end
-            JUMP: b_scratch = long_jump;
-            ITERATE: if (HAS_FULL) begin
-                b_data = divide || (left_shift && !HAS_DIV);
-                b_scratch = product;
-            end
+            WRITEBACK: b_data = !memory_op && !mulhu && (!divide || boundary_q);
+            ITERATE: b_data = divide || (left_shift && !HAS_DIV);
             default: ;
         endcase
     end
-    wire [XLEN-1:0] normal_b;
-    generate
-        if (XLEN == 16) begin : g_b16
-            // The extra LUI source is smaller with a priority selector.
-            assign normal_b = comparing ? {{(XLEN-1){1'b0}}, saved_bit} :
-                b_scratch ? scratch_q : b_data ? data_q :
-                b_upper ? upper_value : b_immediate ? immediate_value : 0;
-        end else begin : g_b32
-            // RC32 has three sources, selected by mutually exclusive states.
-            assign normal_b = (scratch_q & {XLEN{b_scratch}}) |
-                (data_q & {XLEN{b_data}}) |
-                (immediate_value & {XLEN{b_immediate}}) |
-                {{(XLEN-1){1'b0}}, comparing && saved_bit};
-        end
-    endgenerate
-    wire [1:0] logic_select = register_logic ? op[1:0] : ra[1:0];
-    wire [1:0] next_logic_mode = !(register_logic || immediate_logic) ? PASS_B :
-        logic_select[1] ? XOR_B : logic_select[0] ? OR_B : AND_B;
-    // Decode before Execute. Two control bits select each bit's Boolean
-    // function; other cycles pass B through to the shared adder.
+
+    // Select scratch lanes alongside the data, one cycle before use. Memory
+    // samples are consumed only after a completed load. LINK must still pass
+    // PC while stalled. Mask all lanes for the first multiply step instead
+    // of clearing scratch_q. Only MULHU consumes the final high word.
+    wire use_scratch = accessing || (linking && mem_ready) ||
+        (product_step && (!count_done || mulhu));
+    reg scratch_low_q, scratch_mid_q, scratch_high_q;
+    reg byte_fill_q, half_fill_q;
+    wire [7:0] b_low = comparing ? {7'b0, saved_bit} :
+        scratch_low_q ? scratch_q[7:0] : b_data ? data_q[7:0] :
+        b_immediate ? immediate_byte : 0;
+    wire [XLEN-1:8] scratch_mask = {{(XLEN-16){scratch_high_q}}, {8{scratch_mid_q}}};
+    wire [XLEN-1:8] b_high = b_upper ? {{(XLEN-16){1'b0}}, instr_q[7:0]} :
+        (scratch_q[XLEN-1:8] & scratch_mask) | (data_q[XLEN-1:8] & {(XLEN-8){b_data}});
+    wire [XLEN-1:0] normal_b = {b_high, b_low};
+
+    // Both encodings supply the Boolean function directly, one cycle
+    // before EXECUTE. The unused 11 code passes B through on other cycles.
     always @(posedge clk) begin
         if (rst) logic_mode_q <= PASS_B;
-        else if (staging || (decoding && !needs_operand))
-            logic_mode_q <= next_logic_mode;
+        else if (staging && register_logic) logic_mode_q <= op[1:0];
+        else if (decoding && immediate_logic) logic_mode_q <= ra[1:0];
         else logic_mode_q <= PASS_B;
     end
     reg [XLEN-1:0] logic_result;
@@ -293,19 +282,25 @@ module riscc_wide #(
     end
     wire [XLEN-1:0] alu_b = right_step ? right_result : logic_result;
     // PC's low bit and carry both supply 1 during a step: aligned PC + 2.
-    // Sign extension shares the XOR gates used to complement a subtrahend.
     wire carry_in = pc_step || subtract ||
         (executing && funnel_left && data_q[XLEN-1]) || (divide_shift && boundary_q);
-    wire sign_fill = b_immediate && immediate_sign;
-    wire [XLEN-1:0] adjusted_b = {
-        alu_b[XLEN-1:8] ^ {(XLEN-8){subtract ^ sign_fill}},
-        alu_b[7:0] ^ {8{subtract}}};
+    // Narrow loads leave their unused B lanes zero. Extend them here,
+    // sharing the complement gates with signed immediates and subtraction.
+    wire invert_high = subtract ^ (b_immediate && immediate_sign);
+    wire [XLEN-1:0] adjusted_b = alu_b ^ {
+        {(XLEN-16){invert_high ^ half_fill_q}},
+        {8{invert_high ^ byte_fill_q}}, {8{subtract}}};
     wire [XLEN:0] sum = {1'b0, alu_a} + {1'b0, adjusted_b} +
                         {{XLEN{1'b0}}, carry_in};
     assign result = sum[XLEN-1:0];
     // Signed and unsigned order differ only when the operand signs differ.
     wire opposite_signs = rf_rdata[XLEN-1] ^ data_q[XLEN-1];
+`ifdef RISCC_ECP5
+    // Without MUL or DIV the carry-out would cost an extra CCU2.
+    wire less_than = opposite_signs ? (op[0] ^ rf_rdata[XLEN-1]) : result[XLEN-1];
+`else
     wire less_than = !sum[XLEN] ^ (opposite_signs && !op[0]);
+`endif
 
     // Address and write data stay parked while memory waits. Aligned RC32
     // words use the next halfword address for their second beat.
@@ -322,9 +317,8 @@ module riscc_wide #(
     // Assemble the memory response in scratch_q. MEMORY_HIGH preserves the
     // first halfword; JALL supplies the five high bits of its target address.
     wire [15:0] response_low = memory_high ? scratch_q[15:0] :
-        {byte_access ? {8{load_sign}} : mem_rdata[15:8], load_byte};
-    wire [15:0] response_high = linking ? {11'b0, instr_q[10:6]} :
-        memory_high ? mem_rdata : {16{load_sign}};
+        {mem_rdata[15:8], load_byte};
+    wire [15:0] response_high = linking ? {11'b0, instr_q[10:6]} : mem_rdata;
     wire [31:0] response_word = {response_high, response_low};
 
     always @* begin
@@ -398,18 +392,29 @@ module riscc_wide #(
 
         // Outside MUL this is the memory input register. WRITEBACK/JUMP uses
         // the sample from the accepted request; intervening samples are unused.
-        if (staging && product)
-            scratch_q <= 0;
-        else if (product_step)
+        scratch_low_q <= use_scratch;
+        scratch_mid_q <= use_scratch && !byte_access;
+        scratch_high_q <= use_scratch && !typed_memory;
+        byte_fill_q <= accessing && byte_access && load_sign;
+        half_fill_q <= accessing && typed_memory && load_sign;
+        if (product_step)
             scratch_q <= sum[XLEN:1];
         else
             scratch_q <= response_word[XLEN-1:0];
 
-        if (staging && counted_op)
+        if (staging)
             count_q <= (product || divide) ? {COUNT_BITS{1'b1}} :
                                             {{(COUNT_BITS-3){1'b0}}, rb};
-        else if (product_step || (shift_step && !count_done) || (divide_commit && !count_done))
+        else if (product_step || shift_step || divide_commit) begin
+`ifdef RISCC_ECP5
+            // Avoid a second CCU2 chain: both parts fit in three LUT inputs.
+            count_q[1:0] <= count_q[1:0] - 1'b1;
+            if (!(|count_q[1:0]))
+                count_q[COUNT_BITS-1:2] <= count_q[COUNT_BITS-1:2] - 1'b1;
+`else
             count_q <= count_q - 1'b1;
+`endif
+        end
         if (executing && compare)
             boundary_q <= less_than;
         if (staging && divide)

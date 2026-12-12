@@ -47,6 +47,33 @@ Check RTL changes with the narrowest generated result, for example
 configurations, or published PPA, run `make -j16 tables` and compare prior
 recorded results.
 
+## Core optimization targets
+
+Preserve the ISA, architectural state, interfaces, interrupts and cycle counts
+unless explicitly asked to change them. Optimize RC16 and RC32 separately.
+
+- Nano: minimum absolute area while retaining its useful instruction set.
+  Use the same mapping for area, timing and efficiency.
+- Serial: minimum area at each supported slice width and profile.
+- Wide: compact native-width execution, including the optional arithmetic units.
+- Fast: maximum SRAM throughput per logic area. Compare DSP and fabric
+  multipliers separately; report DSP and RAM use alongside logic area.
+- Cached: maximum application performance per logic area with caches and
+  external memory. Include the caches and RF; check representative cache
+  workloads, not just direct SRAM throughput.
+
+For Fast and Cached, **timing is a hard gate, not the optimization score**:
+
+1. Require at least 67 MHz on ECP5 and 200 MHz restricted Fmax on Agilex 3.
+   Reject a mapping if any required route fails. Compare the same seeds:
+   ECP5 Fast 1–32, Cached 1; Agilex 3 seed 1. For Cached changes also verify
+   the complete 200 MHz SoCs with `make atum-a3-demo` and `make de23-lite-demo`;
+   core-only Fmax is insufficient. All reported timing checks must pass.
+2. Among passing mappings, maximize measured throughput per area (MIPS/kLUT4
+   or MIPS/kLE below). For unchanged cycles, median Fmax per timed site or ALM
+   gives the same ranking. Use the actual timed mapping including its RF,
+   never the area of a different build. Smaller area breaks an efficiency tie.
+
 ## Optimization gates
 
 - Prefer generic structural improvements across widths, profiles, and targets.
@@ -57,7 +84,7 @@ recorded results.
   variants. Specialize only for a real architectural need or a reproducible
   benefit unavailable from a generic form.
 - Reject affected LUT/site increases or Fmax decreases without a measured
-  compensating benefit. RC16/Nano are area-first; Fast targets MIPS per LUT/LE.
+  compensating benefit under the relevant core target above.
 - Compiler optimizations must generalize beyond the motivating benchmark.
   Match semantics and data dependencies, not benchmark identities, incidental
   constants, register assignments, or exact instruction sequences. Use narrow

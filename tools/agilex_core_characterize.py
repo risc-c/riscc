@@ -18,10 +18,13 @@ from pathlib import Path
 DEVICE = "A3CZ135BB18AE7S"
 FIT_SEED = 1
 TARGET_NS = 4.0
-CACHED_TARGET_MHZ = 200.0
+PIPELINE_TARGET_MHZ = 200.0
 AREA_OPTIMIZATION = "AGGRESSIVE AREA"
 PERFORMANCE_OPTIMIZATION = "HIGH PERFORMANCE EFFORT"
-AREA_PROFILES = {"full", "rc32full", "mulh", "muldiv"}
+AREA_PROFILES = {"nano", "min", "full", "rc32full", "fast_soft"}
+# Wide shares profile names across XLENs. RC32 Full and MulH need
+# performance mode to reach 200 MHz; MulDiv fits in area mode.
+WIDE32_AREA_PROFILES = {"muldiv"}
 # Selected for highest measured MHz/ALM subject to the 200 MHz requirement.
 # The fitter constraint is a recipe parameter, not the acceptance threshold.
 CACHED_RECIPES = {
@@ -145,7 +148,9 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{name}.qpf").write_text(
         f'QUARTUS_VERSION = "26.1"\nPROJECT_REVISION = "{name}"\n')
-    optimization = (AREA_OPTIMIZATION if profile in AREA_PROFILES
+    area_profiles = (WIDE32_AREA_PROFILES if "RISCC_FMAX_WIDE_XLEN=32" in macros
+                     else AREA_PROFILES)
+    optimization = (AREA_OPTIMIZATION if profile in area_profiles
                     else PERFORMANCE_OPTIMIZATION)
     optimization, period_ns = CACHED_RECIPES.get(profile, (optimization, TARGET_NS))
     qsf = [
@@ -179,15 +184,17 @@ def parse_results(directory: Path, name: str):
     if not cpu:
         raise RuntimeError(f"could not find CPU ALMs in {name}.fit.place.rpt")
     sta = (directory / f"{name}.sta.rpt").read_text()
-    # Use Restricted Fmax: DSP pulse-width limits can be lower than the
-    # setup-only Fmax in the first column, even with positive setup slack.
-    fmax_match = re.search(
-        r"^;\s*[0-9.]+ MHz\s*;\s*([0-9.]+) MHz\s*;\s*clk\s*;",
+    return float(cpu.group(1)), restricted_fmax(sta, "clk")
+
+
+def restricted_fmax(sta: str, clock: str) -> float:
+    # DSP pulse-width limits can be lower than the setup-only first column.
+    matches = re.findall(
+        rf"^;\s*[0-9.]+ MHz\s*;\s*([0-9.]+) MHz\s*;\s*{re.escape(clock)}\s*;",
         sta, flags=re.MULTILINE)
-    if not fmax_match:
-        raise RuntimeError(f"could not find Fmax in {name}.sta.rpt")
-    fmax = float(fmax_match.group(1))
-    return float(cpu.group(1)), fmax
+    if not matches:
+        raise RuntimeError(f"could not find restricted Fmax for {clock}")
+    return min(map(float, matches))
 
 
 def read_results(path: Path):
@@ -228,9 +235,9 @@ def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
             subprocess.run(command, cwd=directory, check=True,
                            stdout=log, stderr=subprocess.STDOUT)
     alms, fmax = parse_results(directory, name)
-    if profile.startswith("cached") and fmax < CACHED_TARGET_MHZ:
+    if profile.startswith(("fast", "cached")) and fmax < PIPELINE_TARGET_MHZ:
         raise RuntimeError(f"{name}: {fmax:.2f} MHz misses the "
-                           f"{CACHED_TARGET_MHZ:g} MHz Cached target")
+                           f"{PIPELINE_TARGET_MHZ:g} MHz pipeline target")
     return name, profile, width, alms, fmax
 
 

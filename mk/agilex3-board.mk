@@ -129,6 +129,7 @@ $$($(1)_SOF): $$($(1)_FULL_BUILD_STAMP) $$($(1)_MIF)
 	@printf '$$($(1)_NAME) SOF: %s\n' '$$@'
 
 $(3)-demo: $$($(1)_SOF)
+	$$(PYTHON) tools/check_agilex_demo.py $$($(1)_QUARTUS_BUILD)/output_files/$(2) $$($(1)_CPU_MHZ)
 
 $$($(1)_PROGRAM_SELECTION): demo-program-selection-check
 	@mkdir -p $$(@D)

@@ -90,7 +90,7 @@ module riscc_serial #(
     wire half_end = half_offset == LAST_HALFWORD_BIT[3:0];
     wire upper_half = (XLEN == 32) && bit_offset[BIT_INDEX_BITS-1];
     // RC32 resumes at the upper halfword after a memory wait.
-    wire [SLICE_BITS-1:0] resume_slice = (XLEN == 32) ? slice_q : 0;
+    wire [SLICE_BITS-1:0] resume_slice = {upper_half, {(SLICE_BITS-1){1'b0}}};
 
     reg [15:0] instr_q;
     reg [XLEN-1:0] pc_q;
@@ -151,14 +151,10 @@ module riscc_serial #(
     wire system_move = system_op && bbb[1];
     wire link = register_link || literal;
 
-    wire load_op = (memory_immediate && !instr_q[0]) ||
-                   indexed_load || direct_load || ldpc;
+    wire direct = direct_load || direct_store;
+    wire memory_op = memory_immediate || indexed_load || direct || ldpc;
     wire store_op = (memory_immediate && instr_q[0]) || direct_store;
-    wire memory_op = load_op || store_op;
-    wire byte_access = (direct_load || direct_store) &&
-                       ((XLEN == 16) || !bbb[1]);
-    wire native_load = (memory_immediate && !instr_q[0]) || indexed_load || ldpc;
-    wire native_store = memory_immediate && instr_q[0];
+    wire byte_access = direct && ((XLEN == 16) || !bbb[1]);
     wire signed_load = fn[2];
 
     wire data_operand = alu_group || indexed_load;
@@ -171,8 +167,9 @@ module riscc_serial #(
     reg left_carry_q, low_bit_q;
     wire repeat_execute = HAS_FULL && (shift || multiply) && !trap &&
                           result_pass && !(&pass_q);
-    // Only MUL starts at pass zero; other instructions start in the last eight.
-    wire clear_product = HAS_FULL && result_pass && !(|pass_q);
+    // The first MUL pass follows PREPARE; later passes follow EXECUTE.
+    reg prepared_q;
+    wire clear_product = multiply && executing && prepared_q;
     wire refill_multiplier = (pass_q & SLICE_BIT_MASK[BIT_INDEX_BITS-1:0]) ==
                               SLICE_BIT_MASK[BIT_INDEX_BITS-1:0];
     // Read the next multiplier bit before PC updates overwrite address_q.
@@ -187,32 +184,14 @@ module riscc_serial #(
     // RF read schedule. The last cycle of a pass requests the next operand.
     // Normal ALU: stage rb, then read ra. Funnel: stage ra, then read rd.
     // MUL: stage ra, prepare rb, then read/write the rd accumulator.
-    reg read_staged, read_multiplier, read_rd;
-    always @* begin
-        read_staged = 1'b0;
-        read_multiplier = 1'b0;
-        read_rd = 1'b0;
-        case (state_q)
-            DECODE:
-                read_staged = 1'b1;
-            STAGE: begin
-                read_staged = !last_slice;
-                read_multiplier = last_slice;
-            end
-            PREPARE: begin
-                read_multiplier = !last_slice;
-                read_rd = (store_op || multiply) && last_slice;
-            end
-            MEMORY:
-                // RC32 stores prefetch rd for the next memory beat.
-                read_rd = XLEN == 32;
-            TRANSFER:
-                read_rd = 1'b1;
-            EXECUTE:
-                read_rd = multiply;
-            default: ;
-        endcase
-    end
+    // Only DECODE and STAGE need the initial stream. Any extra reads
+    // during memory phases are unused for these operations.
+    wire read_staged = !(state_q[2] && state_q[0]) && !last_slice;
+    // In the 10x states, switch to rb on entry to PREPARE, then to rd
+    // on exit. Both x10 states keep rd selected across store stalls.
+    wire read_multiplier = state_q[2] && !state_q[1] && (state_q[0] ^ last_slice);
+    wire read_rd = (state_q[0] && last_slice) || (state_q[1:0] == 2'b10) ||
+                   (executing && multiply);
     wire read_rb = multiply ? read_multiplier : (data_operand && read_staged);
     wire read_dest = read_rd || immediate || funnel;
     wire [2:0] read_index = read_rb ? (funnel ? aaa : bbb) :
@@ -232,15 +211,17 @@ module riscc_serial #(
     wire rotate_store = (W <= 8) && direct_store && read_rd && low_bit_q;
     wire [SLICE_BITS-1:0] store_rotation =
         {SLICE_BITS{rotate_store}} & BYTE_SLICES[SLICE_BITS-1:0];
-    wire rotate_load = (W > 1 && W <= 8) && transferring && load_op &&
-                       byte_access && low_bit_q;
+    wire rotate_load = (W > 1 && W <= 8) && transferring && byte_access && low_bit_q;
     wire [SLICE_BITS-1:0] write_slice = slice_q ^
         ({SLICE_BITS{rotate_load}} & BYTE_SLICES[SLICE_BITS-1:0]);
     wire [BIT_INDEX_BITS-1:0] write_bit = {write_slice, {$clog2(W){1'b0}}};
     wire writes_result = immediate_alu || arithmetic || funnel || shift || system_move;
-    wire write_alu = result_pass && writes_result && !trap;
-    wire write_link = pc_pass && (trap || ((|ddd) && link));
-    wire write_load = transferring && load_op;
+    // With a shared adder only data writers enter the result pass.
+    // Traps and links always enter the PC pass directly.
+    wire write_alu = result_pass && (SHARE_PC_ADDER || writes_result);
+    wire write_link = executing && (trap || ((|ddd) && link));
+    // Only stores and the second word of JALL transfer without RF writes.
+    wire write_load = transferring && !store_op && !literal;
     wire rf_we = write_alu || write_link || write_load;
     wire [W-1:0] rf_rdata, rf_wdata;
     riscc_rf #(.WIDTH(W), .ADDR_WIDTH(RF_ADDR_BITS)) regs (
@@ -291,8 +272,9 @@ module riscc_serial #(
     wire [W-1:0] sum_a = use_pc_adder ? pc_q[W-1:0] : alu_a;
     wire sum_carry = use_pc_adder ? pc_carry_q : alu_carry_q;
     wire [W:0] sum = {1'b0, sum_a} + {1'b0, alu_b} + {{W{1'b0}}, sum_carry};
-    // Signed comparison reverses unsigned order when the operand signs differ.
-    wire opposite_signs = rf_rdata[W-1] != alu_b_raw[W-1];
+    // At the end of a comparison PREPARE, ra and the staged rb expose
+    // their signs directly. Opposite signs reverse the unsigned result.
+    wire opposite_signs = rf_rdata[W-1] != data_q[W-1];
     wire borrow = !sum[W];
     wire less_than = borrow ^ (signed_compare && opposite_signs);
     always @(posedge clk) begin
@@ -347,19 +329,13 @@ module riscc_serial #(
                     (byte_access ? addressed_byte[7] : response_q[15]);
     wire [W-1:0] load_slice;
     generate
-        if (W == 1) begin : g_load_bit
-            // Select the byte in the bit address; RF writes stay in order.
+        if (W <= 8) begin : g_load_slices
+            // Bit-wide loads select the addressed lane here. Wider slices
+            // rotate the RF writes, so test the destination byte for fill.
             wire [3:0] load_bit = {
-                byte_access ? low_bit_q : half_offset[3], half_offset[2:0]};
-            wire fill_slice = !native_load &&
-                (byte_access ? (|bit_offset[BIT_INDEX_BITS-1:3]) : upper_half);
-            assign load_slice = fill_slice ? fill_bit : response_q[load_bit];
-        end else if (W <= 8) begin : g_load_slices
-            // write_slice already accounts for the byte lane.
-            wire fill_slice = !native_load &&
-                (byte_access ? (|write_bit[BIT_INDEX_BITS-1:3]) : upper_half);
-            assign load_slice =
-                fill_slice ? {W{fill_bit}} : response_q[half_offset +: W];
+                (W == 1 && byte_access) ? low_bit_q : half_offset[3], half_offset[2:0]};
+            wire fill_slice = (direct_load && upper_half) || (byte_access && write_bit[3]);
+            assign load_slice = fill_slice ? {W{fill_bit}} : response_q[load_bit +: W];
         end else begin : g_load_halfword
             // In a 16-bit slice, extend each byte once. Typed loads fill the
             // upper halfword; byte loads also fill the upper byte of the low half.
@@ -384,23 +360,26 @@ module riscc_serial #(
             response_q <= mem_rdata;
         if (counted && !(preparing && multiply))
             data_q <= {data_input, data_q[XLEN-1:W]};
-        // Capture ra[0] as it leaves the RF: STAGE for funnels, PREPARE for memory.
-        if (first_slice && (read_rb || (preparing && !funnel)))
+        // Capture ra[0] in STAGE for funnels, PREPARE for memory.
+        // Bit 0 keeps the lane stable through MEMORY and TRANSFER.
+        if (first_slice && (state_q[0] != funnel))
             low_bit_q <= rf_rdata[0];
         left_carry_q <= data_q[W-1];
 
         // Count up to all ones: MUL takes XLEN passes, shifts take bbb+1.
         if (decoding)
             pass_q <= multiply ? 0 : ~{{(BIT_INDEX_BITS-3){1'b0}}, bbb};
-        else if (result_pass && last_slice && repeat_execute)
+        else if (last_slice && repeat_execute)
             pass_q <= pass_q + 1'b1;
-        if (last_slice)
+        if (last_slice) begin
+            prepared_q <= preparing;
             multiplier_bit_q <= next_multiplier_bits[multiplier_index];
+        end
     end
 
     // Update branch flags as R0 is written, without a separate RF read.
     reg zero_q, negative_q;
-    wire write_r0 = rf_we && !write_system && (compare_immediate || ddd == 0);
+    wire write_r0 = rf_we && (write_reg == 0);
     always @(posedge clk)
         if (write_r0) begin
             zero_q <= !(|rf_wdata) && (first_slice || zero_q);
@@ -428,13 +407,13 @@ module riscc_serial #(
         trap ? vector_word[bit_offset +: W] :
         (register_jump || literal) ? data_q[W-1:0] : pc_sum[W-1:0];
     wire advance_pc = pc_pass && !repeat_execute;
-    wire repeating_multiply = multiply && repeat_execute;
-    wire rotate_multiplier = repeating_multiply && last_slice && refill_multiplier;
+    // Discard consumed multiplier slices instead of feeding them back.
+    // MUL finishes before any replacement bit can affect the product.
+    wire shift_multiplier = multiply && result_pass && last_slice && refill_multiplier;
     // LDPC takes the PC result; other addresses take the ALU result.
-    // A shared adder sends both through next_pc. MUL rotates its saved rb.
+    // A shared adder sends both through next_pc.
     wire [W-1:0] address_input =
-        (preparing && !SHARE_PC_ADDER && !ldpc) ? sum[W-1:0] :
-        repeating_multiply ? address_q[W-1:0] : next_pc;
+        (preparing && !SHARE_PC_ADDER && !ldpc) ? sum[W-1:0] : next_pc;
     always @(posedge clk) begin
         pc_carry_q <= (advance_pc || prepare_ldpc) ? pc_sum[W] :
                                                   !(decoding && take_irq);
@@ -445,7 +424,7 @@ module riscc_serial #(
 
         if (rst)
             address_q <= RESET_PC;
-        else if (preparing || advance_pc || rotate_multiplier)
+        else if (preparing || advance_pc || shift_multiplier)
             address_q <= {address_input, address_q[XLEN-1:W]};
     end
 
@@ -465,8 +444,8 @@ module riscc_serial #(
     wire store_request = waiting && store_op;
     // Only native loads reach a second read beat. Stores buffer a beat
     // before waiting, so their counter points to the following halfword.
-    wire high_request = (XLEN == 32) && waiting &&
-        (store_op ? (native_store && !upper_half) : upper_half);
+    // A direct store stops at the first halfword boundary too.
+    wire high_request = (XLEN == 32) && waiting && (upper_half ^ store_op);
     wire [15:0] store_half = data_q[XLEN-1 -: 16];
     assign mem_addr = address_q[XLEN-1:1] | {{(XLEN-2){1'b0}}, high_request};
     assign mem_valid = fetching || waiting;
@@ -477,7 +456,7 @@ module riscc_serial #(
 
     // Direct stores finish after one beat. A native RC32 store finishes
     // after its second beat, when the slice counter has wrapped to zero.
-    wire store_done = direct_store || (native_store && !upper_half);
+    wire store_done = direct_store || (store_op && !upper_half);
 
     // Controller
     always @(posedge clk) begin
@@ -497,20 +476,18 @@ module riscc_serial #(
 
             PREPARE:
                 if (last_slice)
-                    state_q <= store_op ? TRANSFER :
-                               load_op ? MEMORY : EXECUTE;
+                    state_q <= !memory_op ? EXECUTE :
+                               store_op ? TRANSFER : MEMORY;
 
             MEMORY:
                 if (mem_ready)
                     state_q <= store_done ? EXECUTE : TRANSFER;
 
             TRANSFER: begin
-                if (half_end && store_op)
+                if (half_end && (store_op || (!direct_load && !literal && !last_slice)))
                     state_q <= MEMORY;
                 else if (last_slice)
                     state_q <= EXECUTE;
-                else if (half_end && native_load)
-                    state_q <= MEMORY;
             end
 
             EXECUTE:

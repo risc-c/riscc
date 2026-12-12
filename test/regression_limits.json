@@ -36,11 +36,13 @@
     {"name": "RC32 Full /8 Fmax", "path": "build/fmax/ecp5/rc32/full/8.mhz", "min": 64.0},
     {"name": "RC32 Full /16 Fmax", "path": "build/fmax/ecp5/rc32/full/16.mhz", "min": 64.0},
     {"name": "Nano Fmax", "path": "build/fmax/ecp5/nano.mhz", "min": 80.0},
-    {"name": "Fast soft Fmax", "path": "build/fmax/ecp5/fast/soft.mhz", "min": 48.0},
-    {"name": "Fast DSP Fmax", "path": "build/fmax/ecp5/fast/dsp.mhz", "min": 50.0},
+    {"name": "Fast soft Fmax", "path": "build/fmax/ecp5/fast/soft.mhz", "min": 67.0},
+    {"name": "Fast DSP Fmax", "path": "build/fmax/ecp5/fast/dsp.mhz", "min": 67.0},
     {"name": "RC32 Fast soft area", "path": "build/area/ecp5-block/fast32/soft.resources", "field": 0, "max": 1000},
     {"name": "RC32 Fast DSP area", "path": "build/area/ecp5-block/fast32/dsp.resources", "field": 0, "max": 927},
-    {"name": "RC32 Fast soft Fmax", "path": "build/fmax/ecp5/fast32/soft.mhz", "min": 45.0},
-    {"name": "RC32 Fast DSP Fmax", "path": "build/fmax/ecp5/fast32/dsp.mhz", "min": 45.0}
+    {"name": "RC32 Fast soft Fmax", "path": "build/fmax/ecp5/fast32/soft.mhz", "min": 67.0},
+    {"name": "RC32 Fast DSP Fmax", "path": "build/fmax/ecp5/fast32/dsp.mhz", "min": 67.0},
+    {"name": "Cached DSP Fmax", "path": "build/fmax/ecp5/cached/dsp.mhz", "min": 67.0},
+    {"name": "RC32 Cached DSP Fmax", "path": "build/fmax/ecp5/cached32/dsp.mhz", "min": 67.0}
   ]
 }

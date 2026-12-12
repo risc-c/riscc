@@ -2,7 +2,7 @@
 """Tests for timing-constrained mapper selection (no FPGA tools required)."""
 import unittest
 
-from lattice_tune import select_timed
+from lattice_tune import select_timed, timing_target
 
 
 def row(recipe, area, mhz):
@@ -10,6 +10,29 @@ def row(recipe, area, mhz):
 
 
 class TimedSelectionTests(unittest.TestCase):
+    def test_pipeline_floor_and_timed_rf_area(self):
+        for core in ("fast-soft", "fast32-dsp", "cached-dsp", "cached32-dsp"):
+            self.assertEqual(timing_target(core), 67)
+        self.assertIsNone(timing_target("serial32-full"))
+        small_block = dict(row("block", 100, 70), timed_area="150")
+        efficient = dict(row("distributed", 110, 67), timed_area="120")
+        self.assertIs(select_timed([small_block, efficient, row("slow", 90, 66.99)], 67),
+                      efficient)
+
+    def test_pipeline_ranks_median_only_after_all_seeds_pass(self):
+        rows = [dict(row(recipe, area, mhz), seed=str(seed))
+                for recipe, area, clocks in (("incomplete", 80, (99,)),
+                                              ("miss", 80, (100, 66.99)),
+                                              ("peak", 100, (100, 67)),
+                                              ("steady", 110, (92, 94)))
+                for seed, mhz in enumerate(clocks, 1)]
+        winner = select_timed(rows, 67, {1, 2})
+        self.assertEqual(winner["recipe"], "steady")
+        self.assertEqual(winner["seed"], "median")
+        self.assertEqual(float(winner["fmax_mhz"]), 93)
+        with self.assertRaisesRegex(RuntimeError, "all requested seeds"):
+            select_timed(rows, 67, {1, 2, 3})
+
     def test_best_efficiency_above_target(self):
         efficient = row("efficient", 1293, 74)
         rows = [row("small", 1240, 68), efficient, row("fastest", 2000, 80)]

@@ -6,6 +6,7 @@ import csv
 import os
 import re
 import shlex
+import statistics
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -25,6 +26,8 @@ RECIPES = {
         "abc9-dff": "-abc9 -dff",
         "noccu2": "-noccu2",
         "noccu2-dff": "-noccu2 -dff",
+        "abc2-noccu2": "-abc2 -noccu2",
+        "abc2-noccu2-dff": "-abc2 -noccu2 -dff",
     },
 }
 
@@ -47,10 +50,19 @@ OTHER_CORES = ("nano", "mulh", "muldiv",
                "cached32-dsp")
 SERIAL_CORES = ("serial16-min", "serial16-sys", "serial16-full",
                 "serial32-min", "serial32-sys", "serial32-full")
-# The Icepi clock is 66 2/3 MHz. Cached mapping maximizes frequency per
-# LUT site among recipes meeting this clock requirement.
-CACHED_TARGET_MHZ = 66.67
-CACHED_TIMING_WEIGHT = 60
+# Both pipelines time the distributed RF. Keep the smaller block RF as a
+# separate area measurement, not the denominator for pipeline efficiency.
+PIPELINE_TARGET_MHZ = 67.0
+# Match the fixed pipeline routes in mk/measure.mk.
+PIPELINE_TIMING_WEIGHTS = {
+    "cached-dsp": 200, "cached32-dsp": 60,
+    "fast-dsp": 60, "fast-soft": 150,
+    "fast32-dsp": 100, "fast32-soft": 40,
+}
+
+
+def timing_target(core):
+    return PIPELINE_TARGET_MHZ if core.startswith(("fast", "cached")) else None
 
 
 @dataclass(frozen=True)
@@ -205,7 +217,8 @@ def synthesize(root: Path, out: Path, target: str, spec: CoreSpec,
     defines = [f"-D{define}" for define in spec.defines]
     block_defines = [f"-D{define}" for define in spec.block_defines]
     synth_options = [*spec.synth_options, *shlex.split(options)]
-    timing_script = ["read_verilog", *block_defines,
+    timed_defines = defines if spec.top in ("riscc_fast", "riscc_cached") else block_defines
+    timing_script = ["read_verilog", *timed_defines,
                      *(str(path) for path in source_paths(spec)),
                      str(root / "rtl/test/riscc_fmax_top.v"), ";"]
     if spec.parameters:
@@ -283,17 +296,37 @@ def result_directory(base: Path, core: str, width: int) -> Path:
     return base / f"{core}{suffix}"
 
 
-def select_timed(rows, minimum_mhz=None):
+def timed_sites(row):
+    # Older non-pipeline sweeps only recorded block_area.
+    return int(row.get("timed_area", row["block_area"]))
+
+
+def select_timed(rows, minimum_mhz=None, seeds=None):
     if minimum_mhz is None:
         return max(rows, key=lambda row:
-                   float(row["fmax_mhz"]) / int(row["block_area"]))
-    feasible = [row for row in rows if float(row["fmax_mhz"]) >= minimum_mhz]
+                   float(row["fmax_mhz"]) / timed_sites(row))
+
+    # A missing or failed route must not improve a recipe's median. Within
+    # a configuration CPI is constant, so MHz/site ranks like MIPS/kLUT.
+    required = set(seeds) if seeds is not None else {int(row["seed"]) for row in rows}
+    groups = {}
+    for row in rows:
+        if row.get("status", "ok") == "ok" and float(row["fmax_mhz"]) >= minimum_mhz:
+            groups.setdefault(row["recipe"], {})[int(row["seed"])] = row
+    feasible = []
+    for routes in groups.values():
+        if not required.issubset(routes):
+            continue
+        candidate = routes[min(required)]
+        if len(required) > 1:
+            median = statistics.median(float(routes[s]["fmax_mhz"]) for s in required)
+            candidate = dict(candidate, seed="median", fmax_mhz=f"{median:.3f}")
+        feasible.append(candidate)
     if not feasible:
-        raise RuntimeError(f"no successful mapping meets {minimum_mhz:g} MHz")
+        raise RuntimeError(f"no successful mapping meets {minimum_mhz:g} MHz on all requested seeds")
     return min(feasible, key=lambda row: (
-        -float(row["fmax_mhz"]) / int(row["block_area"]),
-        int(row["block_area"]),
-        row["recipe"], int(row["seed"])))
+        -float(row["fmax_mhz"]) / timed_sites(row),
+        timed_sites(row), row["recipe"]))
 
 
 def read_selection(path: Path, target: str, recipes, seeds, minimum_mhz=None):
@@ -306,9 +339,8 @@ def read_selection(path: Path, target: str, recipes, seeds, minimum_mhz=None):
     area = min(rows, key=lambda row: int(row["area"]))
     block = min(rows, key=lambda row: int(row["block_area"]))
     fastest = max(rows, key=lambda row: float(row["fmax_mhz"]))
-    efficient = max(rows, key=lambda row:
-                    float(row["fmax_mhz"]) / int(row["block_area"]))
-    return area, block, fastest, efficient, select_timed(rows, minimum_mhz)
+    timed = select_timed(rows, minimum_mhz, seeds)
+    return area, block, fastest, timed
 
 
 def print_matrix(selections, target: str, output: Path, serial=False):
@@ -342,14 +374,14 @@ def print_matrix(selections, target: str, output: Path, serial=False):
     table("Tuned ECP5 area (block RAM RF)", "block_area")
     print("Cached uses its fixed LUTRAM RF in both area columns.")
     table(f"Tuned {target} Fmax (MHz, fastest recipe and seed)", "fmax", 2)
-    table(f"Tuned {target} efficiency (MHz/kLUT, timed RF, one recipe and seed)",
+    table(f"Tuned {target} efficiency (MHz/kLUT, timed RF; pipeline medians)",
           "mhz_per_klut", 2)
-    cached = [(core, selection) for (core, _), selection in selections.items()
-              if core.startswith("cached")]
-    if cached:
-        print("Cached timed mappings maximize MHz/LUT at or above "
-              f"{CACHED_TARGET_MHZ:g} MHz; see timed_* columns in the selection file.")
-        for core, selection in cached:
+    pipelines = [(core, selection) for (core, _), selection in selections.items()
+                 if timing_target(core)]
+    if pipelines:
+        print("Fast and Cached timed mappings maximize MHz/LUT at or above "
+              f"{PIPELINE_TARGET_MHZ:g} MHz; see timed_* columns in the selection file.")
+        for core, selection in pipelines:
             print(f"{core}: {selection['timed_area']} LUT sites, "
                   f"{selection['timed_fmax']:.2f} MHz ({selection['timed_recipe']})")
     print(f"selections: {output}")
@@ -373,8 +405,8 @@ def tune_matrix(args, root: Path, serial=False):
         try:
             with path.open(newline="") as stream:
                 rows = list(csv.DictReader(stream, delimiter="\t"))
-            if case[0].startswith("cached") and any(
-                    float(row.get("constraint_mhz", 0)) != CACHED_TARGET_MHZ
+            if timing_target(case[0]) and any(
+                    float(row.get("constraint_mhz", 0)) != PIPELINE_TARGET_MHZ
                     for row in rows):
                 return False
             found = {(row["recipe"], int(row["seed"])) for row in rows}
@@ -434,20 +466,17 @@ def tune_matrix(args, root: Path, serial=False):
         writer.writeheader()
         for core, width in cases:
             path = result_directory(base, core, width) / "results.tsv"
-            minimum_mhz = CACHED_TARGET_MHZ if core.startswith("cached") else None
-            area, block, fastest, efficient, timed = read_selection(
+            minimum_mhz = timing_target(core)
+            area, block, fastest, timed = read_selection(
                 path, args.target, expected_recipes, expected_seeds, minimum_mhz)
             selected = {
                 "area": int(area["area"]),
                 "block_area": int(block["block_area"]) if block else "",
                 "fmax": float(fastest["fmax_mhz"]),
-                "timed_area": int(timed["block_area"]),
+                "timed_area": timed_sites(timed),
                 "timed_fmax": float(timed["fmax_mhz"]),
                 "timed_recipe": timed["recipe"],
-                "mhz_per_klut": (
-                    1000 * float(efficient["fmax_mhz"]) /
-                    int(efficient["block_area"])
-                ),
+                "mhz_per_klut": 1000 * float(timed["fmax_mhz"]) / timed_sites(timed),
             }
             selections[(core, width)] = selected
             writer.writerow({
@@ -460,18 +489,16 @@ def tune_matrix(args, root: Path, serial=False):
                 "fmax_recipe": fastest["recipe"],
                 "fmax_options": fastest["synth_options"],
                 "seed": fastest["seed"], "fmax_mhz": f"{selected['fmax']:.2f}",
-                "efficient_recipe": efficient["recipe"],
-                "efficient_options": efficient["synth_options"],
-                "efficient_area": efficient["block_area"],
-                "efficient_seed": efficient["seed"],
-                "efficient_fmax_mhz": efficient["fmax_mhz"],
-                "mhz_per_klut": (
-                    f"{1000 * float(efficient['fmax_mhz']) / int(efficient['block_area']):.2f}"
-                ),
+                "efficient_recipe": timed["recipe"],
+                "efficient_options": timed["synth_options"],
+                "efficient_area": timed_sites(timed),
+                "efficient_seed": timed["seed"],
+                "efficient_fmax_mhz": timed["fmax_mhz"],
+                "mhz_per_klut": f"{selected['mhz_per_klut']:.2f}",
                 "target_mhz": minimum_mhz if minimum_mhz is not None else "",
                 "timed_recipe": timed["recipe"],
                 "timed_options": timed["synth_options"],
-                "timed_area": timed["block_area"],
+                "timed_area": timed_sites(timed),
                 "timed_seed": timed["seed"],
                 "timed_fmax_mhz": timed["fmax_mhz"],
             })
@@ -538,8 +565,13 @@ def main():
     if not synths:
         raise SystemExit("all synthesis recipes failed")
 
-    frequency = CACHED_TARGET_MHZ if args.core.startswith("cached") else 40
-    timing_weight = CACHED_TIMING_WEIGHT if args.core.startswith("cached") else None
+    minimum_mhz = timing_target(args.core)
+    frequency = minimum_mhz or 40
+
+    def sites(synth):
+        return synth.area if minimum_mhz else synth.block_area
+
+    timing_weight = PIPELINE_TIMING_WEIGHTS.get(args.core)
     seeds = range(args.seed_start, args.seed_start + args.seeds)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -552,11 +584,11 @@ def main():
     with (out / "results.tsv").open("w", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t")
         writer.writerow(("recipe", "synth_options", "area", "block_area",
-                         "seed", "fmax_mhz", "status", "constraint_mhz"))
+                         "seed", "fmax_mhz", "status", "constraint_mhz", "timed_area"))
         for synth, seed, fmax, status in results:
             writer.writerow((synth.recipe, synth.options, synth.area,
                              synth.block_area if synth.block_area is not None else "",
-                             seed, f"{fmax:.2f}", status, frequency))
+                             seed, f"{fmax:.2f}", status, frequency, sites(synth)))
 
     print(f"{'recipe':<14} {'sites':>7} {'seed':>7} {'Fmax MHz':>10}")
     best_rows = []
@@ -567,26 +599,25 @@ def main():
             continue
         best = max(routed, key=lambda row: row[2])
         best_rows.append(best)
-        print(f"{synth.recipe:<14} {synth.block_area:>7} "
+        print(f"{synth.recipe:<14} {sites(synth):>7} "
               f"{best[1]:>7} {best[2]:>10.2f}")
 
-    smallest = min(synths, key=lambda item: item.block_area)
+    smallest = min(synths, key=sites)
     if not best_rows:
         raise SystemExit("all place-and-route runs failed")
     fastest = max(best_rows, key=lambda row: row[2])
-    efficient = max(best_rows, key=lambda row: row[2] / row[0].block_area)
-    rf = "LUTRAM RF, two cache EBRs" if args.core.startswith("cached") else "block RF"
-    print(f"smallest: {smallest.recipe}, {smallest.block_area} LUT sites ({rf})")
+    _, _, _, timed = read_selection(
+        out / "results.tsv", args.target, recipes, seeds, minimum_mhz)
+    rf = "LUTRAM RF" if minimum_mhz else "block RF"
+    print(f"smallest: {smallest.recipe}, {sites(smallest)} LUT sites ({rf})")
     print(f"fastest:  {fastest[0].recipe}, seed {fastest[1]}, "
           f"{fastest[2]:.2f} MHz")
-    print(f"efficient:{efficient[0].recipe:>12}, seed {efficient[1]}, "
-          f"{1000 * efficient[2] / efficient[0].block_area:.2f} MHz/kLUT")
-    if args.core.startswith("cached"):
-        _, _, _, _, timed = read_selection(
-            out / "results.tsv", args.target, recipes, seeds, CACHED_TARGET_MHZ)
-        print(f"best MHz/LUT meeting {CACHED_TARGET_MHZ:g} MHz: "
-              f"{timed['recipe']}, {timed['block_area']} LUT sites, "
-              f"{timed['fmax_mhz']} MHz, seed {timed['seed']}")
+    basis = (f"median of {len(seeds)} seeds" if timed["seed"] == "median"
+             else f"seed {timed['seed']}")
+    floor = f" meeting {minimum_mhz:g} MHz" if minimum_mhz else ""
+    print(f"best efficiency{floor}: {timed['recipe']}, {timed_sites(timed)} LUT sites, "
+          f"{timed['fmax_mhz']} MHz ({basis}), "
+          f"{1000 * float(timed['fmax_mhz']) / timed_sites(timed):.2f} MHz/kLUT")
     print(f"results:  {out / 'results.tsv'}")
 
 

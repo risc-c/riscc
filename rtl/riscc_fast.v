@@ -98,7 +98,6 @@ module riscc_fast #(
     wire d_system = d_register & d_f5[4] & d_f5[3];
     wire d_reg_store = d_reg_mem & ~d_f5[2] & d_f5[1] & d_f5[0];
     wire d_multiply = d_reg_alu_group & (&d_f5[2:0]);
-    wire d_reg_alu = d_reg_alu_group & ~d_multiply;
     // FSL1/FSR1 use f5=10_001 with ooo[0] selecting right versus left.
     // Reserved functions in the group-10 plane may alias the same paths.
     wire d_funnel = d_register & d_f5[4] & ~d_f5[3];
@@ -136,9 +135,8 @@ module riscc_fast #(
     wire d_cmpi = d_imm_alu & (d_aaa == 3'b011);
 
     // Compact funnels read old rd on A and ra on B before writing rd.
-    wire d_src_a_is_ddd = d_class[1] & (~d_class[0] | d_f5[4]);
-    wire [3:0] d_src_a = d_system ? {~d_bbb[0], d_aaa} :
-        d_src_a_is_ddd ? {1'b0, d_ddd} : {1'b0, d_aaa};
+    wire [3:0] d_src_a = {d_system & ~d_bbb[0],
+        (d_immediate | d_funnel) ? d_ddd : d_aaa};
     wire d_src_b_is_ddd = d_class[0] &
         (~d_class[1] | (d_f5[3] & d_f5[0]));
     wire d_src_b_is_aaa = (d_class[1] & d_f5[4]) |
@@ -148,7 +146,7 @@ module riscc_fast #(
         d_src_b_is_aaa ? d_aaa : d_bbb};
 
     wire d_result_we = d_imm_alu | d_shift | d_funnel |
-                       d_reg_alu | d_multiply |
+                       d_reg_alu_group |
                        d_move | (d_link_jump & (|d_ddd));
     wire d_we = d_load | d_result_we;
     wire d_result_system = (d_system & d_bbb[0]) | d_jall;
@@ -183,7 +181,8 @@ module riscc_fast #(
     reg x_bitop_q;
     reg x_shift_nonzero_q;
     reg x_shift_left_q;
-    reg x_ldpc_q, x_native_immediate_q, x_native_word_q;
+    reg x_pc_operand_q, x_offset_sign_q, x_native_word_q;
+    reg [1:0] x_offset_low_q;
     reg memory_second_q;
     reg x_memory_q;
     reg x_store_q;
@@ -191,10 +190,11 @@ module riscc_fast #(
     reg x_signed_byte_q;
     reg x_indirect_q;
     reg x_jall_q;
-    reg x_move_q;
+    reg [1:0] x_logic_op_q;
+    reg x_logic_upper_q;
     reg x_ie_write_q;
     // Decode also registers the result and arithmetic operand selects.
-    reg x_run_imm_s_q;
+    reg x_use_offset_q;
     reg x_run_rf_b_q;
     reg x_run_short_imm_q;
     // Bit 1 selects subtraction; bit 0 selects an arithmetic result.
@@ -206,8 +206,8 @@ module riscc_fast #(
 `else
     wire [2:0] x_ddd = x_dst_q[2:0];
 `endif
-    wire [1:0] x_aaa = x_instr_q[9:8];
-    wire [2:0] x_f3 = x_instr_q[5:3];
+    wire x_upper_imm = x_instr_q[8];
+    wire x_function_bit = x_instr_q[3];
     wire [2:0] x_bbb = x_instr_q[2:0];
 
     wire x_branch = x_branch_q;
@@ -223,7 +223,6 @@ module riscc_fast #(
     wire x_signed_byte = x_signed_byte_q;
     wire x_indirect = x_indirect_q;
     wire x_jall = x_jall_q;
-    wire x_move = x_move_q;
     wire x_ie_write = x_ie_write_q;
 
     wire [XLEN-1:0] rf_a;
@@ -234,33 +233,39 @@ module riscc_fast #(
     wire run_x = in_run & x_valid_q;
     // IRQ enters before a RUN instruction starts, never between data beats.
     // Waiting for an ACK also holds the architectural instruction boundary.
-    wire take_irq = run_x && !memory_second_q && !data_pending &&
-                    interrupt_request_q && interrupt_enable_q;
+    reg irq_window_q;
+    wire take_irq = irq_window_q && interrupt_request_q && interrupt_enable_q;
     wire normal_x = run_x & ~take_irq;
 
-    // Branches, LDPC, and arithmetic share the byte-addressed ALU. Keep the
-    // instruction unchanged between D and X; branch displacement decoding
-    // does not need a second mux on the Execute instruction register.
+    // Branch/LDPC encode the sign in bit 0, native word offsets in bit 1.
+    // Decode aligns those two bits and preselects the extension. The other
+    // six bits come straight from the instruction register.
+    wire d_relative = d_branch | d_ldpc;
+    wire d_word_offset = (XLEN == 32) && d_imm_memory;
+    wire d_use_offset = d_immediate | d_imm_memory;
+    wire d_offset_sign = d_relative ? d_instr[0] :
+                         d_word_offset ? d_instr[1] : d_instr[7];
     wire [XLEN-1:0] x_imm_z = {{(XLEN-8){1'b0}}, x_instr_q[7:0]};
-    wire x_imm_sign = x_ldpc_q ? x_instr_q[0] :
-        ((XLEN == 32) && x_native_immediate_q) ? x_instr_q[1] :
-        x_branch ? x_instr_q[0] : x_instr_q[7];
-    wire [7:0] immediate_byte = ((XLEN == 32) && x_native_immediate_q) ?
-        {x_instr_q[7:2], 2'b00} : x_instr_q[7:0];
-    wire [XLEN-1:0] x_imm_s = {{(XLEN-8){x_imm_sign}}, immediate_byte};
+    wire [7:0] x_offset = {x_instr_q[7:2] & {6{x_use_offset_q}}, x_offset_low_q};
     wire [XLEN-1:0] x_imm_u = {{(XLEN-16){1'b0}}, x_instr_q[7:0], 8'h00};
     reg [XLEN-1:0] side_data_q;
 
-    wire [1:0] x_logic_op = x_move ? 2'b11 :
-        x_imm_alu ? x_aaa[1:0] : x_f3[1:0];
-    wire [XLEN-1:0] x_logic_rhs = x_imm_alu ? x_imm_z : rf_b;
-    wire [XLEN-1:0] x_logic_result = !x_logic_op[1] ?
-        (x_logic_op[0] ? (rf_a | x_logic_rhs) :
-                         (rf_a & x_logic_rhs)) :
-        (x_logic_op[0] ? rf_a : (rf_a ^ x_logic_rhs));
+    // Logic and arithmetic share the low-byte operand selector. For
+    // logic the upper immediate bits are zero: ANDI clears them, while
+    // ORI and XORI copy A. Use the same pass-through operation as a move.
+    wire [1:0] x_upper_op = x_imm_alu ? 2'b11 : x_logic_op_q;
+    wire [7:0] x_low_rhs = x_run_rf_b_q ? rf_b[7:0] : x_offset;
+    wire [XLEN-1:0] x_logic_rhs = {rf_b[XLEN-1:8], x_low_rhs};
+    wire [XLEN-1:0] x_logic_hi = {{(XLEN-8){x_upper_op[1]}}, {8{x_logic_op_q[1]}}};
+    wire [XLEN-1:0] x_logic_lo = {{(XLEN-8){x_upper_op[0]}}, {8{x_logic_op_q[0]}}};
+    // Per bit {hi,lo}: 00 AND, 01 OR, 10 XOR, 11 pass A. ANDI's
+    // upper zeros are supplied by the bypass mask, not a fifth function.
+    wire [XLEN-1:0] x_logic_result =
+        (~x_logic_hi & ((rf_a & x_logic_rhs) | (x_logic_lo & (rf_a | x_logic_rhs)))) |
+        (x_logic_hi & (rf_a ^ (~x_logic_lo & x_logic_rhs)));
 
     // One-bit shift hardware is shared by the initial X step and ST_SHIFT.
-    `ifdef RISCC_FAST_SOFT_MUL
+`ifdef RISCC_FAST_SOFT_MUL
     localparam integer COUNT_BITS = $clog2(XLEN/2);
 `else
     localparam integer COUNT_BITS = 3;
@@ -278,12 +283,12 @@ module riscc_fast #(
     wire [XLEN-1:0] side_shift_source = rf_a;
     wire side_shift_left = x_shift_left;
     wire side_shift_endpoint = x_instr_q[7] ? rf_b[0] :
-                               (x_f3[0] & side_shift_source[XLEN-1]);
-    wire [XLEN-1:0] side_shift_step = side_shift_left ?
-        {side_shift_source[XLEN-2:0], x_instr_q[7] & rf_b[XLEN-1]} :
-        {side_shift_endpoint, side_shift_source[XLEN-1:1]};
-    wire [XLEN-1:0] x_shift_step = side_shift_step;
-    wire [XLEN-1:0] shift_step = side_shift_step;
+                               (x_function_bit & side_shift_source[XLEN-1]);
+    wire [XLEN-1:0] shift_result =
+        ({side_shift_source[XLEN-2:0], x_instr_q[7] & rf_b[XLEN-1]} &
+         {XLEN{x_bitop && side_shift_left}}) |
+        ({side_shift_endpoint, side_shift_source[XLEN-1:1]} &
+         {XLEN{x_bitop && !side_shift_left}});
     wire shift_finish = in_shift & (side_count_q == 1);
 
 `ifdef RISCC_FAST_SOFT_MUL
@@ -292,24 +297,54 @@ module riscc_fast #(
     // the low XLEN bits matter. X selects the first digit; each multiply
     // cycle selects the next, keeping that decode off the carry path.
     wire [COUNT_BITS-1:0] next_mul_digit = in_mul ? side_count_q - 1'b1 : {COUNT_BITS{1'b1}};
-    wire [XLEN:0] multiplier_bits = {rf_b, 1'b0};
-    wire [2:0] next_booth = multiplier_bits[{1'b0, next_mul_digit, 1'b0} +: 3];
+    // Adjacent radix-4 digits overlap by one bit. Carry that bit
+    // forward instead of selecting it from the register file again.
+    wire [XLEN-1:0] multiplier_bits = {rf_b[XLEN-2:0], 1'b0};
+    reg booth_overlap_q;
+    wire [2:0] next_booth = {in_mul ? booth_overlap_q : rf_b[XLEN-1],
+        multiplier_bits[{next_mul_digit, 1'b0} +: 2]};
+    wire mul_finish = in_mul && !(|side_count_q);
+    // Clear the digit on exit so the shared adder needs no MUL gate.
+    wire next_booth_valid = !rst && (x_mul_start || (in_mul && !mul_finish));
     reg booth_one_q, booth_two_q, booth_negative_q;
     always @(posedge clk)
-        if (!rst && core_advance) begin
-            booth_one_q <= next_booth[1] ^ next_booth[0];
-            booth_two_q <= (next_booth == 3'b011) || (next_booth == 3'b100);
-            booth_negative_q <= next_booth[2];
+        if (rst || core_advance) begin
+            booth_overlap_q <= next_booth[0];
+            booth_one_q <= next_booth_valid && (next_booth[1] ^ next_booth[0]);
+            booth_two_q <= next_booth_valid &&
+                           ((next_booth == 3'b011) || (next_booth == 3'b100));
+            booth_negative_q <= next_booth_valid && next_booth[2];
         end
-    wire [XLEN-1:0] mul_magnitude = booth_two_q ? {rf_a[XLEN-2:0], 1'b0} : rf_a;
-    wire [XLEN-1:0] mul_addend = mul_magnitude & {XLEN{booth_one_q || booth_two_q}};
+    wire [XLEN-1:0] mul_addend =
+        (rf_a & {XLEN{booth_one_q}}) |
+        ({rf_a[XLEN-2:0], 1'b0} & {XLEN{booth_two_q}});
     wire [XLEN-1:0] mul_step = alu_result;
-    wire mul_finish = in_mul && !(|side_count_q);
 `else
-    // The truncated product uses the same registered path at either width.
-    // MUL occupies two Execute clocks; the second writes the saved product.
-    wire [XLEN-1:0] x_mul_result = rf_a * rf_b;
-    wire [XLEN-1:0] mul_write_data = side_data_q;
+    // ECP5 has 18-bit multipliers. Collect the two cross terms in
+    // parallel with the low product, then finish the upper 14 bits on
+    // the second Execute clock. The high-high term starts at bit 36.
+`ifdef RISCC_ECP5
+    localparam SPLIT_PRODUCT = (XLEN == 32);
+`else
+    localparam SPLIT_PRODUCT = 0;
+`endif
+    wire [XLEN-1:0] x_mul_result;
+    wire [31:0] saved_data;
+    generate
+        if (SPLIT_PRODUCT) begin : gen_ecp5_mul
+            wire [13:0] ab = rf_a[31:18] * rf_b[13:0];
+            wire [13:0] ba = rf_a[13:0] * rf_b[31:18];
+            reg [13:0] cross_q;
+            always @(posedge clk)
+                if (!rst && core_advance && x_mul_start)
+                    cross_q <= ab + ba;
+            assign x_mul_result = rf_a[17:0] * rf_b[17:0];
+            assign saved_data = {side_data_q[31:18] + cross_q, side_data_q[17:0]};
+        end else begin : gen_native_mul
+            assign x_mul_result = rf_a * rf_b;
+            assign saved_data = {{(32-XLEN){1'b0}}, side_data_q};
+        end
+    endgenerate
     // The operation selects the low-half payload; completion only enables
     // capture. Native loads and multiplication never use this storage together.
     always @(posedge clk) begin
@@ -326,24 +361,17 @@ module riscc_fast #(
     // Calls and IRQ entry have no ordinary ALU work. They use the same
     // PC operand path as branches and LDPC, with no separate PC adder.
     wire pc_write = take_irq || x_indirect || x_jall;
-    wire alu_a_is_pc = x_branch || x_ldpc_q || pc_write;
+    wire alu_a_is_pc = x_pc_operand_q || take_irq;
     // Non-arithmetic instructions do not consume the ALU result. Keeping
     // ra as the default removes a full-width zeroing gate on the input.
     wire [XLEN-1:0] ordinary_alu_a = alu_a_is_pc ? {f_pc_q, 1'b0} : rf_a;
 
-    wire [XLEN-1:0] immediate_result = x_aaa[0] ? x_imm_u : x_imm_z;
-    wire run_short_imm = x_run_short_imm_q;
-    // These instruction classes are mutually exclusive. Arithmetic operands
-    // never select this bypass path, including in the soft multiplier build.
-    wire run_shift = x_bitop;
-    wire [XLEN-1:0] run_result = run_short_imm ? immediate_result :
-        run_shift ? x_shift_step : x_logic_result;
-    // Decode supplies the two arithmetic operand selects. Logical, move
-    // and shift results do not pass through this mux or the carry chain.
-    wire [XLEN-1:0] ordinary_alu_b =
-        (rf_b & {XLEN{x_run_rf_b_q && !take_irq}}) |
-        (x_imm_s & {XLEN{x_run_imm_s_q && !take_irq}}) |
-        {{(XLEN-2){1'b0}}, x_jall || take_irq, 1'b0};
+    wire [XLEN-1:0] immediate_result = x_upper_imm ? x_imm_u : x_imm_z;
+    // IRQ subtracts two bytes from the sequential PC to save EPC.
+    wire [XLEN-1:0] ordinary_alu_b = {
+        (rf_b[XLEN-1:8] & {(XLEN-8){x_run_rf_b_q && !take_irq}}) |
+        {(XLEN-8){x_offset_sign_q && !take_irq}},
+        take_irq ? 8'd2 : x_low_rhs};
 
     wire ordinary_subtract =
         take_irq || x_alu_kind_q[1];
@@ -352,30 +380,29 @@ module riscc_fast #(
     // during the iterative steps. Other instructions use the ordinary ALU.
     wire [XLEN-1:0] alu_a = in_mul ?
         {side_data_q[XLEN-3:0], 2'b00} : ordinary_alu_a;
-    wire [XLEN-1:0] alu_b = in_mul ? mul_addend : ordinary_alu_b;
-    wire alu_subtract = ordinary_subtract | (in_mul && booth_negative_q);
+    // MUL selects neither a register nor an offset for the ordinary RHS.
+    wire [XLEN-1:0] alu_b = mul_addend | ordinary_alu_b;
+    wire alu_subtract = ordinary_subtract | booth_negative_q;
 `else
     wire [XLEN-1:0] alu_a = ordinary_alu_a;
     wire [XLEN-1:0] alu_b = ordinary_alu_b;
     wire alu_subtract = ordinary_subtract;
 `endif
-    // f_pc_q already supplies PC+2 bytes. Branch/LDPC offsets clear the
-    // encoded sign bit in bit 0. Calls add zero, JALL adds two, and IRQ
-    // subtracts two to recover the interrupted instruction's EPC.
-    // Only these offsets encode their sign in bit 0. Calls and IRQ
-    // already supply an even constant and need no extra clearing control.
-    wire control_step = x_branch || x_ldpc_q;
     wire alu_carry_in = alu_subtract;
-    wire [XLEN-1:0] stepped_alu_b =
-        {alu_b[XLEN-1:1], alu_b[0] && !control_step};
-    wire [XLEN-1:0] adjusted_alu_b = stepped_alu_b ^ {XLEN{alu_subtract}};
+    wire [XLEN-1:0] adjusted_alu_b = alu_b ^ {XLEN{alu_subtract}};
     wire [XLEN:0] alu_sum = {1'b0, alu_a} +
                           {1'b0, adjusted_alu_b} +
                           {{XLEN{1'b0}}, alu_carry_in};
     assign alu_result = alu_sum[XLEN-1:0];
     wire x_compare = x_alu_kind_q[1] && !x_alu_kind_q[0];
 
-    reg r0_negative_q, r0_zero_q;
+    reg r0_negative_q;
+    // Register a LUT-sized reduction per nibble to keep the full zero
+    // test off the adder and writeback path. Branches combine the flags.
+    localparam integer LANE = 4;
+    reg [XLEN/LANE-1:0] r0_nonzero_q;
+    wire r0_zero_q = !(|r0_nonzero_q);
+    integer lane;
     wire x_branch_taken = x_ddd[2] |
         ((x_ddd[1] ? r0_negative_q : r0_zero_q) ^ x_ddd[0]);
 
@@ -410,15 +437,21 @@ module riscc_fast #(
     wire x_redirect = normal_x &&
         ((x_branch && x_branch_taken) || x_indirect || x_jall);
     wire [31:0] x_long_target = {11'b0, x_instr_q[10:6], d_instr};
-    wire [XLEN-2:0] x_redirect_pc = x_jall ? x_long_target[XLEN-1:1] :
-        x_branch ? alu_result[XLEN-1:1] : rf_a[XLEN-1:1];
     wire redirect = take_irq | x_redirect;
     wire frontend_flush = core_advance && !mem_stall && redirect;
-    wire [XLEN-2:0] frontend_redirect_pc = take_irq ? 2 :
-                                              x_redirect_pc;
 
     // Keep a stalled redirect's target and link operands in Execute.
     assign x_finish = x_complete && (!redirect || !mem_stall);
+
+    // Register the pre-execution boundary off the IRQ-to-adder path. Only a
+    // stalled redirect or first data command can retain an open window;
+    // a stalled second beat must not reopen it.
+    always @(posedge clk)
+        if (rst) irq_window_q <= 0;
+        else if (core_advance)
+            irq_window_q <= d_issue || (irq_window_q && mem_stall &&
+                                        (redirect || x_memory));
+
     wire x_slot_available = !x_valid_q || run_slot_ready || shift_finish || mul_commit;
     // Each issuing instruction must accept its successor's fetch, keeping
     // the single shared PC exactly one halfword ahead of Execute.
@@ -432,14 +465,23 @@ module riscc_fast #(
                                     mem_rdata[15:8] : mem_rdata[7:0];
     wire load_sign = x_signed_byte &&
         (x_load_byte ? accepted_load_byte[7] : mem_rdata[15]);
-    wire [31:0] native_load_value = {mem_rdata, side_data_q[15:0]};
-    wire [XLEN-1:0] accepted_load_value = x_native_word_q ?
-        native_load_value[XLEN-1:0] : x_load_byte ?
-        {{(XLEN-8){load_sign}}, accepted_load_byte} :
-        {{(XLEN-16){load_sign}}, mem_rdata};
+    wire [15:0] typed_load = x_load_byte ?
+        {{8{load_sign}}, accepted_load_byte} : mem_rdata;
+    // A native load and a DSP product both return the saved low half.
+    // The iterative fabric multiplier writes directly from the shared adder.
 `ifdef RISCC_FAST_SOFT_MUL
-    wire [XLEN-1:0] mul_write_data = mul_step;
+    wire [31:0] saved_data = {{(32-XLEN){1'b0}}, side_data_q};
+    wire mul_from_alu = in_mul;
+    wire mul_from_side = 1'b0;
+`else
+    wire mul_from_alu = 1'b0;
+    wire mul_from_side = in_mul;
 `endif
+    wire [15:0] load_high = x_native_word_q ? mem_rdata : {16{load_sign}};
+    wire [31:0] side_result = {
+        mul_from_side ? saved_data[31:16] : load_high,
+        (mul_from_side || x_native_word_q) ? saved_data[15:0] : typed_load};
+
     // ACK controls state enables, not the operand/result selectors. Their
     // values are immaterial while the pipeline and RF write port are held.
     wire rf_we = !rst && core_advance &&
@@ -449,31 +491,40 @@ module riscc_fast #(
     // Calls and interrupts share the PC writeback path. IRQ saves PC;
     // short and long calls save PC+1 and PC+2 halfwords respectively.
     wire [XLEN-1:0] pc_write_data = alu_result;
-    // Calls/EPC and arithmetic now use the same ALU result. Select that
-    // shared source once; compares, memory, multiply and bypass are disjoint.
     // Signed and unsigned order differ only when the operand signs differ.
     wire compare_value = !alu_sum[XLEN] ^
-        ((alu_a[XLEN-1] ^ alu_b[XLEN-1]) && !x_f3[0]);
-    wire write_arithmetic = pc_write || x_alu_kind_q[0];
+        ((rf_a[XLEN-1] ^ rf_b[XLEN-1]) && !x_function_bit);
+    // Shift directions and bypass classes are mutually exclusive. Keep
+    // only the final ALU selection after the carry chain, with priority
+    // over the interrupted instruction on IRQ entry.
+    wire write_arithmetic = pc_write || x_alu_kind_q[0] || mul_from_alu;
+    wire use_side = x_memory || mul_from_side;
+    wire use_logic = !x_bitop && !x_run_short_imm_q && !x_compare && !use_side;
+    wire [XLEN-1:0] bypass_result = shift_result |
+        (immediate_result & {XLEN{x_run_short_imm_q}}) |
+        (x_logic_result & {{(XLEN-8){use_logic && x_logic_upper_q}}, {8{use_logic}}}) |
+        {{(XLEN-1){1'b0}}, x_compare && compare_value};
     wire [XLEN-1:0] rf_wdata = write_arithmetic ? alu_result :
-        in_mul ? mul_write_data :
-        x_memory ? accepted_load_value :
-        x_compare ? {{(XLEN-1){1'b0}}, compare_value} : run_result;
+        (side_result[XLEN-1:0] & {XLEN{use_side}}) | bypass_result;
 
     // Branch conditions observe the last architectural write to r0.
     // Updating alongside RF writeback forwards directly to a following branch.
     always @(posedge clk)
         if (rf_we && !(|rf_waddr)) begin
             r0_negative_q <= rf_wdata[XLEN-1];
-            r0_zero_q <= !(|rf_wdata);
+            for (lane = 0; lane < XLEN/LANE; lane = lane + 1)
+                r0_nonzero_q[lane] <= |rf_wdata[lane*LANE +: LANE];
         end
 
-    wire shift_feedback = core_advance && (x_shift_start || in_shift) && !d_issue;
+    wire shift_feedback = core_advance && (x_shift_start || in_shift);
     riscc_fast_rf #(.XLEN(XLEN)) regs (
         .clk(clk),
         .read_en_a((d_issue || shift_feedback) && !rst),
         .read_en_b(d_issue && !rst),
-        .raddr_a(shift_feedback ? x_dst_q : d_src_a),
+        // Only the final shift step can issue a successor. Select feedback
+        // locally so the full issue decision need not drive the RF address.
+        .raddr_a((x_shift_start || (in_shift && (!shift_finish || mem_stall || !d_valid)))
+                 ? x_dst_q : d_src_a),
         .rdata_a(rf_a),
         .raddr_b(d_src_b),
         .rdata_b(rf_b),
@@ -501,13 +552,21 @@ module riscc_fast #(
     wire early_fetch_reply = !bus_pending_q && fetch_accept && mem_ack;
     wire fetch_reply = fetch_pending && mem_ack;
     wire data_high = memory_second_q || first_word_beat;
-    wire [XLEN-2:0] data_address = x_native_word_q ?
+    // Branch and data commands both use the ALU address. Only native
+    // words override its low bit. On a fetch, the bus address itself is
+    // the next PC, including a redirect accepted in place of the old fetch.
+    wire [XLEN-2:0] alu_address = x_native_word_q ?
         {alu_result[XLEN-1:2], data_high} : alu_result[XLEN-1:1];
-    // The retiring redirect consumes/discards the old fetch response on
-    // this edge and replaces it with the target request. Target data reaches
-    // D next clock; no drain state or outstanding-request queue is needed.
-    wire [XLEN-2:0] fetch_address = redirect ? frontend_redirect_pc : f_pc_q + 1'b1;
-    assign mem_addr = data_request ? data_address : fetch_address;
+    wire [XLEN-2:0] next_pc = f_pc_q + 1'b1;
+    wire jump_reg = normal_x && x_indirect;
+    wire jump_long = normal_x && x_jall;
+    wire [XLEN-2:0] other_address =
+        (next_pc & {XLEN-1{!(take_irq || jump_reg || jump_long)}}) |
+        (rf_a[XLEN-1:1] & {XLEN-1{jump_reg}}) |
+        (x_long_target[XLEN-1:1] & {XLEN-1{jump_long}}) |
+        {{(XLEN-3){1'b0}}, take_irq, 1'b0};
+    assign mem_addr = (data_request || (x_redirect && x_branch)) ?
+                      alu_address : other_address;
     assign mem_we = data_request && x_store;
     wire [XLEN+15:0] store_data = data_high ? ({16'b0, rf_b} >> 16) : {16'b0, rf_b};
     assign mem_wdata = x_load_byte ? {2{rf_b[7:0]}} : store_data[15:0];
@@ -522,7 +581,7 @@ module riscc_fast #(
         end else if (core_advance) begin
             if (!mem_stb || !mem_stall) interrupt_request_q <= irq;
             bus_pending_q <= command_accept && (bus_pending_q || !mem_ack);
-            if (fetch_accept) f_pc_q <= fetch_address;
+            if (fetch_accept) f_pc_q <= mem_addr;
         end
     end
 
@@ -562,8 +621,7 @@ module riscc_fast #(
                 x_bitop_q <= d_shift | d_funnel;
                 x_shift_nonzero_q <= d_shift & (|d_bbb);
                 x_shift_left_q <= d_f5[1] | (d_f5[4] & ~d_bbb[0]);
-                x_ldpc_q <= d_ldpc;
-                x_native_immediate_q <= d_imm_memory;
+                x_pc_operand_q <= d_relative | d_return | d_link_jump;
                 x_native_word_q <= (XLEN == 32) && (d_imm_memory || d_native_load || d_ldpc);
                 x_memory_q <= d_memory;
                 x_store_q <= d_store;
@@ -571,12 +629,18 @@ module riscc_fast #(
                 x_signed_byte_q <= (XLEN == 32) ? d_f5[2] : d_signed_byte;
                 x_indirect_q <= d_return | d_jal;
                 x_jall_q <= d_jall;
-                x_move_q <= d_move;
+                x_logic_op_q <= d_move ? 2'b11 :
+                                d_imm_alu ? d_aaa[1:0] : d_f5[1:0];
+                x_logic_upper_q <= !d_imm_alu || (|d_aaa[1:0]);
                 x_ie_write_q <= d_ie_write;
-                x_run_imm_s_q <= d_branch | d_ldpc | d_imm_memory |
-                                 (d_imm_alu & ~d_aaa[2] & d_aaa[1]);
-                x_run_rf_b_q <= (d_reg_alu_group & ~d_f5[2]) |
-                                d_indexed_memory;
+                x_use_offset_q <= d_use_offset;
+                x_offset_sign_q <= d_use_offset & d_offset_sign;
+                // JALL adds another halfword for the inline literal.
+                x_offset_low_q[1] <= d_jall |
+                    (d_use_offset & ~d_word_offset & d_instr[1]);
+                x_offset_low_q[0] <= d_use_offset & ~d_word_offset &
+                                     ~d_relative & d_instr[0];
+                x_run_rf_b_q <= (d_reg_alu_group & ~d_multiply) | d_indexed_memory;
                 x_run_short_imm_q <= d_imm_alu & ~d_aaa[2] & ~d_aaa[1];
                 x_alu_kind_q <= {
                     (d_imm_alu & ~d_aaa[2] & d_aaa[1] & d_aaa[0]) |

@@ -48,6 +48,7 @@ module riscc_nano #(
     reg [15:0] addr_q;
     reg [15:0] operand_b_q;
     reg [3:0]  bit_idx_q;
+    reg        first_bit_q;
     reg        alu_carry_q;
     reg        pc_carry_q;
     reg        r0_zero_q;
@@ -59,8 +60,10 @@ module riscc_nano #(
     wire in_execute       = (state_q == ST_EXECUTE);
 
     wire serial_active = state_q[2];
-    wire [3:0] bit_idx_next = bit_idx_q + 4'd1;
-    wire first_bit = ~(|bit_idx_q);
+    // Every pass wraps to zero, so only bit zero needs an enable.
+    // Its old value supplies the carry into the upper three bits.
+    wire [3:0] bit_idx_next = {bit_idx_q[3:1] + {2'b00, bit_idx_q[0]},
+                               serial_active & ~bit_idx_q[0]};
     wire last_bit  = &bit_idx_q;
 
     // ------------------------------------------------------------------
@@ -89,7 +92,7 @@ module riscc_nano #(
     wire register_alu_op = register_group & alu_function_group;
     wire register_memory_shift_group = register_group & memory_shift_function_group;
 
-    // SLT is undefined in Nano; let its slot alias to SLTU.
+    // SLT is undefined in Nano; its slot shares the comparison prepass.
     wire sltu_op = register_alu_op & ~f5[2] & f5[1];
     // Nano keeps only the right-shift arm. Full-only 01_110/111 may alias it.
     wire right_shift_op = register_group & memory_shift_function_group & f5[2];
@@ -128,7 +131,7 @@ module riscc_nano #(
     wire mem_stream_bit = mem_data_bit &
                           ~(byte_access & bit_idx_q[3]);
     wire needs_rb_pass = register_alu_op | register_memory_op;
-    wire [2:0] source_reg_idx = immediate_group ? ddd : aaa;
+
     wire [2:0] dest_reg_idx = ddd;
 
     // ------------------------------------------------------------------
@@ -138,23 +141,20 @@ module riscc_nano #(
     // harmless don't-care phases. select_ddd wins in MEM_XFER, so stores
     // still read their data register.
     wire select_bbb = needs_rb_pass & ~state_q[0] & ~last_bit;
-    // The RF output is ignored while MEM_XFER streams a load, so selecting
-    // ddd throughout the phase gives stores the right source cheaply.
-    wire select_ddd = (in_prep & last_bit) | in_mem_xfer;
+    // Start reading store data on the last PREP bit. The same selection
+    // on the last EXECUTE bit is harmless: FETCH ignores the RF output.
+    wire select_ddd = immediate_group | (state_q[0] & last_bit) | in_mem_xfer;
     wire [2:0] rf_read_reg = select_ddd ? ddd :
-                             select_bbb ? bbb : source_reg_idx;
-    // The synchronous RF is addressed one cycle ahead. Flipping address bit
-    // 3 rotates a high-lane byte by eight bits; extra rotation in unrelated
-    // register slots is unobserved.
+                             select_bbb ? bbb : aaa;
+    // Byte stores repeat the low byte in both lanes; mem_wmask selects
+    // the destination. PREP already requests bit zero on its final cycle.
     // In PREP/MEM_XFER, instr_q[15] distinguishes register-memory operations
     // from compact immediate memory operations. The SLTU alias is harmless
     // because it never observes the address or byte-lane controls.
     wire loose_byte_decode = instr_q[15] & f5[1];
-    wire rf_byte_rotate =
-        (in_mem_xfer & loose_byte_decode & addr_q[0]) |
-        (in_prep & last_bit & loose_byte_decode & addr_q[1]);
+    wire repeat_byte = in_mem_xfer & loose_byte_decode;
     wire [3:0] rf_read_bit_idx =
-        (serial_active ? bit_idx_next : 4'h0) ^ {rf_byte_rotate, 3'b000};
+        {bit_idx_next[3] & ~repeat_byte, bit_idx_next[2:0]};
     wire [6:0] rf_raddr = {rf_read_reg, rf_read_bit_idx};
 
     wire rf_read_bit;
@@ -188,7 +188,9 @@ module riscc_nano #(
     // Bit-serial ALU
     // ------------------------------------------------------------------
     wire lhs_enable = ~(immediate_group & ~aaa[2] & ~aaa[1]);
-    wire subtract = register_alu_op & ~f5[2] & (f5[1] | f5[0]);
+    // SUB and SLTU both set f5[0]. Only defined register ALU operations
+    // use subtraction; the jump path discards the ALU result.
+    wire subtract = register_group & ~f5[2] & ~f5[3] & f5[0];
 
     wire lhs_bit = rf_read_bit & lhs_enable;
     // Shift/jump ALU results are discarded, so every register-class opcode
@@ -201,10 +203,14 @@ module riscc_nano #(
     // SLTU subtracts during PREP; only result bit zero emits the parked borrow.
     wire sltu_result = ~alu_carry_q;
 
-    wire logic_op = (immediate_write_op & aaa[2]) | (register_alu_op & f5[2]);
-    wire [1:0] logic_fn = immediate_group ? aaa[1:0] : f5[1:0];
-    wire logic_result_bit = ((lhs_bit ^ rhs_bit) & (logic_fn[1] | logic_fn[0])) |
-                            ((lhs_bit & rhs_bit) & ~logic_fn[1]);
+    // Compact memory offsets need carry regardless of the immediate bits.
+    // Branches, shifts and jumps ignore the ALU result.
+    wire logic_op = instr_q[15] & (instr_q[14] ? f5[2] : aaa[2]);
+    // Both logic classes have bit 15 set. With carry-in held at zero,
+    // the adder produces XOR and AND; selecting both gives OR.
+    wire [1:0] logic_fn = instr_q[14] ? f5[1:0] : aaa[1:0];
+    wire logic_result_bit = (sum_bit & (|logic_fn)) |
+                            (alu_sum[1] & ~logic_fn[1]);
     wire alu_result_bit = logic_op ? logic_result_bit : sum_bit;
 
     // ------------------------------------------------------------------
@@ -217,7 +223,7 @@ module riscc_nano #(
     // that low sign copy, while high serial bits repeat it directly.
     wire branch_offset_bit = bit_idx_q[3] ?
         instr_q[0] : mem_data_bit;
-    wire pc_offset_bit = first_bit ? 1'b1 :
+    wire pc_offset_bit = first_bit_q ? 1'b1 :
         (use_pc_offset & branch_offset_bit);
     wire [1:0] pc_sum = {1'b0, pc_q[0]} + {1'b0, pc_offset_bit} +
                         {1'b0, pc_carry_q};
@@ -241,7 +247,7 @@ module riscc_nano #(
         (load_op & mem_stream_bit) |
         (call_op & link_pc_bit) |
         (right_shift_op & shift_result_bit) |
-        (sltu_op & first_bit & sltu_result) |
+        (sltu_op & first_bit_q & sltu_result) |
         (alu_write_op & alu_result_bit);
     assign rf_we = (in_execute & writes_rd) | (in_mem_xfer & load_op);
     wire writes_r0 = rf_we & (dest_reg_idx == 3'd0);
@@ -251,7 +257,7 @@ module riscc_nano #(
     // ------------------------------------------------------------------
     always @(posedge clk) begin
         if (state_q[2] & state_q[0])
-            alu_carry_q <= alu_sum[1];
+            alu_carry_q <= alu_sum[1] & ~logic_op;
         else
             alu_carry_q <= subtract;
 
@@ -267,13 +273,11 @@ module riscc_nano #(
         if (serial_active)
             operand_b_q <= {rf_read_bit, operand_b_q[15:1]};
 
+        // Branches observe only completed writes. The last bit streamed
+        // into r0 leaves its sign in r0_negative_q without a separate enable.
         if (writes_r0) begin
-            if (first_bit)
-                r0_zero_q <= ~rf_wdata;
-            else
-                r0_zero_q <= r0_zero_q & ~rf_wdata;
-            if (last_bit)
-                r0_negative_q <= rf_wdata;
+            r0_zero_q <= (first_bit_q | r0_zero_q) & ~rf_wdata;
+            r0_negative_q <= rf_wdata;
         end
 
         // Reset assignments are last intentionally: reset has priority.
@@ -306,7 +310,10 @@ module riscc_nano #(
             ST_EXECUTE:       if (last_bit) state_q <= ST_FETCH_WAIT;
         endcase
 
-        bit_idx_q <= serial_active ? bit_idx_next : 4'd0;
+        bit_idx_q <= bit_idx_next;
+        // Nonserial cycles hold the index at zero; serial passes wrap on
+        // last_bit. Reuse that boundary instead of decoding zero separately.
+        first_bit_q <= ~serial_active | last_bit;
 
         if (in_fetch_capture) begin
             instr_q <= mem_rdata;
@@ -315,6 +322,7 @@ module riscc_nano #(
         if (rst) begin
             state_q <= ST_FETCH_WAIT;
             bit_idx_q <= 4'd0;
+            first_bit_q <= 1'b1;
         end
     end
 
@@ -327,7 +335,7 @@ module riscc_nano #(
     // a one-cycle store strobe. The active-low read qualifier is a controller
     // state bit directly, so it needs no separate decode term.
     assign mem_addr  = addr_q[15:1];
-    assign mem_we    = in_execute & first_bit & store_op;
+    assign mem_we    = in_execute & first_bit_q & store_op;
     assign mem_oe_n  = state_q[2];
     assign mem_wdata = operand_b_q;
     assign mem_wmask = byte_access ? {addr_q[0], ~addr_q[0]} : 2'b11;

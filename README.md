@@ -8,11 +8,12 @@ C++, and the family includes both 16- and 32-bit architectures. Implementations
 range from tiny bit-serial cores to a four-stage pipelined core.
 
 RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU,
-using just 94 ECP5 LUT4 sites plus one memory block. Even a 32-bit RISC-C core
-with interrupts and preemptive RTOS support uses only 172 LUT4 sites.
+using 85 ECP5 LUT4 sites plus one memory block.
+The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
+in 167 LUT4 sites with a block-RAM register file.
 
-The pipelined 32-bit core uses a single-issue, in-order design with a post-fit
-Fmax of 205.00 MHz on Agilex 3. With local SRAM, RTL benchmarks measure
+The single-issue, in-order RC32 Cached core with MULHU has a core-only
+post-fit restricted Fmax of 218.58 MHz on Agilex 3. With local SRAM, RTL benchmarks measure
 1.410 DMIPS/MHz. See the
 [benchmark comparison](doc/HARDWARE.md#benchmark-performance-per-mhz) for
 detailed results.
@@ -86,11 +87,11 @@ across families.
 
 | Core | FPGA | Logic area | Fmax (MHz) |
 |---|---|---:|---:|
-| RISC-C RC16 Nano (with RF) | Agilex 3 | 78.9 ALMs | 291.80 |
-| RISC-C RC32 Min /1 (with RF) | Agilex 3 | 121.3 ALMs | 301.66 |
-| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 251.2 ALMs | 213.77 |
-| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 842.9 ALMs | 205.00 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 898.7 ALMs | 213.27 |
+| RISC-C RC16 Nano (with RF) | Agilex 3 | 75.2 ALMs | 273.52 |
+| RISC-C RC32 Min /1 (with RF) | Agilex 3 | 115.5 ALMs | 287.52 |
+| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 279.4 ALMs | 221.93 |
+| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 855.3 ALMs | 218.58 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 912.1 ALMs | 212.63 |
 | RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |
