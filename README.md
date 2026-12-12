@@ -34,39 +34,50 @@ board.
 
 ### Performance summary
 
-Higher is better; Embench is normalized to Cortex-M4. See
-[test configurations, build options and detailed results](doc/HARDWARE.md#benchmark-performance-per-mhz).
+Higher is better. Embench and the three-suite geometric mean are normalized
+to Cortex-M4 (1.0000). See [test configurations and detailed results](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
-| Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz |
-|---|---|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.410 | 2.9927 | 0.979 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.410 | 3.0117 | 1.009 |
-| RISC-C RC32 Full /32 | Direct SRAM | 0.431 | 0.8342 | 0.221 |
-| VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — |
-| VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 |
-| PicoRV32 | Uncached | 0.305 | — | 0.290 |
-| Arm Cortex-M4 | Reference platform | 1.25 | 3.54 | 1.000 reference |
+| Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
+|---|---|---:|---:|---:|---:|
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (LLVM 23.1.7) | Direct SRAM | 1.4104 | 3.2911 | 1.0340 | **1.0275** |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.0117 | 1.0087 | 0.9893 |
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 2.9927 | 0.9790 | 0.9774 |
+| RISC-C RC32 Full /32 | Direct SRAM | 0.431 | 0.8342 | 0.221 | 0.2619 |
+| VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
+| VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
+| PicoRV32 | Uncached | 0.305 | — | 0.290 | — |
+| Arm Cortex-M4 | Reference platform | 1.25 | 3.54 | 1.0000 | 1.0000 |
 
-The MULHU-only baseline uses `MULH=1, ADDS=0, VSH=0`. The MULHU + ADDS + VSH
-row enables all three options and has the highest measured RISC-C scores
-in this table. See [option costs and both memory paths](doc/HARDWARE.md#cached-option-comparison).
-RISC-C CoreMark scores use the
-[documented tuned `-O3` build](doc/PROGRAMMING.md#coremark).
-Embench uses `-O2`.
-`—` means no verified result.
+The geomean gives equal weight to Dhrystone, CoreMark and Embench:
+`((DMIPS/MHz ÷ 1.25) × (CoreMark/MHz ÷ 3.54) × Embench)^(1/3)`.
+Embench counts once as the geometric mean of 19 workloads. `—` means no
+verified result or an incomplete set of scores for that configuration.
+
+RISC-C uses [tuned `-O3` for CoreMark](doc/PROGRAMMING.md#coremark) and `-O2`
+for Embench. The [LLVM 23.1.7 row](doc/HARDWARE.md#rc32-vs-cortex-m4) shows
+the updated compiler; the other RISC-C rows use the [fixed compiler for
+hardware comparisons](doc/HARDWARE.md#cached-option-comparison).
 
 ### Binary-size summary
 
-Complete image bytes at `-Os`; Embench is the geometric mean of 19 images.
+With LLVM 23.1.7, the geometric mean of 19 RC32 + MULHU + ADDS + VSH
+Embench images is **5,111 bytes at `-Os`** (2.58% larger than Thumb-2) and
+**5,534 bytes at `-O2`** (25.37% smaller). The Cortex-M4 size reference uses
+LLVM 23.1.0, not the GCC speed build.
+
+The fixed-compiler table shows complete `-Os` image sizes in bytes. Embench
+is the geometric mean of 19 images. The last column gives equal weight to
+all three suites by taking the geometric mean of their size ratios to
+Cortex-M4 (1.0000). **Lower is better.**
 See [build settings and per-workload sizes](doc/HARDWARE.md#benchmark-binary-size).
 
-| Core / ISA build | Dhrystone | CoreMark | Embench |
-|---|---:|---:|---:|
-| RISC-C RC32 + MULHU | 1,764 | 7,232 | 5,174 |
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,160 | 5,144 |
-| RISC-C RC32 Full /32 | 1,764 | 7,224 | 5,293 |
-| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,196 | 7,840 | 5,230 |
-| Arm Cortex-M4 | 1,943 | 7,172 | 4,983 |
+| Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
+|---|---:|---:|---:|---:|
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,160 | 5,144 | **0.9781** |
+| RISC-C RC32 + MULHU | 1,764 | 7,232 | 5,174 | 0.9832 |
+| RISC-C RC32 Full /32 | 1,764 | 7,224 | 5,293 | 0.9904 |
+| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,196 | 7,840 | 5,230 | 1.0905 |
+| Arm Cortex-M4 | 1,943 | 7,172 | 4,983 | 1.0000 |
 
 ### FPGA size and clock comparison
 

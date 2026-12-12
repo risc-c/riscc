@@ -58,6 +58,14 @@ recorded results.
   benefit unavailable from a generic form.
 - Reject affected LUT/site increases or Fmax decreases without a measured
   compensating benefit. RC16/Nano are area-first; Fast targets MIPS per LUT/LE.
+- Compiler optimizations must generalize beyond the motivating benchmark.
+  Match semantics and data dependencies, not benchmark identities, incidental
+  constants, register assignments, or exact instruction sequences. Use narrow
+  matches only when justified by correctness, ISA constraints, or a measured
+  profitability model. Demonstrate the benefit on independently written code
+  and test equivalent variants with different schedules, registers, or loop
+  shapes. Reject changes that only improve the motivating benchmark's exact
+  code shape, even if they raise its score.
 - For compiler and runtime optimizations, give RC16 and RC32 equal weight.
   Compare speed and linked code size separately at speed and size optimization
   levels. Use per-benchmark ratios within each core/configuration; summed raw

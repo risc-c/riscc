@@ -815,6 +815,54 @@ Select `RISCC_BENCHMARK_FEATURES='mulhu adds'` or
 `RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` with the benchmark targets.
 The default cross-core comparison continues to use MULHU alone.
 
+#### RC32 vs Cortex-M4
+
+The option table above holds the compiler fixed. The following results use
+the RISC-C LLVM 23.1.7 backend. For RC32 Cached + MULHU + ADDS + VSH with
+direct SRAM, normalize each throughput per MHz to its Cortex-M4 reference:
+Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.2911 / 3.54`, and
+Embench `E` as the geometric mean of 19 normalized workload scores.
+
+| RC32 Embench build | E | Equal suites: `(D × C × E)^(1/3)` | Equal workloads: `(D × C × E^19)^(1/21)` |
+|---|---:|---:|---:|
+| `-O2` | 1.0340 | 1.0275 | 1.0330 |
+| `-O3` | 1.0509 | 1.0330 | 1.0483 |
+
+Both aggregates use unrounded inputs and are derived comparisons, not
+standard benchmark scores. Dhrystone (`-O2`) and CoreMark (tuned `-O3`)
+are held fixed. The M4 Embench reference uses GCC 14.1 `-O2` without an FPU.
+The aggregate does not describe the cache-backed configuration.
+
+For the same RC32 features, the geometric means of the 19 complete Embench
+images are 5,534 bytes at `-O2` and 5,111 bytes at `-Os`. The [Thumb-2 size
+reference](#benchmark-binary-size) uses LLVM 23.1.0 and measures 7,415 and
+4,983 bytes, respectively. Relative to those images RC32 is 25.37% smaller
+at `-O2` and 2.58% larger at `-Os`.
+
+Tuned CoreMark measures **3.2911 / 3.1871** CoreMark/MHz (direct SRAM /
+caches) with MULHU + ADDS + VSH, and **3.2508 / 3.1481** with MULHU alone.
+The backend keeps load bases in the same register across loop backedges
+and pairs iterations of small load-fed reductions at `-O3` after register
+allocation. When several reductions qualify, it pairs only the one with the
+highest estimated execution frequency to limit instruction-cache pressure.
+The full-feature performance image is 10,860 bytes. The byte
+scanner reconstructs an exit-only pointer from a parallel induction pointer
+instead of updating both on every iteration.
+Ordinary `-O3` with MULHU alone measures 3.0171 / 2.6555. Both performance
+and validation seeds pass 4,000 iterations on both RTL memory paths.
+
+Full-feature Embench scores **1.0340 / 0.7196** at `-O2` and **1.0509 /
+0.7445** at `-O3` against the Cortex-M4 `-O2` reference. At `-O3`, pairing
+improves `ud` throughput by 2.19% on SRAM and 4.40% with caches, increasing
+the linked image from 2,848 to 2,852 bytes. Relative to the
+backend with loop copy rotation and load scheduling alone, `-O2` SRAM
+throughput improves by 33.10% on `aha-mont64` and 3.18% on `picojpeg` with
+native countdowns, 4.54% on `edn` with extended loop-carried samples, 3.87%
+on `xgboost` with signed loads for sign tests and 6.35% on `nettle-sha256`
+with shared shifts. The other 14 images are unchanged. Relative to the fixed
+compiler in the option table, `sglib-combined` still loses 0.55% with caches
+at `-O2`.
+
 <details>
 <summary>Per-workload changes, code size and compiler coverage</summary>
 
