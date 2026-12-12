@@ -723,6 +723,9 @@ See the [benchmark comparisons](#comparison-with-other-cores) and
 
 #### Benchmark performance per MHz
 
+This cross-platform table holds the RISC-C compiler at LLVM 23.1.0.
+See [RC32 vs Cortex-M4](#rc32-vs-cortex-m4) for LLVM 23.1.7 results.
+
 Higher is better. The columns distinguish **memory paths and configurations**.
 RC32 Full `/32` is the base multicycle core without MULHU or caches.
 Both RC32 Cached columns use the same pipeline with `MULH=1, VSH=0, ADDS=0`;
@@ -847,16 +850,28 @@ The default cross-core comparison continues to use MULHU alone.
 
 #### RC32 vs Cortex-M4
 
-The option table above holds the compiler fixed. The following results use
-the RISC-C LLVM 23.1.7 backend. For RC32 Cached + MULHU + ADDS + VSH with
-direct SRAM, normalize each throughput per MHz to its Cortex-M4 reference:
-Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.2911 / 3.54`, and
+All three RC32 configurations use LLVM 23.1.7 here. These are
+direct-SRAM results with `-O2` for Dhrystone and Embench and tuned `-O3`
+for CoreMark. Sizes are separate `-Os` builds using the [same size comparison
+settings](#benchmark-binary-size), including application-only LTO for CoreMark.
+
+| RC32 configuration | DMIPS/MHz | CoreMark/MHz | Embench/MHz | `-Os` bytes: Dhrystone / CoreMark / Embench¹ |
+|---|---:|---:|---:|---:|
+| Cached + MULHU + ADDS + VSH | 1.4104 | 3.5543 | 1.0340 | 1,764 / 7,160 / 5,111 |
+| Cached + MULHU | 1.4104 | 3.5108 | 1.0045 | 1,764 / 7,232 / 5,141 |
+| Full /32 | 0.4308 | 0.9051 | 0.2273 | 1,764 / 7,224 / 5,265 |
+
+¹ Embench size is the geometric mean of 19 complete images.
+
+For RC32 Cached + MULHU + ADDS + VSH, normalize each throughput per MHz
+to its Cortex-M4 reference:
+Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.5543 / 3.54`, and
 Embench `E` as the geometric mean of 19 normalized workload scores.
 
 | RC32 Embench build | E | Equal suites: `(D × C × E)^(1/3)` | Equal workloads: `(D × C × E^19)^(1/21)` |
 |---|---:|---:|---:|
-| `-O2` | 1.0340 | 1.0275 | 1.0330 |
-| `-O3` | 1.0509 | 1.0330 | 1.0483 |
+| `-O2` | 1.0340 | 1.0541 | 1.0368 |
+| `-O3` | 1.0509 | 1.0598 | 1.0521 |
 
 Both aggregates use unrounded inputs and are derived comparisons, not
 standard benchmark scores. Dhrystone (`-O2`) and CoreMark (tuned `-O3`)
@@ -869,16 +884,17 @@ reference](#benchmark-binary-size) uses LLVM 23.1.0 and measures 7,415 and
 4,983 bytes, respectively. Relative to those images RC32 is 25.37% smaller
 at `-O2` and 2.58% larger at `-Os`.
 
-Tuned CoreMark measures **3.2911 / 3.1871** CoreMark/MHz (direct SRAM /
-caches) with MULHU + ADDS + VSH, and **3.2508 / 3.1481** with MULHU alone.
+Tuned CoreMark measures **3.5543 / 3.4337** CoreMark/MHz (direct SRAM /
+caches) with MULHU + ADDS + VSH, and **3.5108 / 3.3909** with MULHU alone.
 The backend keeps load bases in the same register across loop backedges
 and pairs iterations of small load-fed reductions at `-O3` after register
 allocation. When several reductions qualify, it pairs only the one with the
 highest estimated execution frequency to limit instruction-cache pressure.
-The full-feature performance image is 10,860 bytes. The byte
-scanner reconstructs an exit-only pointer from a parallel induction pointer
-instead of updating both on every iteration.
-Ordinary `-O3` with MULHU alone measures 3.0171 / 2.6555. Both performance
+For a read-only list search followed by reversal, the compiler can reverse
+nonmatching nodes during the search and finish the suffix separately.
+It schedules loop-carried copies into load-use gaps without duplicating
+the loop. The full-feature performance image is 10,860 bytes.
+Ordinary `-O3` with MULHU alone measures 3.2589 / 2.8414. Both performance
 and validation seeds pass 4,000 iterations on both RTL memory paths.
 
 Full-feature Embench scores **1.0340 / 0.7196** at `-O2` and **1.0509 /
@@ -988,6 +1004,8 @@ These are platform/compiler comparisons, not measurements with identical
 memory systems. See [build options](PROGRAMMING.md#benchmark-comparison-builds).
 
 #### Benchmark binary size
+
+See [RC32 vs Cortex-M4](#rc32-vs-cortex-m4) for the LLVM 23.1.7 RISC-C sizes.
 
 Each cell gives **`-O2` / `-Os` bytes**. Sizes include startup, constants,
 reporting and required runtime, excluding `.bss` and ELF metadata. All targets

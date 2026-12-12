@@ -716,9 +716,10 @@ at ordinary `-Os`:
 
 ```sh
 make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \
+  COREMARK_FLAGS_TEXT='CoreMark-cross-size LLVM23.1' \
   COREMARK_BUILD=build/coremark/rc32/Os-app-lto \
   RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-Os-no-lto \
-  RISCC_LDFLAGS='-Wl,--gc-sections -Wl,--threads=1 -flto -Wl,--mllvm=-mattr=+rc32,+mulhu' coremark
+  RISCC_LDFLAGS='-Wl,--threads=1,--gc-sections -flto -Xlinker --mllvm=-mattr=+rc32,+mulhu' coremark-iss
 ```
 
 The explicit linker target features keep LTO code generation in RC32 mode
