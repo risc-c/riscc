@@ -214,8 +214,9 @@ clock, subject to these limits:
 
 - **ALU:** forwarding handles adjacent dependencies, including a branch that
   tests the preceding result in `R0`. Immediate shifts by 1–8 bits take one clock.
-- **Loads:** a dependent instruction, including a branch, stalls for one clock
-  if it immediately follows a load. An independent instruction fills that gap.
+- **Loads:** a dependent instruction stalls for one clock if it immediately
+  follows a load. Conditional branches read `R0`, so they stall after a load
+  to `R0`. Unconditional `JMP8` reads no register and can fill the gap.
 - **Stores:** throughput depends on the backing port accepting write-through
   traffic. A load of the same cached word after a store needs another RAM read
   clock. This penalty can combine with a load-use stall.
@@ -393,7 +394,8 @@ Cached, including optional arithmetic, uses seed 1 with Yosys
 0.33 and nextpnr-ecp5 0.6-3build5.
 
 Agilex 3 results use Quartus Pro 26.1 and seed 1. Fast and Cached require
-at least 200 MHz restricted Fmax, with a 4 ns core-only fitter constraint.
+at least 200 MHz restricted Fmax. Core-only fitter constraints are 4 ns for
+Fast and 3.5–4 ns for Cached, depending on the arithmetic options.
 Compare passing mappings by MIPS/kLE. Both widths use Aggressive Area for
 Serial Full. RC16 also uses it for Nano, Serial and Wide Min, base Wide Full,
 and Fast soft; RC32 uses it for Wide MulDiv. All other configurations use
@@ -456,8 +458,8 @@ target-specific BTB sizes above.
 | RC16 Fast soft | 508 | 555 | 555 | 232.3 |
 | RC32 Fast DSP | 786 | 870 | 882 | 400.5 |
 | RC32 Fast soft | 879 | 968 | 982 | 405.9 |
-| RC16 Cached DSP | — | 1211 | 1271 | 538.4 |
-| RC32 Cached DSP | — | 1865 | 1904 | 834.6 |
+| RC16 Cached DSP | — | 1209 | 1270 | 515.5 |
+| RC32 Cached DSP | — | 1864 | 1897 | 827.3 |
 
 Nano uses the same ABC mapping in `mk/measure.mk` for area and timing.
 The block-RF implementation uses 83 sites and one EBR. Timing-driven
@@ -484,10 +486,9 @@ area above.
 | RC32 Full /2 | 209 | 211 | `-noccu2` |
 | RC32 Full /8 | 285 | 289 | `-dff` |
 
-Cached's base minimum-area recipes are `-abc2` for RC16 and `-abc2 -dff` for
-RC32. Both timed mappings use `-abc9` and timing-driven routing at seed 1.
-RC16 uses the default ABC9 script with heap timing weight 20. RC32 uses
-`abc9-flow` with weight 300.
+Both base Cached cores use `-abc2 -dff` for minimum area and `-abc9` with
+timing-driven routing at seed 1 for the timed mapping. RC16 uses the default
+ABC9 script with heap timing weight 60. RC32 uses `abc9-flow` with weight 150.
 
 See [Cached option measurements](#cached-option-measurements) for optional
 arithmetic configurations, including MULHU.
@@ -527,8 +528,8 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 107.34 | 244.50 |
 | RC32 Fast DSP | 100.50 | 221.58 |
 | RC32 Fast soft | 94.07 | 243.25 |
-| RC16 Cached DSP | 74.72 | 214.92 |
-| RC32 Cached DSP | 74.35 | 216.83 |
+| RC16 Cached DSP | 74.58 | 221.34 |
+| RC32 Cached DSP | 73.04 | 219.39 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32; Cached uses seed 1.
 
@@ -561,7 +562,7 @@ other cores use the same timing model on both targets.
 | Nano | 2.49 | 8.85 | 30.0 | 41.9 |
 | RC16 Fast DSP | 82.71 | 178.09 | 159.1 | 257.6 |
 | RC16 Fast soft | 72.76 | 165.73 | 131.1 | 241.8 |
-| RC16 Cached DSP | 59.29 | 170.82 | 46.6 | 107.5 |
+| RC16 Cached DSP | 59.17 | 175.92 | 46.6 | 115.7 |
 
 ### RC32 benchmark throughput
 
@@ -581,7 +582,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.44 | 61.94 | 44.4 | 75.2 |
 | RC32 Fast soft | 0.81656 | 50.87 | 131.54 | 51.8 | 109.9 |
 | RC32 Fast DSP | 0.83452 | 65.18 | 143.72 | 73.9 | 121.6 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 56.56 | 165.04 | 29.7 | 67.0 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 55.57 | 166.99 | 29.3 | 68.4 |
 
 ¹ Dhrystone uses `-O2`, separate translation units with inlining disabled,
 1,000 iterations and ready SRAM; only its benchmark loop is timed. All rows
@@ -828,7 +829,7 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Nano (with RF) | 16-bit architecture, one-bit serial datapath, MLAB RF | Agilex 3 | 71.7 ALMs | 274.95 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 115.5 ALMs | 287.52 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 279.4 ALMs | 221.93 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1` | Agilex 3 | 859.3 ALMs | 210.57 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1` | Agilex 3 | 857.2 ALMs | 217.06 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | Artix-7 | 125 LUTs | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Cyclone V | 1,166 ALMs | 141 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Artix-7 | 1,840 LUTs | 199 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
@@ -976,7 +977,7 @@ configured for 200 MHz, its restricted Fmax must reach 200 MHz, and the
 reported timing checks must have nonnegative slack.
 All use separate PLL output dividers for CPU and memory.
 Atum and DE23-Lite use High Performance Effort with seed 1. Icepi uses heap
-alpha 0.12 and timing weight 70 with the CPU datapath near the register file
+alpha 0.12 and timing weight 30 with the CPU datapath near the register file
 and SRAM, and separate regions for SDRAM control and data.
 
 Video fetches 640-byte source rows into two line buffers and reuses each row
@@ -1062,9 +1063,9 @@ The CPU arithmetic, full 64 MiB memory and benchmark verification checks passed.
 
 The [Icepi demo](../boards/icepi_zero) targets RC32 Cached at 66.67 MHz and
 scales the 640×360 framebuffer 2× to 1280×720 DVI at 60 Hz.
-The build uses 4,346 packed `TRELLIS_COMB` cells, 1,562 registers, 12 EBRs
-and three DSP blocks. At routing seed 1, CPU Fmax is 69.28 MHz and SDRAM
-Fmax is 178.16 MHz. All five internal clock targets pass.
+The build uses 4,301 packed `TRELLIS_COMB` cells, 1,562 registers, 12 EBRs
+and three DSP blocks. At routing seed 1, CPU Fmax is 67.28 MHz and SDRAM
+Fmax is 172.35 MHz. All five internal clock targets pass.
 
 ```sh
 make icepi-zero-demo-iss
@@ -1112,7 +1113,7 @@ quartus_pgm -c "Atum A3 Nano [USB-0]" -m jtag \
   -o "p;build/atum_a3_nano/quartus/output_files/atum_a3_nano.sof"
 ```
 
-The seed-1 build uses 1,559 ALMs and reaches 201.21 MHz on the CPU clock.
+The seed-1 build uses 1,525 ALMs and reaches 201.53 MHz on the CPU clock.
 All 35 timing checks pass; the minimum slack is +0.013 ns on `sdram_clk` hold.
 
 Persistent QSPI programming is outside the normal flow; see Terasic's
@@ -1140,8 +1141,8 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,624 ALMs and reaches 201.09 MHz on the CPU clock.
-All 35 timing checks pass; the minimum slack is +0.005 ns on `sys_clk` hold.
+The seed-1 build uses 1,596 ALMs and reaches 201.33 MHz on the CPU clock.
+All 35 timing checks pass; the minimum slack is +0.012 ns on `sdram_clk` hold.
 
 ## Appendix. Cached options
 
@@ -1182,26 +1183,27 @@ All rows include both caches and the distributed register file. The base
 
 | Core | Enabled options | ECP5 minimum sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
 |---|---|---:|---:|---:|---:|---:|
-| RC16 Cached | MULH | 1240 | 1308 | 76.82 | 554.1 | 211.91 |
-| RC16 Cached | VSH | 1269 | 1283 | 73.27 | 562.0 | 219.15 |
-| RC16 Cached | MULH + VSH | 1279 | 1332 | 75.66 | 574.9 | 213.36 |
-| RC16 Cached | ADDS | 1214 | 1271 | 74.72 | 531.9 | 217.44 |
-| RC16 Cached | MULH + ADDS | 1242 | 1244 | 70.65 | 549.3 | 205.76 |
-| RC16 Cached | MULH + ADDS + VSH | 1284 | 1284 | 72.03 | 562.9 | 213.86 |
-| RC32 Cached | MULH | 1976 | 2045 | 75.15 | 859.3 | 210.57 |
-| RC32 Cached | VSH | 2038 | 2100 | 72.12 | 882.8 | 201.53 |
-| RC32 Cached | MULH + VSH | 2045 | 2049 | 69.41 | 894.1 | 212.40 |
-| RC32 Cached | ADDS | 1867 | 1922 | 72.23 | 845.6 | 208.90 |
-| RC32 Cached | MULH + ADDS | 1968 | 2043 | 73.77 | 862.5 | 221.58 |
-| RC32 Cached | MULH + ADDS + VSH | 2045 | 2061 | 69.42 | 902.6 | 221.58 |
+| RC16 Cached | MULH | 1239 | 1311 | 76.24 | 530.1 | 221.04 |
+| RC16 Cached | VSH | 1269 | 1281 | 72.34 | 551.0 | 211.86 |
+| RC16 Cached | MULH + VSH | 1278 | 1357 | 74.16 | 557.7 | 213.95 |
+| RC16 Cached | ADDS | 1215 | 1275 | 73.51 | 529.1 | 223.81 |
+| RC16 Cached | MULH + ADDS | 1241 | 1244 | 71.21 | 545.6 | 210.97 |
+| RC16 Cached | MULH + ADDS + VSH | 1280 | 1280 | 71.11 | 574.7 | 214.96 |
+| RC32 Cached | MULH | 1977 | 2064 | 75.03 | 857.2 | 217.06 |
+| RC32 Cached | VSH | 2037 | 2115 | 73.73 | 884.2 | 220.65 |
+| RC32 Cached | MULH + VSH | 2045 | 2049 | 68.64 | 895.5 | 219.83 |
+| RC32 Cached | ADDS | 1867 | 2012 | 71.83 | 829.4 | 218.72 |
+| RC32 Cached | MULH + ADDS | 1968 | 2111 | 72.55 | 866.3 | 220.75 |
+| RC32 Cached | MULH + ADDS + VSH | 2045 | 2062 | 69.99 | 895.0 | 216.40 |
 
 ECP5 minimum area is the smallest of default, `-dff`, `-abc2`, `-abc2 -dff`
 and `-abc9`, without a timing requirement. Timed configurations maximize MHz
 per site among mappings that meet 67 MHz at seed 1, including ABC9 `flow` and `flow2`.
 See [`mk/measure.mk`](../mk/measure.mk) for each configuration's synthesis
 options and heap timing weight.
-Agilex uses High Performance Effort, a 4 ns constraint and
-seed 1. Fitter packing and retiming affect the area differences between rows.
+Agilex uses High Performance Effort and seed 1. Both base cores use a 3.75 ns
+fitter constraint. See [`CACHED_RECIPES`](../tools/agilex_core_characterize.py)
+for per-profile constraints; unlisted profiles use 4 ns.
 All listed configurations meet 67 MHz on ECP5 and 200 MHz on Agilex.
 Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;
 RC16 still uses one. Agilex needs one DSP block for RC16 and two for RC32.

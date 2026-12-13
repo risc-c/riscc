@@ -28,8 +28,16 @@ WIDE32_AREA_PROFILES = {"muldiv"}
 # Selected for highest measured MHz/ALM subject to the 200 MHz requirement.
 # The fitter constraint is a recipe parameter, not the acceptance threshold.
 CACHED_RECIPES = {
-    "cached_dsp": (PERFORMANCE_OPTIMIZATION, 4.0),
-    "cached32_dsp": (PERFORMANCE_OPTIMIZATION, 4.0),
+    "cached_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached_dsp_mulh": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached_dsp_vsh": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached_dsp_adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp_vsh": (PERFORMANCE_OPTIMIZATION, 3.5),
+    "cached32_dsp_mulh-vsh": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp_adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.9),
 }
 AUTO_CONFIG_MEMORY_KIB = 3 * 1024 * 1024
 

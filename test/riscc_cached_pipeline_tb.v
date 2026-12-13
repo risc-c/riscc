@@ -531,7 +531,7 @@ module riscc_cached_pipeline_tb #(
                 // the target store and completion marker may take effect.
                 put_i(0, 3'd7, 3'd0, DATA_BYTE);
                 put_i(1, 3'd1, 3'd0, 8'd0);
-                put_mem(2, 1'b0, 3'd3, 3'd7, 0);
+                put_mem(2, 1'b0, 3'd0, 3'd7, 0);
                 mem[3] = enc_branch(3'd4, 8'sd4); // JMP8 -> 8
                 mem[4] = enc_mem(1'b1, 3'd1, 3'd7,
                                  RESULT_BYTE-DATA_BYTE);
@@ -1082,6 +1082,10 @@ module riscc_cached_pipeline_tb #(
     // the direct observable for one IPC on this in-order machine.
     always @(posedge clk) begin
         if (!rst) begin
+            // Only conditional branches consume the flags from a load to R0.
+            if (dut.d_issue && dut.d_branch && dut.x_valid_q && dut.x_load_q &&
+                    dut.load_use !== (dut.x_dst_q == 0 && !dut.d_ddd[2]))
+                fail("wrong branch load-use interlock");
             if (dut.x_finish && !dut.run_commit &&
                 test_case != 6 && test_case != 7 && test_case != 9 &&
                 test_case != 10 && test_case != 11 && test_case != 15)

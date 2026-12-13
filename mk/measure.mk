@@ -100,14 +100,14 @@ FAST_TIMING_WEIGHT_fast32_soft := 40
 # Cached: highest MHz/LUT4 meeting the pipeline target at seed 1, including
 # both caches and the fixed distributed RF. Cache data uses two EBRs.
 CACHED_MULTIPLIERS := dsp
-CACHED_BLOCK_OPTIONS_cached_dsp := -abc2
-CACHED_LUTRAM_OPTIONS_cached_dsp := -abc2
+CACHED_BLOCK_OPTIONS_cached_dsp := -abc2 -dff
+CACHED_LUTRAM_OPTIONS_cached_dsp := -abc2 -dff
 CACHED_FMAX_OPTIONS_cached_dsp := -abc9
 CACHED_BLOCK_OPTIONS_cached32_dsp := -abc2 -dff
 CACHED_LUTRAM_OPTIONS_cached32_dsp := -abc2 -dff
 CACHED_FMAX_OPTIONS_cached32_dsp := -abc9
 CACHED_SETUP_cached32_dsp := $(ABC9_FLOW)
-CACHED_TIMING_WEIGHT_cached32_dsp := 300
+CACHED_TIMING_WEIGHT_cached32_dsp := 150
 CACHED_MEASURE_RTL := $(abspath rtl/riscc_cached.v rtl/riscc_pipeline_shared.v)
 CACHED_EXTENSIONS := mulh vsh mulh-vsh adds mulh-adds mulh-vsh-adds
 # Both cache configurations use distributed RF. Select area separately
@@ -139,17 +139,17 @@ CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh-adds := -abc2 -dff
 
 CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh-vsh-adds := -abc2 -dff
 CACHED_EXTENSION_FMAX_OPTIONS_cached32_mulh-vsh := -abc2 -dff
-CACHED_TIMING_WEIGHT_cached_dsp := 20
-CACHED_TIMING_WEIGHT_cached_mulh := 400
-CACHED_TIMING_WEIGHT_cached_vsh := 35
-CACHED_TIMING_WEIGHT_cached_mulh-vsh := 115
-CACHED_TIMING_WEIGHT_cached_adds := 85
-CACHED_TIMING_WEIGHT_cached_mulh-adds := 200
-CACHED_TIMING_WEIGHT_cached_mulh-vsh-adds := 240
-CACHED_TIMING_WEIGHT_cached32_mulh := 300
-CACHED_TIMING_WEIGHT_cached32_vsh := 200
-CACHED_TIMING_WEIGHT_cached32_mulh-vsh := 100
-CACHED_TIMING_WEIGHT_cached32_adds := 180
+CACHED_TIMING_WEIGHT_cached_dsp := 60
+CACHED_TIMING_WEIGHT_cached_mulh := 60
+CACHED_TIMING_WEIGHT_cached_vsh := 100
+CACHED_TIMING_WEIGHT_cached_mulh-vsh := 160
+CACHED_TIMING_WEIGHT_cached_adds := 400
+CACHED_TIMING_WEIGHT_cached_mulh-adds := 220
+CACHED_TIMING_WEIGHT_cached_mulh-vsh-adds := 100
+CACHED_TIMING_WEIGHT_cached32_mulh := 90
+CACHED_TIMING_WEIGHT_cached32_vsh := 60
+CACHED_TIMING_WEIGHT_cached32_mulh-vsh := 52
+CACHED_TIMING_WEIGHT_cached32_adds := 250
 CACHED_TIMING_WEIGHT_cached32_mulh-adds := 600
 CACHED_TIMING_WEIGHT_cached32_mulh-vsh-adds := 500
 cached_timing_weight = $(or $(CACHED_TIMING_WEIGHT_$(1)_$(2)),60)

@@ -668,20 +668,17 @@ module riscc_cached_pipe #(
     wire d_reads_aaa = d_class[0] && !d_adds &&
         (!d_class[1] || !d_f5[4] || !d_f5[3] || d_bbb[0]);
     wire d_reads_ddd = d_store || d_funnel ||
-        (d_immediate && (d_aaa[2] || d_aaa[1]) && !d_branch);
+        (d_imm_alu && (d_aaa[2] || d_aaa[1]));
     wire d_reads_bbb = d_reg_alu_group || d_native_load || d_mulh;
     wire match_aaa = d_aaa == x_dst_q[2:0];
     wire match_ddd = d_ddd == x_dst_q[2:0];
     wire match_bbb = d_bbb == x_dst_q[2:0];
-    // Only conditional branches read R0 flags. Keeping d_branch unqualified
-    // saves a decode input but stalls JMP8 after a load to R0. On targets
-    // that can absorb the extra input, try d_branch && !d_ddd[2] here only;
-    // keep JMP8 in the PC and predictor paths. Check post-fit timing as well.
+    // JMP8 shares the branch displacement and predictor, not the R0 flags.
     wire load_use = x_valid_q && x_load_q &&
         ((d_reads_aaa && match_aaa) ||
          (d_reads_ddd && match_ddd) ||
          (d_reads_bbb && match_bbb) ||
-         (d_branch && !(|x_dst_q)));
+         (d_branch && !d_ddd[2] && !(|x_dst_q)));
     wire d_issue = !rst && d_valid && x_slot_available && !redirect;
     // Share field comparisons with load-use detection. Compare before
     // the source-address mux so forwarding does not extend the RF path.
