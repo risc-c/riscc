@@ -1,19 +1,20 @@
 # RISC-C Hardware Manual
 
-This manual describes the cores, memory interfaces, FPGA measurements, and
-board builds. See the [ISA specification](RISC-C-ISA.md) for instructions and
-the [Programming manual](PROGRAMMING.md) for software development.
+[Core families](#core-families) · [Memory interfaces](#external-memory-interfaces) ·
+[Instruction timing](#ideal-cycles-per-instruction) · [Area](#area) · [Clock rate](#clock-rate) ·
+[Benchmarks](#benchmark-performance-per-mhz) · [Binary size](#benchmark-binary-size) ·
+[FPGA tools](#3-fpga-toolchain) · [Validation](#4-validation) · [Boards](#5-board-builds-and-demos) ·
+[Cached options](#appendix-cached-options)
 
-Benchmark results: [performance per MHz](#benchmark-performance-per-mhz) ·
-[binary size](#benchmark-binary-size), comparing RISC-C, VexRiscv, PicoRV32
-and Arm across Dhrystone, CoreMark and Embench.
+See the [ISA specification](RISC-C-ISA.md) for instruction semantics and the
+[Programming manual](PROGRAMMING.md) for software builds and simulator options.
 
 ## 1. Implementation family
 
-Choose Nano or a narrow serial core for minimum area, Fast for throughput
-with on-chip memory, or Cached for direct SRAM alongside cached external memory.
-RC16 has 16-bit registers and a 64 KiB address space; RC32 has 32-bit
-registers and a 4 GiB address space.
+Choose Nano or Serial for minimum area, Wide for a full-width multicycle ALU,
+Fast for throughput with on-chip memory, or Cached for a mix of local SRAM
+and cached external memory. RC16 has 16-bit registers and a 64 KiB address
+space; RC32 has 32-bit registers and a 4 GiB address space.
 
 ### Core families
 
@@ -103,59 +104,37 @@ fixed-latency synchronous memory and has no interrupts or wait-state support.
 
 ### Serial cores
 
-Serial cores finish one instruction before starting the next. They reuse a
-narrow ALU across slices of each operand and share one memory port between
-instructions and data. A single-read-port register file supplies operands
-in successive passes. Smaller slices save logic but take more clocks.
+Set `XLEN` to 16 or 32 and `W` to a power of two smaller than `XLEN`.
+`PROFILE=0/1/2` selects Min/Sys/Full. `RESET_PC` is a byte address. Sys and
+Full accept interrupts between instructions.
 
-After fetch and decode, a two-register operation stages one operand while
-reading it from the register file. Execution then combines that saved
-operand with slices of the other, carrying arithmetic state between slices
-and writing the result back. Each full pass takes `XLEN/W` clocks.
+Serial cores share a memory port between instructions and data. A single
+register-file read port supplies one operand per pass. Each pass takes
+`XLEN/W` clocks: narrower slices save logic but increase latency. Two-source
+operations stage the first operand, then combine it with the second while
+carrying arithmetic state between slices.
 
-Loads and stores use an address-calculation pass followed by a memory
-transfer. An address register holds the request stable while memory waits;
-a response register holds load data while it is copied into the register
-file. Stores assemble their slices into a halfword before issuing the write.
-Native RC32 accesses use two successive 16-bit transfers. The slice counter
-tracks which halfword is next, including across memory stalls. Once the
-instruction completes, the core advances to the next fetch.
+Loads and stores calculate the address before issuing a request. Stores
+assemble a halfword; loads retain the response while writing the register
+file. Native RC32 accesses require two 16-bit transfers. The slice counter
+tracks which halfword is next, including across memory stalls.
 
 ![RC16 and RC32 serial multicycle datapath](riscc_multicycle_datapath.svg)
 
-`riscc_serial` trades throughput for area by processing `W` bits per clock.
-Set `XLEN=16` or `32`, and choose a power-of-two `W` smaller than `XLEN`
-(up to 16). `PROFILE=0/1/2` selects Min/Sys/Full. `RESET_PC` is a byte
-address. Sys and Full support interrupts between instructions.
-
-Use the full-width core for RC16 `/16` or RC32 `/32`.
-
 ### Parameterized full-width core
 
-The full-width core also executes one instruction at a time, but processes
-an entire register word in one ALU operation. It shares the ALU between
-arithmetic, address calculation, and PC updates. Operand reads and memory
-accesses still take separate cycles, keeping the hardware smaller than a
-pipelined core.
+`riscc_wide` uses the same `XLEN`, `PROFILE` and byte-addressed `RESET_PC`
+settings as Serial. It processes an entire word at once, sharing the ALU
+between arithmetic, address calculation and PC updates. The synchronous
+register file reads one operand at a time; immediate operations can skip
+the second read.
 
-Fetch retains the instruction, and decode reads the first operand. For a
-two-source operation, a staging register saves that operand while the
-single read port supplies the second. Execution writes the result back
-before the next instruction begins. Immediate operations can skip the
-second operand read.
-
-During a load, staging holds the address while a separate scratch register
-collects returned data, including both halfwords of an RC32 word. The core
-records the active lanes and sign with the data. Narrow loads share the
-ALU subtraction gates for sign extension. Stores
-keep their source on the register-file read port until the transfer finishes.
-Multiply and divide reuse the datapath over multiple cycles rather than
-requiring a separate fully parallel arithmetic unit.
-
-`riscc_wide` uses one `XLEN`-bit datapath and a synchronous register file.
-`XLEN=16/32` selects the architecture; `PROFILE=0/1/2` selects Min/Sys/Full.
-`RESET_PC` is a byte address. The Full profile supports three arithmetic
-options on both architectures:
+A load holds its address while a scratch register collects the result,
+including both halfwords of an RC32 word. The core records the active lanes
+and sign with the data. Narrow loads share the ALU's subtraction gates for
+sign extension. A store holds its source on the read port until completion.
+Multiply and divide reuse the datapath over multiple cycles. Full supports
+these configurations on both widths:
 
 | Variant | Parameter | Multiply/divide instructions |
 |---|---|---|
@@ -221,64 +200,45 @@ accesses use the same path from the ALU to the memory address port.
 
 ### Cached core with internal caches
 
-[`riscc_cached`](../rtl/riscc_cached.v) combines a pipeline with separate
-2 KiB, direct-mapped instruction and data caches. `XLEN=16/32` selects
-RC16 or RC32 (default: 32), with 32-byte or 64-byte lines respectively.
-Both use DSP multiplication and a BTB. The backing port
-transfers 32-bit words. Memory-map geometry, local SRAM initialization and
-reset address are the other integration parameters.
-Immediate shifts by 1–8 bits complete in one Execute clock with either setting
-of `VSH`.
+[`riscc_cached`](../rtl/riscc_cached.v) has separate 2 KiB direct-mapped
+instruction and data caches, a DSP multiplier and a branch target buffer
+(BTB). Cache lines are 32 bytes for RC16 and 64 bytes for RC32 (the default).
+The backing port transfers 32-bit words. Local SRAM is optional.
 
-`MULH=1` enables the paired unsigned `MULHU` instruction from
-[Appendix B](RISC-C-ISA.md#appendix-b-multiply-divide-instructions-mdu-extension).
-It writes the low product to `rl` and the high product to `rh` in four Execute
-clocks, including operand capture. Both inputs are captured before either
-destination changes. A shared DSP multiplier retains either an XLEN-bit or
-double-width product. RC32 pipelines the high word through the fourth clock;
-RC16's full product fits one DSP. Both result words use the existing register
-file write port. Ordinary `MUL` still takes three clocks.
-The low-word-only RC32 configuration registers halfword products separately
-before adding the cross terms, avoiding a slower DSP sum-of-products mode.
+#### Cached pipeline timing
 
-`VSH=1` enables the two-operand `SLL`, `SRL`, and `SRA` instructions from
-[Appendix E](RISC-C-ISA.md#appendix-e-variable-shift-vsh-instructions-extension).
-It shares the immediate 1–8-bit shifter with small variable shifts and uses the
-existing multiplier for larger counts. Variable counts are masked to 4 bits
-for RC16 or 5 bits for RC32; counts 0–8 finish in one Execute clock, with zero
-bypassing the shifter. Larger counts multiply by a power of two, selecting the
-low product for left shifts and the high product for right shifts. Signed
-extension of the multiplicand implements arithmetic right shift in the same
-DSPs. There is no shift accumulator or iteration counter.
+Fetch reads a 16-bit instruction, Decode selects operands, Execute computes a
+result or issues a memory request, and Writeback updates the register file.
+With local SRAM or cache hits, independent instructions can advance every
+clock, subject to these limits:
 
-| With `VSH=1` | RC16 Execute clocks | RC32 Execute clocks |
-|---|---:|---:|
-| Variable count 0–8; immediate count 1–8; funnels | 1 | 1 |
-| Variable left shift by more than 8 | 3 | 3 |
-| Variable logical or arithmetic right shift by more than 8 | 3 | 4 |
+- **ALU:** forwarding handles adjacent dependencies, including a branch that
+  tests the preceding result in `R0`. Immediate shifts by 1–8 bits take one clock.
+- **Loads:** a dependent instruction, including a branch, stalls for one clock
+  if it immediately follows a load. An independent instruction fills that gap.
+- **Stores:** throughput depends on the backing port accepting write-through
+  traffic. A load of the same cached word after a store needs another RAM read
+  clock. This penalty can combine with a load-use stall.
+- **Multiply:** `MUL` occupies Execute for three clocks. `MULH=1` enables
+  `MULHU`, which writes the low and high products through the same register
+  port in four clocks. Neither operation overlaps younger instructions.
+  Interrupts wait for completion.
 
-Enabling VSH preserves immediate-shift latency. Interrupt entry waits for the
-complete shift or both multiply results. Both parameters default to zero and
-can be enabled independently on `riscc_cached` or `riscc_cached_pipe`; either
-extension retains the full multiplier product.
+LLVM schedules Min, Sys and Full code using these hit-path latencies. Nano
+has no pipeline scheduling model. Cache misses, branch prediction and memory
+backpressure depend on the workload.
 
-The pipeline has four stages: fetch reads an instruction, decode selects its
-register operands, execute computes a result or issues a memory request, and writeback
-updates the register file. Forwarding handles adjacent ALU dependencies.
-Conditional branches consume saved `R0` flags in Execute, so an adjacent ALU
-condition needs no extra branch-specific delay. An immediate load consumer,
-including a branch, waits one clock before retrying in Execute. Independent
-loads and stores can advance every clock on local SRAM or cache hits, provided
-the backing port accepts write-through traffic. A store followed by a load of
-the same cached word needs an extra RAM read clock. Accepted cache transactions
-remain stable through backing-port backpressure and complete in order.
+The multiplier captures both inputs before writing either destination.
+RC16 fits the full product in one DSP. RC32 pipelines the high word through
+the fourth clock; the low-word-only configuration registers halfword products
+before adding cross terms. See [experimental extensions](#experimental-cached-extensions)
+for additional datapath options.
 
-On a miss, the cache fetches a complete line and holds younger instructions.
-Stores update a cached copy if present and acknowledge once their payload is
-captured. The backing port completes accepted writes in order. A read miss or uncached read
-waits for preceding writes to drain. Mispredicted branches discard younger
-fetched instructions. DSP multiplication takes three Execute clocks and blocks
-younger instructions throughout; it cannot overlap an independent ALU operation.
+#### Cache and SRAM integration
+
+A read miss holds younger instructions while the cache fills a line. Stores
+acknowledge once their payload is captured. The backing port completes writes
+in order; read misses and uncached reads wait for preceding writes to drain.
 
 The data cache is write-through and does not allocate on a store miss.
 `DCACHE_UNCACHED_BIT` selects uncached data and MMIO; its default, `XLEN-1`,
@@ -299,23 +259,21 @@ undefined. With local SRAM enabled, external instruction-cache lookups take
 two clocks; data-cache hits take one. On Agilex, the 16 KiB local SRAM uses
 16 M20Ks, with coherent copies serving the instruction and data ports.
 
-Cache-only PC-relative operations share the data ALU. Integrated local SRAM
-uses a direct PC adder for its single-clock address path, avoiding operand
-selection and a duplicate index adder. Cache-only RC32 and ECP5 RC16 use a
-short branch-index adder; Agilex RC16 can reuse its short ALU. Local fetch
-resolves the nonpredicted address in parallel with the BTB, then selects
-between the two addresses on a late BTB match. Stores use a short address
-adder with region checks evaluated in parallel. Small registered reductions
-keep local-region detection off the CPU's full address-adder path.
+With local SRAM, a dedicated PC adder keeps PC-relative addressing on the
+single-clock path. Cache-only configurations share the data ALU. Cache-only
+RC32 and ECP5 RC16 use a short branch-index adder; Agilex RC16 can reuse the
+ALU. Store address calculation and region checks run in parallel.
 
+#### Branch prediction and instruction invalidation
+
+A direct-mapped BTB with full address tags has 16 entries on ECP5 and 32 on
+Agilex. Fetch computes the unpredicted address in parallel with the lookup.
 For indirect jumps, Execute compares the forwarded register target against
 the fetched successor. Conditional branches need only a direction check.
-The frontend uses a direct-mapped BTB with full address tags: 16 entries
-on ECP5 and 32 on Agilex. Instruction fetches are 16 bits. Correctly predicted branches, JALR/RET and JALL
-sustain one instruction per clock when operands and memory responses are ready.
-A JALL hit skips its payload; a miss reads it and adds one clock. Taken branch
-and indirect-jump misses add one clock. A predicted-taken branch that falls
-through adds two clocks.
+Correct predictions sustain one instruction per clock, including `JALR`,
+`RET` and `JALL`. A `JALL` hit skips the payload. A cold `JALL`, a missed
+taken branch or a missed indirect jump costs one extra clock. A predicted-taken
+branch that falls through costs two.
 
 New BTB entries start weakly taken (two-bit counter `2`). A taken hit
 strengthens them to `3`; a not-taken outcome reduces `2` to `1`, disabling
@@ -324,16 +282,12 @@ taken prediction. On a conflicting taken miss, a resident counter of `2` or
 replaced. Thus unconfirmed entries give way sooner than repeatedly taken ones;
 there is no time-based aging.
 
-Cached implements the optional `iflush` extension; the other cores do not.
-`IFLUSH` invalidates the I-cache and BTB, preserves architectural registers and
-interrupt enable, and resumes at PC+2. Invalidation takes 64 clocks on RC16
-or 32 on RC32, plus any wait for outstanding instruction requests. Reset performs the same invalidation.
-Posted data writes continue independently; `IFLUSH` is not a store barrier.
-Stores do not invalidate the I-cache automatically. Make code writes visible
-using the platform's ordering rules, then execute `IFLUSH` from unmodified code
-before entering the replacement, including after changing a JALL payload.
-Initial loading after reset needs no maintenance if no stale instruction state
-exists. See [replacing executable code](PROGRAMMING.md#replacing-executable-code).
+Only Cached implements `IFLUSH`. It invalidates the instruction cache and BTB
+in 64 clocks on RC16 or 32 on RC32, plus any wait for outstanding instruction
+requests. Reset performs the same invalidation. Stores do not invalidate
+instructions, and `IFLUSH` does not drain posted writes. Follow the
+[code replacement sequence](PROGRAMMING.md#replacing-executable-code),
+including when changing a `JALL` payload.
 
 ![RISC-C Cached pipeline and caches](riscc_cached_pipeline.svg)
 
@@ -389,18 +343,16 @@ Cached uses local SRAM or cache hits, with room for write-through stores.
 | Fabric `MUL` | — | `(L + 2)S + P + 2` | `L + 3` | `L/2 + 1` | — |
 | DSP `MUL` | — | — | — | 2 | 3 |
 | `MULHU`, MulH/MulDiv | — | — | `L + 4` | — | 4 with `MULH=1` |
-| `SLL`, `SRL`, `SRA`, VSH | — | — | — | — | 1 for `n ≤ 8`; otherwise 3, or 4 for RC32 right shifts |
 | `DIVU`, MulDiv | — | — | `3L + 3` | — | — |
 
 `L = XLEN`, `W` = serial datapath width, `S = L/W`, `H = L/16`.
-`n = 1–8` for immediate shifts; VSH uses its masked register count.
+`n = 1–8` for immediate shifts.
 `P = S` for RC16 Min/Sys `/8` and RC32 `/8` or `/16`; otherwise `P = 0`.
 
-Cached control-transfer figures assume correct predictions. A taken/indirect
-miss or cold JALL adds one clock; a predicted-taken branch that falls through
-adds two. With local SRAM enabled, instruction-cache fetches take at least 2 CPI even
-on hits. Cached adds one cycle for an immediate load consumer or a store
-followed by a load of the same cached word; these penalties can combine.
+Cached assumes correct branch predictions. With local SRAM enabled, fetches
+from the external instruction cache take at least two clocks even on hits.
+See [pipeline timing](#cached-pipeline-timing) for dependencies and
+[branch prediction](#branch-prediction-and-instruction-invalidation) for misses.
 
 ## 2. Measurements
 
@@ -531,60 +483,8 @@ RC32. Both timed mappings use `-abc9` and timing-driven routing at seed 1.
 RC16 uses the default ABC9 script with heap timing weight 200. RC32 uses
 `abc9-flow` with weight 20.
 
-Cached's optional arithmetic configurations include the same caches and
-distributed register file. MULH, VSH and ADDS are independent and disabled by
-default; the base rows above have `MULH=0, VSH=0, ADDS=0`.
-
-ADDS adds an ordinary register to an S-register in one Execute clock. Its
-encoding puts the S operand on the existing S-capable read port. Only decode,
-operand-bank selection, forwarding and load-use control change; it adds no
-adder, register-file port, execution state or DSP block.
-For benchmark results and area efficiency, see the
-[Cached option comparison](#cached-option-comparison).
-
-| Core | Enabled options | ECP5 minimum sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
-|---|---|---:|---:|---:|---:|---:|
-| RC16 Cached | MULH | 1237 | 1242 | 71.35 | 559.5 | 216.78 |
-| RC16 Cached | VSH | 1273 | 1289 | 73.42 | 569.9 | 210.13 |
-| RC16 Cached | MULH + VSH | 1287 | 1360 | 75.00 | 568.4 | 215.66 |
-| RC16 Cached | ADDS | 1219 | 1281 | 72.98 | 541.8 | 215.89 |
-| RC16 Cached | MULH + ADDS | 1247 | 1250 | 70.02 | 562.4 | 207.81 |
-| RC16 Cached | MULH + ADDS + VSH | 1289 | 1289 | 69.66 | 574.6 | 217.16 |
-| RC32 Cached | MULH | 2003 | 2042 | 73.90 | 855.3 | 218.58 |
-| RC32 Cached | VSH | 2074 | 2095 | 69.52 | 909.8 | 211.42 |
-| RC32 Cached | MULH + VSH | 2069 | 2146 | 71.34 | 903.4 | 207.51 |
-| RC32 Cached | ADDS | 1902 | 1942 | 72.28 | 827.0 | 201.53 |
-| RC32 Cached | MULH + ADDS | 2002 | 2028 | 73.46 | 864.9 | 204.96 |
-| RC32 Cached | MULH + ADDS + VSH | 2077 | 2089 | 71.75 | 912.1 | 212.63 |
-
-ECP5 minimum area is the smallest of default, `-dff`, `-abc2`, `-abc2 -dff`
-and `-abc9`, without a timing requirement. Timed configurations maximize MHz
-per site among mappings that meet 67 MHz at seed 1, including ABC9 `flow2`.
-The synthesis options and
-heap timing weights for each configuration are in [`mk/measure.mk`](../mk/measure.mk).
-Agilex uses High Performance Effort, a 4 ns constraint and
-seed 1. Fitter packing and retiming affect the area differences between rows.
-All listed configurations meet 67 MHz on ECP5 and 200 MHz on Agilex.
-Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;
-RC16 still uses one. Agilex needs one DSP block for RC16 and two for RC32.
-ADDS does not change these DSP counts.
-
-Reproduce these configurations with:
-
-```sh
-make -j16 measure-cached-extensions
-make -j16 characterize-agilex AGILEX_FAMILY=cached QUARTUS_SH=/path/to/quartus_sh
-```
-
-`make test-cached-extensions` and `make fuzz-cached-extensions` cover both
-widths, each option separately, and their combination. `MULHU` assembly uses
-the `+mulhu` target feature; Clang selects it with `-mmulhu`, independently
-of hardware division. VSH uses the `+vsh` target feature, Clang's `-mvsh`
-and the C++ architectural simulator's `--vsh`. ADDS uses the `+adds` target
-feature, Clang's `-madds` and the simulator's `--adds`; it does not enable VSH.
-`make test-cached-latency` checks every immediate and masked variable count
-using timed memory writes, including the single-clock 1–8 path, with both
-register-file implementations and all option combinations.
+See [Cached option measurements](#cached-option-measurements) for optional
+arithmetic configurations, including MULHU.
 
 ### Clock rate
 
@@ -625,7 +525,6 @@ register-file implementations and all option combinations.
 | RC32 Cached DSP | 73.09 | 209.03 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32; Cached uses seed 1.
-
 
 ### RC16 benchmark throughput
 
@@ -701,15 +600,11 @@ constants and required libraries, but exclude `.bss`.
 | `libm32.c`: math functions | 4,224 |
 | `softfloat.c`: arithmetic and math loop | 3,188 |
 
-Size-built floating-point helpers enable private-literal sharing; see
-[runtime optimization](PROGRAMMING.md#libraries).
-
 ### Benchmark memory configuration
 
-The RC32 Cached Dhrystone, CoreMark and Embench simulation fixtures use the same
-pipeline with MULHU and one-clock immediate shifts by 1–8 bits
-(`MULH=1, VSH=0, ADDS=0`), a 32-entry BTB, synchronous block register file and 64 KiB
-memory. The results distinguish two memory paths:
+The RC32 Cached benchmark fixture uses MULHU, a 32-entry BTB, a distributed
+register file with registered read addresses, and 64 KiB of simulated memory.
+The two paths measure the same pipeline:
 
 - **SRAM path:** separate instruction and data ports supply direct, one-clock
   responses, matching the local SRAM access path available in the Cached core.
@@ -717,15 +612,13 @@ memory. The results distinguish two memory paths:
   caches, with 64-byte lines and a shared backing-memory port. Backing RAM also
   responds in one clock; refills share the port with write-through stores.
 
-The Cached core supports local SRAM and cached external memory in the same
-system, as used by the board designs. Local SRAM accesses bypass the caches.
-The cache-path fixture sets `SRAM_ADDR_BITS=0` to force benchmark traffic
-through the caches. Both fixtures use fast RAM without SDRAM delays; the
-cache-path result includes lookup, refill and shared-port costs. Cache benefits
-depend on external-memory latency and locality.
+The cache fixture sets `SRAM_ADDR_BITS=0`. Both paths use fast RAM, not board
+SDRAM. Their difference measures cache lookup, refill and port contention,
+not the benefit of caching slow memory.
 
-See the [benchmark comparisons](#comparison-with-other-cores) and
-[software build options](PROGRAMMING.md#benchmark-comparison-builds).
+The CoreMark fixture exposes a simulated 64-bit cycle counter: reading
+`0xffffffe0` snapshots the counter and returns its low half; `0xffffffe4`
+returns the high half. These addresses serve the UART on the boards.
 
 ### Comparison with other cores
 
@@ -734,17 +627,10 @@ See the [benchmark comparisons](#comparison-with-other-cores) and
 This cross-platform table holds the RISC-C compiler at LLVM 23.1.0.
 See [RC32 vs Cortex-M4](#rc32-vs-cortex-m4) for LLVM 23.1.7 results.
 
-Higher is better. The columns distinguish **memory paths and configurations**.
-RC32 Full `/32` is the base multicycle core without MULHU or caches.
-Both RC32 Cached columns use the same pipeline with `MULH=1, VSH=0, ADDS=0`;
-VexRiscv also has cached and uncached configurations. `—` means no verified
+Higher is better. Compare [memory paths](#benchmark-memory-configuration)
+as well as cores: the Full `/32` multicycle core uses ready SRAM, while
+Cached and VexRiscv have multiple configurations. A dash means no verified
 result is available.
-
-For Embench, the RC32 Cached SRAM-path and VexRiscv results compare performance with
-fast memory. VexRiscv uses always-ready RAM behind its caches, with no SDRAM
-delays. Cache organization and port bandwidth differ as detailed below; the
-RC32 cache-path column separately shows the cost of routing benchmark traffic
-through its caches.
 
 Dhrystone is in DMIPS/MHz and CoreMark in CoreMark/MHz. Each Embench row
 shows the score/MHz for one workload, normalized to the Cortex-M4 reference
@@ -781,11 +667,10 @@ The RC32 and RISC-V Embench images use LLVM/Clang 23.1.0, matching application
 and runtime optimization, hardware multiplication, software division, no LTO,
 global scale 1 and warm-up 1. RISC-V uses `rv32ic_zmmul`; RC32 uses its own
 ISA/runtime. The unchanged harness times `benchmark()` and verifies its result.
-The compiler includes shared constant-array folding and range analysis;
-RISC-C size builds also use a target-enabled block-layout refinement.
-The short runs use 64 KiB simulated memory. Both RC32 Cached memory paths use a
-32-entry BTB; [SRAM ports and cache behavior](#benchmark-memory-configuration)
-are described above. The Cortex-M4 [Embench reference](https://github.com/embench/embench-iot/blob/0be80d44227d73c732a0de596d6b00b59fdf805e/baseline-data/speed.json)
+The score for each workload is `baseline_ms × 1000 × scale / measured_clocks`.
+The 64 KiB simulation runs exclude startup, warm-up and reporting.
+
+The Cortex-M4 [Embench reference](https://github.com/embench/embench-iot/blob/0be80d44227d73c732a0de596d6b00b59fdf805e/baseline-data/speed.json)
 uses GCC 14.1 `-O2`, newlib 4.3.0 and no FPU; normalization accounts for its
 16 MHz clock and scale 16.
 
@@ -794,22 +679,14 @@ file and ready SRAM through its native 16-bit port, without caches or a BTB.
 Its low-word multiply is implemented in hardware; high products and division
 use software. The fixture supplies a simulation-only clock and UART.
 
-The benchmarked RC32 Cached configuration enables paired unsigned high-product
-multiplication with `-mmulhu`, matching the high-product capability used by
-the RISC-V builds. General division remains in software. LLVM uses MULHU for
-native widening products and reciprocal constant division, including combined
-quotient/remainder expressions. Signed high products include sign correction.
-Variable shifts and rotations still use instruction sequences or helpers;
-VexRiscv provides full-width variable shifts. Its larger caches and separate
-backing ports also affect the cached comparison.
-The RC32 caches are direct-mapped, so instruction and data placement can
-change conflict misses substantially. A smaller image or a faster helper
-can therefore improve the SRAM result while reducing the cached score.
-Literal-pool loads also use the data cache. Cache-line conflicts can dominate
-small loops even when their SRAM throughput and retired instruction count
-stay unchanged. In the cached `-O2` CRC32 image, the random-number generator's
-literal pool and mutable seed lie 2 KiB apart at the same cache index;
-their repeated evictions account for most of its data stalls.
+**Reading the results.** RC32 Cached uses MULHU for high products and
+constant division, but variable shifts and rotations still need instruction
+sequences or helpers. VexRiscv has a barrel shifter and separate backing ports.
+
+Cache conflicts can reverse a speedup measured in SRAM. In the cached `-O2`
+CRC32 image, the random-number generator's literal pool and mutable seed are
+2 KiB apart. They map to the same data-cache index and repeatedly evict each
+other, accounting for most data stalls.
 
 Direct-SRAM profiles of RC32 Cached show where software arithmetic remains expensive:
 the variable-rotation helper occupies 24.1% of the timed `md5sum` interval
@@ -818,8 +695,7 @@ MULHU, with no dynamic division-helper calls. Across all 19 workloads,
 RC32 Cached retires a geometric mean of 39% more instructions than Vex at either
 optimization level. In addition to arithmetic expansion, its seven usable
 ALU registers lead to more stack and S-register transfers in multiword and
-register-heavy loops. These comparison builds do not enable ADDS, so the
-S registers cannot serve directly as ALU operands.
+register-heavy loops.
 
 Multiplier throughput and cache stalls are separate limits. The RC32 pipeline's
 three-clock multiply blocks Execute for two additional clocks; these account
@@ -829,143 +705,6 @@ for data responses, while cached SHA-256 spends
 about 28% waiting for instruction-fetch responses. These fractions describe
 the timed benchmark region, excluding startup and reporting; helper occupancy
 is not a counterfactual speedup estimate.
-
-#### Cached option comparison
-
-Each row is RC32 Cached with MULHU. SRAM rows bypass the caches; area estimates
-include cache hardware in both cases. All performance figures are per MHz.
-Embench is the geometric mean of all 19 workloads; CoreMark uses the
-[tuned O3 recipe](PROGRAMMING.md#coremark).
-
-| Options | Memory path | ECP5 LUT4 sites | Agilex ALMs | Embench O2 | Embench Os | CoreMark | Dhrystone DMIPS | CoreMark/kLUT4 | CoreMark/kALM |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| MULHU (base) | SRAM | 2,042 | 855.3 | 0.9790 | 0.8616 | 2.9927 | 1.4104 | 1.4656 | 3.4990 |
-| MULHU (base) | Caches | 2,042 | 855.3 | 0.6751 | 0.6566 | 2.7738 | 0.9580 | 1.3584 | 3.2431 |
-| MULHU + ADDS | SRAM | 2,028 | 864.9 | 0.9914 | 0.8653 | 3.0117 | 1.4104 | 1.4851 | 3.4821 |
-| MULHU + ADDS | Caches | 2,028 | 864.9 | 0.6906 | 0.6621 | 2.9252 | 0.9580 | 1.4424 | 3.3821 |
-| MULHU + ADDS + VSH | SRAM | 2,089 | 912.1 | 1.0087 | 0.8869 | 3.0117 | 1.4104 | 1.4417 | 3.3019 |
-| MULHU + ADDS + VSH | Caches | 2,089 | 912.1 | 0.7027 | 0.6942 | 2.9252 | 0.9580 | 1.4003 | 3.2071 |
-
-The last two columns divide CoreMark/MHz by thousands of LUT4 sites or ALMs;
-they compare efficiency at the same clock. They use the timed core areas,
-including RF and both caches but excluding program/data SRAM and board logic.
-These are derived estimates: the benchmark fixture has 32 BTB entries, while
-the ECP5 area configuration has 16. See [measurement conditions](#measurement-conditions).
-
-Select `RISCC_BENCHMARK_FEATURES='mulhu adds'` or
-`RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` with the benchmark targets.
-The default cross-core comparison continues to use MULHU alone.
-
-#### RC32 vs Cortex-M4
-
-All three RC32 configurations use LLVM 23.1.7 here. These are
-direct-SRAM results with `-O2` for Dhrystone and Embench and tuned `-O3`
-for CoreMark. Sizes are separate `-Os` builds using the [same size comparison
-settings](#benchmark-binary-size), including application-only LTO for CoreMark.
-
-| RC32 configuration | DMIPS/MHz | CoreMark/MHz | Embench/MHz | `-Os` bytes: Dhrystone / CoreMark / Embench¹ |
-|---|---:|---:|---:|---:|
-| Cached + MULHU + ADDS + VSH | 1.4104 | 3.5543 | 1.0340 | 1,764 / 7,160 / 5,111 |
-| Cached + MULHU | 1.4104 | 3.5108 | 1.0045 | 1,764 / 7,232 / 5,141 |
-| Full /32 | 0.4308 | 0.9051 | 0.2273 | 1,764 / 7,224 / 5,265 |
-
-¹ Embench size is the geometric mean of 19 complete images.
-
-For RC32 Cached + MULHU + ADDS + VSH, normalize each throughput per MHz
-to its Cortex-M4 reference:
-Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.5543 / 3.54`, and
-Embench `E` as the geometric mean of 19 normalized workload scores.
-
-| RC32 Embench build | E | Equal suites: `(D × C × E)^(1/3)` | Equal workloads: `(D × C × E^19)^(1/21)` |
-|---|---:|---:|---:|
-| `-O2` | 1.0340 | 1.0541 | 1.0368 |
-| `-O3` | 1.0509 | 1.0598 | 1.0521 |
-
-Both aggregates use unrounded inputs and are derived comparisons, not
-standard benchmark scores. Dhrystone (`-O2`) and CoreMark (tuned `-O3`)
-are held fixed. The M4 Embench reference uses GCC 14.1 `-O2` without an FPU.
-The aggregate does not describe the cache-backed configuration.
-
-For the same RC32 features, the geometric means of the 19 complete Embench
-images are 5,534 bytes at `-O2` and 5,111 bytes at `-Os`. The [Thumb-2 size
-reference](#benchmark-binary-size) uses LLVM 23.1.0 and measures 7,415 and
-4,983 bytes, respectively. Relative to those images RC32 is 25.37% smaller
-at `-O2` and 2.58% larger at `-Os`.
-
-Tuned CoreMark measures **3.5543 / 3.4337** CoreMark/MHz (direct SRAM /
-caches) with MULHU + ADDS + VSH, and **3.5108 / 3.3909** with MULHU alone.
-The backend keeps load bases in the same register across loop backedges
-and pairs iterations of small load-fed reductions at `-O3` after register
-allocation. When several reductions qualify, it pairs only the one with the
-highest estimated execution frequency to limit instruction-cache pressure.
-For a read-only list search followed by reversal, the compiler can reverse
-nonmatching nodes during the search and finish the suffix separately.
-It schedules loop-carried copies into load-use gaps without duplicating
-the loop. The full-feature performance image is 10,860 bytes.
-Ordinary `-O3` with MULHU alone measures 3.2589 / 2.8414. Both performance
-and validation seeds pass 4,000 iterations on both RTL memory paths.
-
-Full-feature Embench scores **1.0340 / 0.7196** at `-O2` and **1.0509 /
-0.7445** at `-O3` against the Cortex-M4 `-O2` reference. At `-O3`, pairing
-improves `ud` throughput by 2.19% on SRAM and 4.40% with caches, increasing
-the linked image from 2,848 to 2,852 bytes. Relative to the
-backend with loop copy rotation and load scheduling alone, `-O2` SRAM
-throughput improves by 33.10% on `aha-mont64` and 3.18% on `picojpeg` with
-native countdowns, 4.54% on `edn` with extended loop-carried samples, 3.87%
-on `xgboost` with signed loads for sign tests and 6.35% on `nettle-sha256`
-with shared shifts. The other 14 images are unchanged. Relative to the fixed
-compiler in the option table, `sglib-combined` still loses 0.55% with caches
-at `-O2`.
-
-<details>
-<summary>Per-workload changes, code size and compiler coverage</summary>
-
-With ADDS, Embench throughput improves by 1.26% SRAM / 2.29% cached at `-O2`
-and 0.43% / 0.84% at `-Os`, relative to MULHU alone. Linked images shrink by
-0.17% and 0.11%, respectively. Excluding `depthconv`, throughput improves by
-0.86% / 1.94% at `-O2` and 0.45% / 0.89% at `-Os`. These are geometric means
-of per-workload ratios, with matching application and runtime optimization.
-
-At `-O2`, `depthconv` gains 8.79% on both memory paths because placing
-addends in S-registers shortens GPR live ranges and removes transfers.
-Cached `qrduino` gains 13.97% and `picojpeg` 6.00%; results include instruction
-cache layout effects. The regressions are `nettle-sha256` (0.98% SRAM,
-1.90% cached), `md5sum` (0.11% SRAM, 0.05% cached), and cached `huffbench`
-(0.18%), `nettle-aes` (0.37%), `slre` (1.10%) and `wikisort` (0.03%).
-At `-Os`, cached `md5sum` loses 0.97% and `sglib-combined` 0.62%; no workload
-regresses with direct SRAM. The compiler rules apply to general code patterns.
-
-The nine compiler workloads also exercise both widths with ready SRAM. With
-ADDS, RC16 throughput improves by 0.34% at `-O2` and 0.18% at `-Os`; linked
-images shrink by 0.14% and 0.19%. RC32 gains 0.29% and 0.11% throughput, with
-images shrinking by 0.16% and 0.12%. These compare the same compiler with
-MULHU alone; the runtime remains at `-O2` for both application settings.
-
-Giving both widths equal weight yields +0.31% throughput at `-O2` and +0.15%
-at `-Os`. At `-O2`, RC16 `matrix` loses 0.51% and `memory_chase` two clocks
-(0.001%); RC32 `softfloat` loses 0.66% and `matrix` 0.07%. At `-Os`, RC16
-Dhrystone loses 0.16% and RC32 `structures` 0.74%. The only larger images are
-`-O2` `structures`: six extra bytes on RC16 and four on RC32, with throughput
-gains of 1.18% and 0.70%, respectively.
-
-ADDS CoreMark results use 4,000 iterations, matching application and runtime
-flags and VSH disabled. Ordinary `-O3` scores 2.8097 SRAM / 2.5363 cached
-CoreMark/MHz, changes of +0.45% / −0.57% against MULHU alone; the image is
-10,028 bytes (−0.32%). Tuned `-O3` gains 0.64% / 5.46%, with a 10,908-byte
-image (−0.15%), compared with 10,924 bytes for MULHU alone. Cached results also
-depend on code layout.
-
-Adding VSH to MULHU + ADDS improves Embench throughput by 1.75% SRAM / 1.74%
-cached at `-O2` and 2.50% / 4.84% at `-Os`, at the same clock. Linked images
-shrink by a geometric mean of 0.71% and 0.46%, respectively.
-
-Without `md5sum`, the throughput gains are 0.94% SRAM / 0.90% cached at
-`-O2`, and 1.16% / 4.05% at `-Os`. The only regression is direct-SRAM `ud`
-at `-Os` (0.65%). All 19 workloads pass ISS and both RTL memory paths.
-CoreMark and Dhrystone retain the scores above; their compiled images contain
-no VSH instructions.
-
-</details>
 
 ¹ RC32 CoreMark values are ordinary / [tuned](PROGRAMMING.md#coremark) `-O3`, using 4,000 iterations,
 a 2,000-byte dataset, matching runtime flags and no LTO. Both seed sets meet
@@ -1050,18 +789,12 @@ The Full `/32` column uses the base ISA; the other RC32 column enables MULHU.
 ¹ The RISC-V binaries require compressed instructions and multiplication;
 this shared ISA build applies to compatible configurations of both cores.
 It is separate from their published performance builds. RC32 uses its own
-integer runtime; RISC-V and Arm use compiler-rt helpers. Arm builds disable
-hardware division and use soft float. CoreMark size builds use 100 iterations
+integer runtime; RISC-V and Arm use compiler-rt helpers. RISC-V targets `rv32ic_zmmul` with
+`ilp32`; Cortex-M4 uses `-mthumb -mfloat-abi=soft -mhwdiv=none`. CoreMark size builds use 100 iterations
 and identical compiler-description strings across targets. The 19 Embench
 workloads use scale 1 and warm-up 1. All images execute the benchmark's
 correctness checks; foreign images run in Unicorn, which supplies no timing.
 See [build options](PROGRAMMING.md#benchmark-comparison-builds).
-
-With MULHU + ADDS + VSH, the `-Os` images are **1,764 bytes** for Dhrystone
-and **7,160 bytes** for CoreMark; Embench's geometric mean is **5,144 bytes**.
-Compared with MULHU alone, Dhrystone is unchanged, CoreMark is 1.0% smaller
-and Embench is 0.6% smaller. The tuned `-O3` CoreMark image used for the
-performance comparison is **10,908 bytes**, without LTO.
 
 The `-Os` geometric-mean RC32 + MULHU image is 1.1% smaller than RISC-V and 3.8%
 larger than Cortex-M4. The remaining difference is mainly instruction
@@ -1141,13 +874,14 @@ To reproduce only the recorded Cached ECP5 area and timing recipes:
 make -j6 PNR_SEED=1 \
   build/area/ecp5-lutram/cached/dsp.resources \
   build/area/ecp5-lutram/cached32/dsp.resources \
-  build/area/ecp5-block/cached/dsp.resources \
-  build/area/ecp5-block/cached32/dsp.resources \
+  build/area/ecp5-timed/cached/dsp.resources \
+  build/area/ecp5-timed/cached32/dsp.resources \
   build/fmax/ecp5/cached/dsp.mhz build/fmax/ecp5/cached32/dsp.mhz
 ```
 
-For Cached, the `ecp5-lutram` area targets use the minimum-area recipes, while
-`ecp5-block` uses the timed recipes. Both include the fixed LUTRAM register file.
+For Cached, `ecp5-lutram` reports minimum area. Use `ecp5-timed` with the
+corresponding Fmax for efficiency calculations. Both include the LUTRAM
+register file and both caches.
 
 For one full-width configuration:
 
@@ -1155,7 +889,8 @@ For one full-width configuration:
 python3 tools/lattice_tune.py ecp5 wide32-muldiv --seeds 32 -j 16
 ```
 
-Use `--resume` to continue an interrupted sweep.
+For a matrix sweep (`all` or `all-serial`), add `--resume` to reuse completed
+configurations. It does not resume a single-core run.
 
 ## 3. FPGA toolchain
 
@@ -1186,9 +921,8 @@ make QUARTUS_SH=/opt/intelFPGA_pro/26.1/quartus/bin/quartus_sh atum-a3-demo
 | `make test-rtl` | All core profiles, widths, and arithmetic variants |
 | `make test-fast-irq-all test-wide-irq-all` | Fast and full-width interrupt tests |
 | `make test-cached-all test-cached-irq-all` | Caches, pipeline, and interrupts |
-| `make test-adds-compiler` | ADDS code generation and ABI checks at both widths |
-| `make test-cached-extensions fuzz-cached-extensions` | Optional arithmetic, including ADDS, with stalls and interrupts |
 | `make fuzz-all` | Randomized programs checked against the simulator |
+| `make fuzz-cached-extensions` | Randomized Cached arithmetic options on both widths |
 | `make check-regressions` | Code size, cycle count, and FPGA resource limits |
 
 Fuzz failures print a replay command. To inspect instruction-by-instruction
@@ -1197,14 +931,9 @@ state, use `make trace PROFILE=full WIDTH=4`, `make trace-nano`, or
 
 ## 5. Board builds and demos
 
-The board demos use RC32 Cached with a flat address space and provide:
-
-- 16 KiB directly attached program/data SRAM and cached SDRAM;
-- an 8-bit indexed framebuffer in SDRAM and board-local video output;
-- a UART, a nominal 60 Hz display-frame timer, and a two-source interrupt controller; and
-- LED outputs and button inputs.
-
-The shared software-visible map is:
+All three demos run RC32 Cached with 16 KiB of local SRAM and cached SDRAM.
+Video scanout scales the 640×360 indexed framebuffer to 1280×720 at 60 Hz.
+The CPU sees a flat address space:
 
 | Byte address or range | Demo function |
 |---:|---|
@@ -1212,21 +941,15 @@ The shared software-visible map is:
 | `0x10000000..0x11ffffff` | Icepi: 32 MiB cached SDRAM |
 | `0x10000000..0x13ffffff` | Atum and DE23-Lite: 64 MiB cached SDRAM |
 | `0x10000000..0x100383ff` | Framebuffer within SDRAM: 640×360, one byte per pixel on all three boards |
-| `0xfffff800..0xfffffbff` | Write-only palette: 256 aligned `0x00RRGGBB` words |
-| `0xffffffe0..0xffffffe4` | UART; see the [Programming manual](PROGRAMMING.md#bsp-services-and-mmio) for register semantics |
-| `0xffffffe8` | timer: write a non-zero frame delay to arm/rearm; read the free-running 16-bit display-frame counter |
-| `0xffffffec` | interrupt state: read pending UART/timer bits 0/1; write enable mask |
-| `0xfffffff0` | LED register; Icepi uses five low bits, Atum and DE23 use four |
+| `0xfffff800..0xfffffbff` | Write-only palette |
+| `0xffffffe0..0xfffffff0` | UART, timer, interrupt controller and LEDs |
 | Other addresses | Unmapped; reads return zero, writes are ignored |
 
-[`<riscc/platform.h>`](../firmware/include/riscc/platform.h) defines the shared
-C interface. Board builds select RC32 Full firmware automatically. SDRAM
-uses a flat physical mapping with no bank register or uncached alias.
-SRAM uses separate CPU instruction and data ports and bypasses the caches
-and SDRAM clock crossing. Only SDRAM accesses wait for SDRAM initialization.
-Atum and DE23 expose register bits 0–2 on LEDs; LED3 shows transmitter status.
-
-MMIO registers are 32-bit and four-byte aligned; peripheral values occupy the low bits.
+SRAM bypasses the caches and the SDRAM clock crossing. Only SDRAM accesses
+wait for initialization. MMIO uses aligned 32-bit accesses. See the
+[register map](PROGRAMMING.md#bsp-services-and-mmio) for software-visible
+fields. Icepi exposes five LED bits; Atum and DE23 use bits 0–2 for the
+application and LED3 for transmitter status.
 
 ### SDRAM
 
@@ -1310,7 +1033,7 @@ Test images are `build/icepi_zero_test/test.bit` and
 `build/de23_lite_test/test.sof`.
 The Julia demo builds remain separate.
 
-Measured on DE23-Lite with a 200 MHz CPU (`MULH=0, VSH=0`), 125 MHz SDRAM,
+Measured on DE23-Lite with a 200 MHz CPU (`MULH=0`), 125 MHz SDRAM,
 and video active (2026-11-03):
 
 | Access | KiB/s |
@@ -1322,9 +1045,7 @@ and video active (2026-11-03):
 | Sequential write, 1 MiB | 270,336 |
 | Scattered write, 1 MiB | 37,400 |
 
-The arithmetic checks, full 64 MiB pattern checks, and benchmark
-verification passed on 2026-11-03. The Julia demo was restored and its UART
-heartbeat verified.
+The CPU arithmetic, full 64 MiB memory and benchmark verification checks passed.
 
 ### Icepi Zero
 
@@ -1395,7 +1116,7 @@ Persistent QSPI programming is outside the normal flow; see Terasic's
 The [DE23-Lite demo](../boards/de23_lite) targets RC32 Cached at 200 MHz with
 64 MiB SDRAM at 125 MHz. The ADV7513 outputs 1280×720p60 video from the
 640×360 framebuffer at 2× scaling. It shares the SoC and firmware with Atum A3 Nano.
-The standard board images use `MULH=0, VSH=0`.
+The standard board images use `MULH=0`.
 Pin assignments are in [de23_lite.qsf](../boards/de23_lite/de23_lite.qsf).
 
 Build with Quartus Pro:
@@ -1410,3 +1131,220 @@ LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
 The seed-1 build uses 1,590 ALMs and reaches 201.53 MHz on the CPU clock.
 All 35 timing checks pass; the minimum slack is +0.001 ns on `sys_clk` hold.
+
+## Appendix. Cached options
+
+### Experimental Cached extensions
+
+VSH and ADDS are experimental, disabled by default and not part of any
+mainline profile. Set `VSH=1` or `ADDS=1` on `riscc_cached` or
+`riscc_cached_pipe`. Both are independent of `MULH`. See the
+[toolchain options](PROGRAMMING.md#experimental-cached-options).
+
+`ADDS rd, Sa, rb` computes `Sa + rb` in one Execute clock. It uses the
+existing S-register read port and ALU. Only decode, operand-bank selection,
+forwarding and load-use control change.
+
+`VSH=1` enables the two-operand `SLL`, `SRL`, and `SRA` instructions from
+[Appendix E](RISC-C-ISA.md#appendix-e-variable-shift-vsh-instructions-extension).
+It shares the immediate 1–8-bit shifter with small variable shifts and uses the
+existing multiplier for larger counts. Variable counts are masked to 4 bits
+for RC16 or 5 bits for RC32; counts 0–8 finish in one Execute clock, with zero
+bypassing the shifter. Larger counts multiply by a power of two, selecting the
+low product for left shifts and the high product for right shifts. Signed
+extension of the multiplicand implements arithmetic right shift in the same
+DSPs. There is no shift accumulator or iteration counter.
+
+| With `VSH=1` | RC16 Execute clocks | RC32 Execute clocks |
+|---|---:|---:|
+| Variable count 0–8; immediate count 1–8; funnels | 1 | 1 |
+| Variable left shift by more than 8 | 3 | 3 |
+| Variable logical or arithmetic right shift by more than 8 | 3 | 4 |
+
+VSH retains the full multiplier product. Interrupt entry waits for the shift
+to finish. Immediate-shift timing is unchanged.
+
+### Cached option measurements
+
+All rows include both caches and the distributed register file. The base
+[area table](#area) has all three options disabled.
+
+| Core | Enabled options | ECP5 minimum sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
+|---|---|---:|---:|---:|---:|---:|
+| RC16 Cached | MULH | 1237 | 1242 | 71.35 | 559.5 | 216.78 |
+| RC16 Cached | VSH | 1273 | 1289 | 73.42 | 569.9 | 210.13 |
+| RC16 Cached | MULH + VSH | 1287 | 1360 | 75.00 | 568.4 | 215.66 |
+| RC16 Cached | ADDS | 1219 | 1281 | 72.98 | 541.8 | 215.89 |
+| RC16 Cached | MULH + ADDS | 1247 | 1250 | 70.02 | 562.4 | 207.81 |
+| RC16 Cached | MULH + ADDS + VSH | 1289 | 1289 | 69.66 | 574.6 | 217.16 |
+| RC32 Cached | MULH | 2003 | 2042 | 73.90 | 855.3 | 218.58 |
+| RC32 Cached | VSH | 2074 | 2095 | 69.52 | 909.8 | 211.42 |
+| RC32 Cached | MULH + VSH | 2069 | 2146 | 71.34 | 903.4 | 207.51 |
+| RC32 Cached | ADDS | 1902 | 1942 | 72.28 | 827.0 | 201.53 |
+| RC32 Cached | MULH + ADDS | 2002 | 2028 | 73.46 | 864.9 | 204.96 |
+| RC32 Cached | MULH + ADDS + VSH | 2077 | 2089 | 71.75 | 912.1 | 212.63 |
+
+ECP5 minimum area is the smallest of default, `-dff`, `-abc2`, `-abc2 -dff`
+and `-abc9`, without a timing requirement. Timed configurations maximize MHz
+per site among mappings that meet 67 MHz at seed 1, including ABC9 `flow2`.
+See [`mk/measure.mk`](../mk/measure.mk) for each configuration's synthesis
+options and heap timing weight.
+Agilex uses High Performance Effort, a 4 ns constraint and
+seed 1. Fitter packing and retiming affect the area differences between rows.
+All listed configurations meet 67 MHz on ECP5 and 200 MHz on Agilex.
+Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;
+RC16 still uses one. Agilex needs one DSP block for RC16 and two for RC32.
+ADDS does not change these DSP counts.
+
+Reproduce these configurations with:
+
+```sh
+make -j16 measure-cached-extensions
+make -j16 characterize-agilex AGILEX_FAMILY=cached QUARTUS_SH=/path/to/quartus_sh
+```
+
+`make test-cached-extensions fuzz-cached-extensions` checks both widths
+with stalls and interrupts. `make test-cached-latency` checks shift counts
+and timing. `make test-adds-compiler test-vsh-compiler` checks code generation.
+
+### Cached option comparison
+
+These RC32 Cached results use LLVM 23.1.0, as in the [cross-platform
+comparison](#benchmark-performance-per-mhz). For LLVM 23.1.7 results, see
+[RC32 vs Cortex-M4](#rc32-vs-cortex-m4). SRAM rows bypass the caches, but
+both area estimates include them. All performance figures are per MHz.
+Embench is the geometric mean of all 19 workloads; CoreMark uses the
+[tuned O3 recipe](PROGRAMMING.md#coremark).
+
+| Options | Memory path | ECP5 LUT4 sites | Agilex ALMs | Embench O2 | Embench Os | CoreMark | Dhrystone DMIPS | CoreMark/kLUT4 | CoreMark/kALM |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MULHU (base) | SRAM | 2,042 | 855.3 | 0.9790 | 0.8616 | 2.9927 | 1.4104 | 1.4656 | 3.4990 |
+| MULHU (base) | Caches | 2,042 | 855.3 | 0.6751 | 0.6566 | 2.7738 | 0.9580 | 1.3584 | 3.2431 |
+| MULHU + ADDS | SRAM | 2,028 | 864.9 | 0.9914 | 0.8653 | 3.0117 | 1.4104 | 1.4851 | 3.4821 |
+| MULHU + ADDS | Caches | 2,028 | 864.9 | 0.6906 | 0.6621 | 2.9252 | 0.9580 | 1.4424 | 3.3821 |
+| MULHU + ADDS + VSH | SRAM | 2,089 | 912.1 | 1.0087 | 0.8869 | 3.0117 | 1.4104 | 1.4417 | 3.3019 |
+| MULHU + ADDS + VSH | Caches | 2,089 | 912.1 | 0.7027 | 0.6942 | 2.9252 | 0.9580 | 1.4003 | 3.2071 |
+
+The last two columns divide CoreMark/MHz by thousands of LUT4 sites or ALMs;
+they compare efficiency at the same clock. They use the timed core areas,
+including RF and both caches but excluding program/data SRAM and board logic.
+These are derived estimates: the benchmark fixture has 32 BTB entries, while
+the ECP5 area configuration has 16. See [measurement conditions](#measurement-conditions).
+
+#### RC32 vs Cortex-M4
+
+All three RC32 configurations use LLVM 23.1.7 here. These are
+direct-SRAM results with `-O2` for Dhrystone and Embench and tuned `-O3`
+for CoreMark. Sizes are separate `-Os` builds using the [same size comparison
+settings](#benchmark-binary-size), including application-only LTO for CoreMark.
+
+| RC32 configuration | DMIPS/MHz | CoreMark/MHz | Embench/MHz | `-Os` bytes: Dhrystone / CoreMark / Embench¹ |
+|---|---:|---:|---:|---:|
+| Cached + MULHU + ADDS + VSH | 1.4104 | 3.5543 | 1.0340 | 1,764 / 7,160 / 5,111 |
+| Cached + MULHU | 1.4104 | 3.5108 | 1.0045 | 1,764 / 7,232 / 5,141 |
+| Full /32 | 0.4308 | 0.9051 | 0.2273 | 1,764 / 7,224 / 5,265 |
+
+¹ Embench size is the geometric mean of 19 complete images.
+
+For RC32 Cached + MULHU + ADDS + VSH, normalize each throughput per MHz
+to its Cortex-M4 reference:
+Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.5543 / 3.54`, and
+Embench `E` as the geometric mean of 19 normalized workload scores.
+
+| RC32 Embench build | E | Equal suites: `(D × C × E)^(1/3)` | Equal workloads: `(D × C × E^19)^(1/21)` |
+|---|---:|---:|---:|
+| `-O2` | 1.0340 | 1.0541 | 1.0368 |
+| `-O3` | 1.0509 | 1.0598 | 1.0521 |
+
+Both aggregates use unrounded inputs and are derived comparisons, not
+standard benchmark scores. Dhrystone (`-O2`) and CoreMark (tuned `-O3`)
+are held fixed. The M4 Embench reference uses GCC 14.1 `-O2` without an FPU.
+The aggregate does not describe the cache-backed configuration.
+
+For the same RC32 features, the geometric means of the 19 complete Embench
+images are 5,534 bytes at `-O2` and 5,111 bytes at `-Os`. The [Thumb-2 size
+reference](#benchmark-binary-size) uses LLVM 23.1.0 and measures 7,415 and
+4,983 bytes, respectively. Relative to those images RC32 is 25.37% smaller
+at `-O2` and 2.58% larger at `-Os`.
+
+Tuned CoreMark measures **3.5543 / 3.4337** CoreMark/MHz (direct SRAM /
+caches) with MULHU + ADDS + VSH, and **3.5108 / 3.3909** with MULHU alone.
+The backend keeps load bases in the same register across loop backedges
+and pairs iterations of small load-fed reductions at `-O3` after register
+allocation. When several reductions qualify, it pairs only the one with the
+highest estimated execution frequency to limit instruction-cache pressure.
+For a read-only list search followed by reversal, the compiler can reverse
+nonmatching nodes during the search and finish the suffix separately.
+It schedules loop-carried copies into load-use gaps without duplicating
+the loop. The full-feature performance image is 10,860 bytes.
+Ordinary `-O3` with MULHU alone measures 3.2589 / 2.8414. Both performance
+and validation seeds pass 4,000 iterations on both RTL memory paths.
+
+Full-feature Embench scores **1.0340 / 0.7196** at `-O2` and **1.0509 /
+0.7445** at `-O3` against the Cortex-M4 `-O2` reference. At `-O3`, pairing
+improves `ud` throughput by 2.19% on SRAM and 4.40% with caches, increasing
+the linked image from 2,848 to 2,852 bytes. Relative to the
+backend with loop copy rotation and load scheduling alone, `-O2` SRAM
+throughput improves by 33.10% on `aha-mont64` and 3.18% on `picojpeg` with
+native countdowns, 4.54% on `edn` with extended loop-carried samples, 3.87%
+on `xgboost` with signed loads for sign tests and 6.35% on `nettle-sha256`
+with shared shifts. The other 14 images are unchanged. Relative to the fixed
+compiler in the option table, `sglib-combined` still loses 0.55% with caches
+at `-O2`.
+
+<details>
+<summary>Per-workload changes, code size and compiler coverage</summary>
+
+With ADDS, Embench throughput improves by 1.26% SRAM / 2.29% cached at `-O2`
+and 0.43% / 0.84% at `-Os`, relative to MULHU alone. Linked images shrink by
+0.17% and 0.11%, respectively. Excluding `depthconv`, throughput improves by
+0.86% / 1.94% at `-O2` and 0.45% / 0.89% at `-Os`. These are geometric means
+of per-workload ratios, with matching application and runtime optimization.
+
+At `-O2`, `depthconv` gains 8.79% on both memory paths because placing
+addends in S-registers shortens GPR live ranges and removes transfers.
+Cached `qrduino` gains 13.97% and `picojpeg` 6.00%; results include instruction
+cache layout effects. The regressions are `nettle-sha256` (0.98% SRAM,
+1.90% cached), `md5sum` (0.11% SRAM, 0.05% cached), and cached `huffbench`
+(0.18%), `nettle-aes` (0.37%), `slre` (1.10%) and `wikisort` (0.03%).
+At `-Os`, cached `md5sum` loses 0.97% and `sglib-combined` 0.62%; no workload
+regresses with direct SRAM.
+
+The nine compiler workloads also exercise both widths with ready SRAM. With
+ADDS, RC16 throughput improves by 0.34% at `-O2` and 0.18% at `-Os`; linked
+images shrink by 0.14% and 0.19%. RC32 gains 0.29% and 0.11% throughput, with
+images shrinking by 0.16% and 0.12%. These compare the same compiler with
+MULHU alone; the runtime remains at `-O2` for both application settings.
+
+Giving both widths equal weight yields +0.31% throughput at `-O2` and +0.15%
+at `-Os`. At `-O2`, RC16 `matrix` loses 0.51% and `memory_chase` two clocks
+(0.001%); RC32 `softfloat` loses 0.66% and `matrix` 0.07%. At `-Os`, RC16
+Dhrystone loses 0.16% and RC32 `structures` 0.74%. The only larger images are
+`-O2` `structures`: six extra bytes on RC16 and four on RC32, with throughput
+gains of 1.18% and 0.70%, respectively.
+
+ADDS CoreMark results use 4,000 iterations, matching application and runtime
+flags and VSH disabled. Ordinary `-O3` scores 2.8097 SRAM / 2.5363 cached
+CoreMark/MHz, changes of +0.45% / −0.57% against MULHU alone; the image is
+10,028 bytes (−0.32%). Tuned `-O3` gains 0.64% / 5.46%, with a 10,908-byte
+image (−0.15%), compared with 10,924 bytes for MULHU alone. Cached results also
+depend on code layout.
+
+Adding VSH to MULHU + ADDS improves Embench throughput by 1.75% SRAM / 1.74%
+cached at `-O2` and 2.50% / 4.84% at `-Os`, at the same clock. Linked images
+shrink by a geometric mean of 0.71% and 0.46%, respectively.
+
+Without `md5sum`, the throughput gains are 0.94% SRAM / 0.90% cached at
+`-O2`, and 1.16% / 4.05% at `-Os`. The only regression is direct-SRAM `ud`
+at `-Os` (0.65%). All 19 workloads pass ISS and both RTL memory paths.
+CoreMark and Dhrystone retain the scores above; their compiled images contain
+no VSH instructions.
+
+</details>
+
+For the fixed-compiler option comparison with MULHU + ADDS + VSH, the `-Os`
+images are **1,764 bytes** for Dhrystone
+and **7,160 bytes** for CoreMark; Embench's geometric mean is **5,144 bytes**.
+Compared with MULHU alone, Dhrystone is unchanged, CoreMark is 1.0% smaller
+and Embench is 0.6% smaller. The tuned `-O3` CoreMark image used for the
+performance comparison is **10,908 bytes**, without LTO.
