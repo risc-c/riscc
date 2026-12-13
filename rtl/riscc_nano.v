@@ -81,7 +81,7 @@ module riscc_nano #(
     wire register_group  = instr_q[15] & instr_q[14];
 
     wire branch_group = immediate_group & (aaa == 3'b111);
-    wire immediate_write_op = immediate_group & ~branch_group;
+
     // Undefined Nano encodings intentionally alias implemented operations;
     // software must not depend on the aliases. No separate reserved-opcode
     // decode is implemented.
@@ -105,7 +105,6 @@ module riscc_nano #(
     // Nano has no S-bank, so ddd names a general register and rd == r0
     // writes no link (plain jump).
     wire register_jump_op = register_group & f5[4];
-    wire call_op = register_jump_op & (|ddd);
 
     // ------------------------------------------------------------------
     // Memory decode and serial read stream
@@ -237,18 +236,13 @@ module riscc_nano #(
     wire shift_result_bit = last_bit ?
                             (arithmetic_shift & operand_b_q[0]) : operand_b_q[1];
 
-    wire writes_rd = immediate_write_op | register_alu_op | right_shift_op | call_op;
-    // Loads stream directly into the RF during MEM_XFER. Store-side data is
-    // don't-care because rf_we remains low.
-    wire alu_write_op = immediate_write_op | (register_alu_op & ~sltu_op);
-    // Writeback classes are mutually exclusive. Select their results in
-    // parallel; the write enable supplies the serial-phase qualification.
-    assign rf_wdata =
-        (load_op & mem_stream_bit) |
-        (call_op & link_pc_bit) |
-        (right_shift_op & shift_result_bit) |
-        (sltu_op & first_bit_q & sltu_result) |
-        (alu_write_op & alu_result_bit);
+    wire writes_rd = ~(branch_group | mem_op | (register_jump_op & ~(|ddd)));
+    // Loads write only during MEM_XFER. In EXECUTE the remaining
+    // write classes are mutually exclusive, with ALU data as the default.
+    assign rf_wdata = register_jump_op ? link_pc_bit :
+                      load_op ? mem_stream_bit :
+                      right_shift_op ? shift_result_bit :
+                      sltu_op ? (first_bit_q & sltu_result) : alu_result_bit;
     assign rf_we = (in_execute & writes_rd) | (in_mem_xfer & load_op);
     wire writes_r0 = rf_we & (dest_reg_idx == 3'd0);
 

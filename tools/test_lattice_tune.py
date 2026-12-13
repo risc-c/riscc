@@ -2,11 +2,24 @@
 """Tests for timing-constrained mapper selection (no FPGA tools required)."""
 import unittest
 
-from lattice_tune import select_timed, timing_target
+from lattice_tune import core_recipes, select_timed, timing_target
 
 
 def row(recipe, area, mhz):
     return dict(recipe=recipe, block_area=str(area), fmax_mhz=str(mhz), seed="1")
+
+
+class RecipeTests(unittest.TestCase):
+    def test_pipeline_scripts_are_core_specific(self):
+        scripts = {"abc9-flow", "abc9-flow2", "abc9-flow3mfs-c6"}
+        for core in ("fast-soft", "fast-dsp", "fast32-soft", "fast32-dsp"):
+            recipes = core_recipes("ecp5", core)
+            for script in scripts:
+                self.assertEqual(recipes[script], "-abc9")
+        self.assertEqual(scripts.intersection(core_recipes("ecp5", "cached32-dsp")),
+                         {"abc9-flow"})
+        for core in ("cached-dsp", "nano", "sys", "rc32-full", "wide32-sys"):
+            self.assertTrue(scripts.isdisjoint(core_recipes("ecp5", core)))
 
 
 class TimedSelectionTests(unittest.TestCase):

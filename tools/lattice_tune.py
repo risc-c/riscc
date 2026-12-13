@@ -31,6 +31,24 @@ RECIPES = {
     },
 }
 
+# Apply the same ABC9 setup to each core and its timing wrapper.
+ABC9_SCRIPTS = {
+    "abc9-flow": "scratchpad -copy abc9.script.flow abc9.script;",
+    "abc9-flow2": "scratchpad -copy abc9.script.flow2 abc9.script;",
+    "abc9-flow3mfs-c6": ("scratchpad -copy abc9.script.flow3mfs abc9.script; "
+                         "scratchpad -set abc9.if.C 6;"),
+}
+
+
+def core_recipes(target, core):
+    recipes = RECIPES[target]
+    if core.startswith("fast"):
+        return {**recipes, **dict.fromkeys(ABC9_SCRIPTS, "-abc9")}
+    if core == "cached32-dsp":
+        return {**recipes, "abc9-flow": "-abc9"}
+    return recipes
+
+
 WIDE_CORES = tuple(f"wide{xlen}-{profile}" for xlen in (16, 32)
                    for profile in ("min", "sys", "full", "mulh", "muldiv"))
 CORES = (
@@ -55,7 +73,7 @@ SERIAL_CORES = ("serial16-min", "serial16-sys", "serial16-full",
 PIPELINE_TARGET_MHZ = 67.0
 # Match the fixed pipeline routes in mk/measure.mk.
 PIPELINE_TIMING_WEIGHTS = {
-    "cached-dsp": 200, "cached32-dsp": 60,
+    "cached-dsp": 200, "cached32-dsp": 20,
     "fast-dsp": 60, "fast-soft": 150,
     "fast32-dsp": 100, "fast32-soft": 40,
 }
@@ -217,13 +235,14 @@ def synthesize(root: Path, out: Path, target: str, spec: CoreSpec,
     defines = [f"-D{define}" for define in spec.defines]
     block_defines = [f"-D{define}" for define in spec.block_defines]
     synth_options = [*spec.synth_options, *shlex.split(options)]
+    setup = ABC9_SCRIPTS.get(recipe, "")
     timed_defines = defines if spec.top in ("riscc_fast", "riscc_cached") else block_defines
     timing_script = ["read_verilog", *timed_defines,
                      *(str(path) for path in source_paths(spec)),
                      str(root / "rtl/test/riscc_fmax_top.v"), ";"]
     if spec.parameters:
         timing_script.extend(parameter_commands(spec))
-    timing_script.extend(("synth_ecp5", *synth_options, "-nowidelut",
+    timing_script.extend((setup, "synth_ecp5", *synth_options, "-nowidelut",
                           "-top", "riscc_fmax_top", "-json", str(json)))
     timing_log = run(["yosys", "-p", " ".join(timing_script)], root)
     (directory / "timing-synth.log").write_text(timing_log)
@@ -233,7 +252,7 @@ def synthesize(root: Path, out: Path, target: str, spec: CoreSpec,
         script = ["read_verilog", *selected_defines,
                   *(str(path) for path in source_paths(spec)), ";"]
         script.extend(parameter_commands(spec))
-        script.extend(("synth_ecp5", *synth_options, "-nowidelut",
+        script.extend((setup, "synth_ecp5", *synth_options, "-nowidelut",
                        "-top", spec.top, ";", "stat"))
         return run(["yosys", "-p", " ".join(script)], root)
 
@@ -395,7 +414,9 @@ def tune_matrix(args, root: Path, serial=False):
     base.mkdir(parents=True, exist_ok=True)
     script = Path(__file__).resolve()
 
-    expected_recipes = set(args.only or RECIPES[args.target])
+    def expected_recipes(core):
+        return set(args.only or core_recipes(args.target, core))
+
     expected_seeds = set(range(args.seed_start, args.seed_start + args.seeds))
 
     def complete(case):
@@ -413,7 +434,7 @@ def tune_matrix(args, root: Path, serial=False):
             return all(
                 {(recipe, seed) for seed in expected_seeds}.issubset(found) or
                 (result_directory(base, *case) / f"{recipe}-failed.log").exists()
-                for recipe in expected_recipes
+                for recipe in expected_recipes(case[0])
             )
         except (KeyError, ValueError):
             return False
@@ -468,7 +489,7 @@ def tune_matrix(args, root: Path, serial=False):
             path = result_directory(base, core, width) / "results.tsv"
             minimum_mhz = timing_target(core)
             area, block, fastest, timed = read_selection(
-                path, args.target, expected_recipes, expected_seeds, minimum_mhz)
+                path, args.target, expected_recipes(core), expected_seeds, minimum_mhz)
             selected = {
                 "area": int(area["area"]),
                 "block_area": int(block["block_area"]) if block else "",
@@ -524,7 +545,7 @@ def main():
 
     if args.seeds < 1 or args.jobs < 1:
         parser.error("--seeds and --jobs must be positive")
-    recipes = RECIPES[args.target]
+    recipes = core_recipes(args.target, args.core)
     if args.only:
         unknown = set(args.only) - set(recipes)
         if unknown:

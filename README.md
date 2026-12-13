@@ -8,9 +8,9 @@ C++, and the family includes both 16- and 32-bit architectures. Implementations
 range from tiny bit-serial cores to a four-stage pipelined core.
 
 RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU,
-using 85 ECP5 LUT4 sites plus one memory block.
+using 83 ECP5 LUT4 sites plus one memory block.
 The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
-in 167 LUT4 sites with a block-RAM register file.
+in 160 LUT4 sites with a block-RAM register file.
 
 The single-issue, in-order RC32 Cached core with MULHU has a core-only
 post-fit restricted Fmax of 218.58 MHz on Agilex 3. With local SRAM, it measures
@@ -83,7 +83,7 @@ across families.
 
 | Core | FPGA | Logic area | Fmax (MHz) |
 |---|---|---:|---:|
-| RISC-C RC16 Nano (with RF) | Agilex 3 | 75.2 ALMs | 273.52 |
+| RISC-C RC16 Nano (with RF) | Agilex 3 | 71.7 ALMs | 274.95 |
 | RISC-C RC32 Min /1 (with RF) | Agilex 3 | 115.5 ALMs | 287.52 |
 | RISC-C RC32 Full /32 (with RF) | Agilex 3 | 279.4 ALMs | 221.93 |
 | RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 855.3 ALMs | 218.58 |
