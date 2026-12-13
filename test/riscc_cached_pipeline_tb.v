@@ -10,7 +10,8 @@
 `default_nettype none
 
 module riscc_cached_pipeline_tb #(
-    parameter integer XLEN = 32
+    parameter integer XLEN = 32,
+    parameter integer LOCAL_ADDR_BITS = 0
 );
     localparam integer MEM_WORDS = 65536;
     localparam integer DATA_BYTE = 16'h0080;
@@ -124,10 +125,21 @@ module riscc_cached_pipeline_tb #(
     reg irq_epc_pending_q;
     reg [31:0] irq_epc_expected_q;
 
-    riscc_cached_pipe #(.XLEN(XLEN), .RESET_PC(0)) dut (
+    wire imem_local;
+    always @(posedge clk) begin
+        if (!rst && imem_stb && imem_local !=
+                (LOCAL_ADDR_BITS != 0 && ({imem_addr, 1'b0} >> LOCAL_ADDR_BITS) == 0))
+            $fatal(1, "wrong fetch region at halfword %h", imem_addr);
+        if (!rst && dut.normal_x && dut.x_branch_q &&
+                dut.predicted_taken && !dut.x_branch_taken &&
+                (!dut.redirect || dut.d_issue || imem_addr != dut.x_pc_q + 1'b1))
+            $fatal(1, "expected immediate fallthrough redirect at %h", dut.x_pc_q);
+    end
+
+    riscc_cached_pipe #(.XLEN(XLEN), .LOCAL_ADDR_BITS(LOCAL_ADDR_BITS), .RESET_PC(0)) dut (
         .iflush_req(), .iflush_ack(1'b1),
         .clk(clk), .rst(rst), .irq(irq | shift_irq_q),
-        .imem_local(),
+        .imem_local(imem_local),
         .imem_addr(imem_addr), .imem_rdata(imem_rdata),
         .imem_cyc(imem_cyc), .imem_stb(imem_stb),
         .imem_stall(imem_stall), .imem_ack(imem_ack),
@@ -1132,13 +1144,11 @@ module riscc_cached_pipeline_tb #(
                     test_case != 15 && test_case != 16 && test_case != 18) begin
                     wanted_gap = expected_gap[dut.x_pc_q];
                     if (test_case == 4) begin
-                        // Taken misses recover in one clock; a predicted
-                        // taken branch that falls through reuses Fetch's
-                        // incrementer and needs two. Hits sustain one IPC.
+                        // Either direction miss costs one clock; hits sustain one IPC.
                         if (last_commit_pc == 3 && dut.x_pc_q == 2)
                             wanted_gap = loop_taken == 0 ? 2 : 1;
                         else if (last_commit_pc == 3 && dut.x_pc_q == 4)
-                            wanted_gap = 3;
+                            wanted_gap = 2;
                         else if (last_commit_pc == 4 && dut.x_pc_q == 7)
                             wanted_gap = 2;
                         else if (last_commit_pc == 10 && dut.x_pc_q == 12)

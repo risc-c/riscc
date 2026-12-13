@@ -3,11 +3,12 @@
 
 The testbench is an executable SystemVerilog top, so this driver only needs
 Verilator and the production RTL. Both RC16 and RC32 DSP/BTB frontends are
-compiled for both BTB sizes; CASE=0/1 cover one-IPC ALU issue and CASE=2 covers the
+compiled for both BTB sizes with and without a dedicated local-SRAM PC path.
+CASE=0/1 cover one-IPC ALU issue and CASE=2 covers the
 split instruction/data memory contract (the data side is one native-word
 request). CASE=3 checks JALL's literal, link, and target timing;
 CASE=4 checks dependent r0 zero/negative flags, taken/fall-through branches,
-and one-bubble redirects. CASE=8 checks native loads whose destination
+and the recovery latency of each PC path. CASE=8 checks native loads whose destination
 aliases the base or index register, including an IRQ before the indexed load.
 CASE=9 withdraws IRQ while an older fetch delays interrupt entry.
 CASE=10 checks MUL destination aliases, back-to-back dependent MUL, and
@@ -56,10 +57,12 @@ def run(command: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedP
 
 
 def one_variant(root: Path, verilator: str, build_root: Path, xlen: int, block_rf: bool,
-                max_cycles: int, coverage: dict[str, int],
+                local_bits: int, max_cycles: int, coverage: dict[str, int],
                 rtl_source: Path) -> bool:
     rf_name = "block" if block_rf else "distributed"
     name = f"rc{xlen}-dsp-{rf_name}-held-btb"
+    if local_bits:
+        name += "-local"
     mdir = build_root / name
     mdir.mkdir(parents=True, exist_ok=True)
     binary = mdir / "Vriscc_cached_pipeline_tb"
@@ -71,7 +74,7 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int, block_r
         verilator, "--binary", "--timing", "-Wno-UNOPTFLAT",
         "-Wno-WIDTH", "-Wno-INITIALDLY",
         "--top-module", "riscc_cached_pipeline_tb", f"-GXLEN={xlen}",
-        "--Mdir", str(mdir), *defines,
+        f"-GLOCAL_ADDR_BITS={local_bits}", "--Mdir", str(mdir), *defines,
         str(rtl_source),
         str(root / "rtl/riscc_pipeline_shared.v"),
         str(root / "test/riscc_cached_pipeline_tb.v"),
@@ -152,12 +155,13 @@ def main() -> int:
         rtl_source = root / rtl_source
     rtl_source = rtl_source.resolve()
 
-    variants = [(xlen, block_rf) for xlen in (16, 32)
+    variants = [(xlen, block_rf, local_bits) for xlen in (16, 32)
+                for local_bits in (0, 14)
                 for block_rf in ((False, True) if not args.no_block_rf else (False,))]
     coverage = {key: 0 for key in ("fast", "ack_stalls", "stalls", "order",
                                    "drops")}
-    for xlen, block_rf in variants:
-        if not one_variant(root, args.verilator, build_root, xlen, block_rf,
+    for xlen, block_rf, local_bits in variants:
+        if not one_variant(root, args.verilator, build_root, xlen, block_rf, local_bits,
                            args.max_cycles, coverage, rtl_source):
             return 1
     if not coverage["fast"]:
@@ -172,7 +176,7 @@ def main() -> int:
     if not coverage["drops"]:
         sys.stderr.write("Cached pipeline coverage failed: no response drop checks\n")
         return 1
-    print(f"Cached pipeline cycle checks PASS ({len(variants)} XLEN/BTB variants; "
+    print(f"Cached pipeline cycle checks PASS ({len(variants)} XLEN/BTB/PC variants; "
           f"fast_responses={coverage['fast']} "
           f"ack_stalls={coverage['ack_stalls']} stalls={coverage['stalls']} "
           f"response_order={coverage['order']} response_drops={coverage['drops']})")

@@ -467,7 +467,6 @@ module riscc_cached_pipe #(
 
     // A held instruction keeps f_pc_q until issue. Prediction uses the
     // same response slot, without another PC register or instruction queue.
-    reg recover_q;
     reg x_collision_q;
     reg [1:0] x_count_q;
     wire [1:0] btb_victim_count;
@@ -499,7 +498,7 @@ module riscc_cached_pipe #(
     wire fetch_reply = i_pending_q && imem_ack && !i_discard_q;
     wire d_valid = d_valid_q || fetch_reply;
     wire [15:0] d_instr = imem_rdata;
-    reg x_jall_hit_q;
+    reg x_predict_q;
     reg x_valid_q, x_load_wait_q;
     /* verilator lint_off UNUSEDSIGNAL */
     reg [13:0] x_instr_q;
@@ -549,7 +548,7 @@ module riscc_cached_pipe #(
 
     // Interrupts wait for an older memory response before entering Execute.
     wire irq_waiting = interrupt_request_q && interrupt_enable_q;
-    wire run_x = in_run && x_valid_q && !recover_q && !x_load_wait_q;
+    wire run_x = in_run && x_valid_q && !x_load_wait_q;
     // IRQ entry waits for an older load; ordinary work waits for its reply.
     wire take_irq = run_x && !data_pending_q && irq_waiting;
     wire normal_x = run_x && core_advance && !irq_waiting;
@@ -659,7 +658,7 @@ module riscc_cached_pipe #(
         d_logic_move || (!d_short_imm && (|d_logic_op)),
         !d_logic_move && (d_short_imm || (^d_logic_op))};
     wire d_alu_pc = d_branch | d_ldpc | d_return | d_link_jump;
-    wire d_alu_immediate = d_branch | d_ldpc | d_imm_memory |
+    wire d_alu_immediate = (d_branch && !btb_taken) | d_ldpc | d_imm_memory |
         (d_imm_alu & ~d_aaa[2] & d_aaa[1]);
     wire d_alu_rf_b = (d_reg_alu_group & ~d_f5[2]) | d_native_load;
     // An immediate load consumer issues normally, then waits in Execute
@@ -674,6 +673,10 @@ module riscc_cached_pipe #(
     wire match_aaa = d_aaa == x_dst_q[2:0];
     wire match_ddd = d_ddd == x_dst_q[2:0];
     wire match_bbb = d_bbb == x_dst_q[2:0];
+    // Only conditional branches read R0 flags. Keeping d_branch unqualified
+    // saves a decode input but stalls JMP8 after a load to R0. On targets
+    // that can absorb the extra input, try d_branch && !d_ddd[2] here only;
+    // keep JMP8 in the PC and predictor paths. Check post-fit timing as well.
     wire load_use = x_valid_q && x_load_q &&
         ((d_reads_aaa && match_aaa) ||
          (d_reads_ddd && match_ddd) ||
@@ -700,7 +703,7 @@ module riscc_cached_pipe #(
             x_hit_q <= btb_hit;
             x_collision_q <= btb_collision;
             x_instr_q <= d_instr[13:0];
-            x_jall_hit_q <= d_jall && btb_taken;
+            x_predict_q <= btb_taken;
             x_dst_q <= d_dst;
             x_we_q <= d_we;
             x_branch_q <= d_branch;
@@ -754,6 +757,8 @@ module riscc_cached_pipe #(
             x_forward_b_q <= forward_b;
             x_alu_a_pc_q <= d_alu_pc;
             x_alu_b_register_q <= d_alu_rf_b;
+            // On a taken BTB hit the fixed target is already known. Add zero
+            // instead of the displacement to form the alternative successor.
             x_alu_b_imm_q <= !d_alu_rf_b && d_alu_immediate;
         end
     end
@@ -764,8 +769,7 @@ module riscc_cached_pipe #(
         else if (core_advance)
             x_load_wait_q <= d_issue && load_use;
 
-        // Recovery cancels younger work even while an older load is stalled.
-        if (rst || recover_q)
+        if (rst)
             x_valid_q <= 0;
         else if (core_advance && (take_irq || x_slot_available))
             x_valid_q <= d_issue;
@@ -943,7 +947,7 @@ module riscc_cached_pipe #(
         !i_pending_q && !data_pending_q;
     wire run_ready = run_x && !irq_waiting && !x_iflush_q && (!x_multiply_q || variable_fast) &&
         (!x_memory || (!rst && !dmem_stall)) &&
-        (!x_jall_q || x_jall_hit_q || d_valid);
+        (!x_jall_q || x_predict_q || d_valid);
     wire run_commit = core_advance && run_ready;
     wire x_ready = run_ready || (in_mul && !mul_high_cycle) || in_mul_high || iflush_done;
     // On a prediction miss, JALL consumes its second halfword.
@@ -955,21 +959,17 @@ module riscc_cached_pipe #(
     wire successor_wrong = rf_a[XLEN-1:1] != f_pc_q;
     // Consume a separately fetched JALL payload through the existing flush
     // path. No payload instruction may issue, and no BTB recovery is needed.
-    wire jall_payload_done = normal_x && x_jall_q && !x_jall_hit_q && d_valid;
+    wire jall_payload_done = normal_x && x_jall_q && !x_predict_q && d_valid;
     // Branches and indirect jumps need no data request or multiplier result.
     // Resolve them without routing memory-request readiness through this path.
-    wire predicted_taken = x_hit_q && x_count_q[1];
-    wire taken_branch_miss = normal_x && x_branch_q &&
-        x_branch_taken && !predicted_taken;
+    wire predicted_taken = x_predict_q;
+    wire branch_miss = normal_x && x_branch_q &&
+        (x_branch_taken != predicted_taken);
     wire indirect_miss = normal_x && x_indirect_q &&
         (!younger_present || successor_wrong);
-    // Fallthrough recovery reuses Fetch's saved PC and incrementer.
-    wire deferred_recovery = normal_x && x_branch_q &&
-        !x_branch_taken && predicted_taken;
     wire resolved_redirect =
-        taken_branch_miss || indirect_miss || jall_payload_done;
-    wire redirect = take_irq | iflush_start | iflush_done |
-        recover_q | resolved_redirect;
+        branch_miss || indirect_miss || jall_payload_done;
+    wire redirect = take_irq | iflush_start | iflush_done | resolved_redirect;
     wire i_accept;
     assign x_finish = core_advance && x_ready;
     wire x_slot_available = core_advance && (!x_valid_q || x_ready);
@@ -1200,7 +1200,7 @@ module riscc_cached_pipe #(
     wire fetch_space = !d_valid || x_slot_available;
     wire fetch_ready = !rst && !btb_clearing && !iflush_start &&
         (!in_iflush || iflush_done) && i_ready;
-    assign imem_stb = fetch_ready && (take_irq || recover_q || fetch_space);
+    assign imem_stb = fetch_ready && (take_irq || fetch_space);
     assign imem_cyc = !rst && (i_pending_q || imem_stb);
     // Increment before redirect selection, keeping another carry chain
     // out of the prediction-to-fetch path.
@@ -1220,19 +1220,18 @@ module riscc_cached_pipe #(
         XLEN == 16 ? pc_sum[FETCH_INDEX_BITS-1:0] :
 `endif
         x_pc_q[FETCH_INDEX_BITS-1:0] +
-        {{(FETCH_INDEX_BITS-8){x_imm_sign_q}}, x_imm_sign_q, x_instr_q[7:1]} +
+        pc_offset[FETCH_INDEX_BITS:1] +
         {{(FETCH_INDEX_BITS-1){1'b0}}, 1'b1};
     localparam [XLEN-2:0] FETCH_INDEX_MASK =
         {(XLEN-1){1'b1}} >> (XLEN-1-FETCH_INDEX_BITS);
     wire [XLEN-2:0] branch_target = (pc_sum & ~FETCH_INDEX_MASK) |
         {{(XLEN-1-FETCH_INDEX_BITS){1'b0}}, branch_index};
     // Recovery and cold JALL targets share the BTB write-data selector.
-    // Fallthrough recovery reuses the saved PC and Fetch incrementer.
     wire [XLEN-2:0] resolved_target = x_jall_q ? x_long_target[XLEN-1:1] :
         x_indirect_q ? rf_a[XLEN-1:1] : branch_target;
     // The mutually exclusive selects serve both address and region selection.
-    wire fetch_predicted = !take_irq && !recover_q && !resolved_redirect && predict_btb;
-    wire fetch_sequential = !take_irq && !resolved_redirect && (recover_q || !predict_btb);
+    wire fetch_predicted = !take_irq && !resolved_redirect && predict_btb;
+    wire fetch_sequential = !take_irq && !resolved_redirect && !predict_btb;
     generate
         if (LOCAL_ADDR_BITS != 0) begin : g_local_fetch
             // Resolve other addresses in parallel with the BTB lookup. Its
@@ -1263,20 +1262,18 @@ module riscc_cached_pipe #(
 
     always @(posedge clk) begin
         if (rst) begin
-            recover_q <= 0;
             f_pc_q <= RESET_PC[XLEN-2:0];
             f_advance_q <= 0;
             i_pending_q <= 0;
             i_discard_q <= 0;
             d_valid_q <= 0;
         end else begin
-            recover_q <= deferred_recovery;
             if (i_ready) begin
                 i_pending_q <= i_accept;
                 i_discard_q <= 0;
             end else if (redirect)
                 i_discard_q <= 1;
-            if (deferred_recovery || iflush_start) begin
+            if (iflush_start) begin
                 f_pc_q <= x_pc_q;
                 f_advance_q <= 1;
             end else if (redirect || d_issue ||

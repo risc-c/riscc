@@ -13,9 +13,9 @@ The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
 in 160 LUT4 sites with a block-RAM register file.
 
 The single-issue, in-order RC32 Cached core with MULHU has a core-only
-post-fit restricted Fmax of 218.58 MHz on Agilex 3. With local SRAM, it measures
-1.4104 DMIPS/MHz and 3.5671 CoreMark/MHz in RTL simulation. Enabling ADDS
-and VSH raises the score to [3.6090 CoreMark/MHz](doc/HARDWARE.md#rc32-vs-cortex-m4).
+post-fit restricted Fmax of 210.57 MHz on Agilex 3. It measures 1.4104
+DMIPS/MHz with direct SRAM. Branch mispredictions in either direction cost
+one extra clock, with or without local SRAM.
 
 This repository contains the ISA and C application binary interface (ABI)
 specifications, a C/C++ compiler based on LLVM/Clang, an assembler, an
@@ -54,7 +54,8 @@ Embench counts once as the geometric mean of 19 workloads. `—` means no
 verified result or an incomplete set of scores for that configuration.
 
 All RISC-C rows use LLVM 23.1.7, [tuned `-O3` for CoreMark](doc/PROGRAMMING.md#coremark)
-and `-O2` for Dhrystone and Embench.
+and `-O2` for Dhrystone and Embench. The Cached benchmark scores predate
+single-clock fallthrough recovery.
 
 ### Binary-size summary
 
@@ -86,8 +87,8 @@ across families.
 | RISC-C RC16 Nano (with RF) | Agilex 3 | 71.7 ALMs | 274.95 |
 | RISC-C RC32 Min /1 (with RF) | Agilex 3 | 115.5 ALMs | 287.52 |
 | RISC-C RC32 Full /32 (with RF) | Agilex 3 | 279.4 ALMs | 221.93 |
-| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 855.3 ALMs | 218.58 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 912.1 ALMs | 212.63 |
+| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 859.3 ALMs | 210.57 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 902.6 ALMs | 221.58 |
 | RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |

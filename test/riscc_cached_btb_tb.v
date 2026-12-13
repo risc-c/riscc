@@ -222,8 +222,7 @@ module riscc_cached_btb_tb #(
             // response.  The link must still reach the RET target.
         end else if (CASE == 6) begin
             // Train a conditional branch as taken.  Its second, not-taken
-            // instance predicts the store target, which must issue and then
-            // be squashed without a second data-side write.
+            // instance must redirect before the predicted store can issue.
             mem[0] = movi(3'd7, 8'h20);
             mem[1] = movi(3'd6, 8'd0);
             mem[2] = movi(3'd1, 8'd42);
@@ -242,8 +241,7 @@ module riscc_cached_btb_tb #(
             mem[15] = movi(3'd6, 8'd0);
         end else if (CASE == 7) begin
             // The same trained branch predicts a younger MUL.  The first
-            // target MUL is architectural; the second must issue but not
-            // write r3 after deferred recovery.
+            // target MUL is architectural; the second must not issue.
             mem[0] = movi(3'd1, 8'd3);
             mem[1] = movi(3'd6, 8'd0);
             mem[2] = movi(3'd2, 8'd4);
@@ -388,8 +386,11 @@ module riscc_cached_btb_tb #(
              (CASE == 9 && dut.f_pc_q == 10)))
             case_target_issues = case_target_issues + 1;
         if (!rst && CASE >= 6 && dut.x_finish && dut.x_branch_q &&
-            !dut.x_branch_taken)
+            !dut.x_branch_taken && dut.predicted_taken) begin
+            if (!dut.redirect || dut.d_issue || imem_addr != dut.x_pc_q + 1'b1)
+                $fatal(1, "wrong fallthrough redirect");
             case_branch_not_taken = 1;
+        end
         if (!rst && CASE == 9 && dut.x_finish && dut.x_pc_q == 6 &&
             dut.x_branch_q && !dut.x_branch_taken)
             case9_fallthrough = 1;
@@ -498,21 +499,21 @@ module riscc_cached_btb_tb #(
                 if (CASE == 5 && (!case5_jall_seen || !case5_delay_used_q))
                     $fatal(1, "CASE5 did not exercise delayed aligned JALL flow");
                 if (CASE == 6 && (!case_branch_not_taken ||
-                                  case_target_issues < 2 ||
+                                  case_target_issues != 1 ||
                                   case_store_count != 1))
-                    $fatal(1, "CASE6 target did not issue and squash its store");
+                    $fatal(1, "CASE6 expected exactly one store before recovery");
                 if (CASE == 7 && (!case_branch_not_taken ||
-                                  case_target_issues < 2 ||
+                                  case_target_issues != 1 ||
                                   case_r3_writes != 1))
-                    $fatal(1, "CASE7 target did not issue and squash its MUL");
+                    $fatal(1, "CASE7 expected exactly one MUL before recovery");
                 if (CASE == 8 && (!case_branch_not_taken ||
-                                  case_target_issues < 2 ||
+                                  case_target_issues != 1 ||
                                   dut.interrupt_enable_q))
-                    $fatal(1, "CASE8 target did not issue and squash its STI");
+                    $fatal(1, "CASE8 wrong-path STI issued or changed interrupt enable");
                 if (CASE == 9 && (!case_branch_not_taken ||
-                                  case_target_issues < 2 ||
+                                  case_target_issues != 1 ||
                                   !case9_fallthrough || dut.r0_zero_q)) begin
-                    $fatal(1, "CASE9 target did not issue and preserve flags");
+                    $fatal(1, "CASE9 expected one target issue and preserved flags");
                 end
                 if (CASE == 15 && (!case15_jall33_seen || !case15_jall33_hit))
                     $fatal(1, "CASE15 JALL conflict did not warm a BTB hit");
