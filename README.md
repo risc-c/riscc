@@ -14,8 +14,8 @@ in 160 LUT4 sites with a block-RAM register file.
 
 The single-issue, in-order RC32 Cached core with MULHU has a core-only
 post-fit restricted Fmax of 218.58 MHz on Agilex 3. With local SRAM, it measures
-1.4104 DMIPS/MHz and 3.5108 CoreMark/MHz in RTL simulation. Enabling ADDS
-and VSH raises the score to [3.5543 CoreMark/MHz](doc/HARDWARE.md#rc32-vs-cortex-m4).
+1.4104 DMIPS/MHz and 3.5671 CoreMark/MHz in RTL simulation. Enabling ADDS
+and VSH raises the score to [3.6090 CoreMark/MHz](doc/HARDWARE.md#rc32-vs-cortex-m4).
 
 This repository contains the ISA and C application binary interface (ABI)
 specifications, a C/C++ compiler based on LLVM/Clang, an assembler, an
@@ -40,9 +40,9 @@ and [reference configurations](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
 | Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
 |---|---|---:|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.5543 | 1.0340 | **1.0541** |
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5108 | 1.0045 | 1.0397 |
-| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9051 | 0.2273 | 0.2716 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6090 | 1.0388 | **1.0612** |
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5671 | 1.0083 | 1.0466 |
+| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9092 | 0.2275 | 0.2721 |
 | VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
 | VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
 | PicoRV32 | Uncached | 0.305 | — | 0.290 | — |
@@ -73,8 +73,8 @@ reference sizes](doc/HARDWARE.md#benchmark-binary-size).
 | Arm Cortex-M4 | 1,943 | 7,172 | 4,983 | 1.0000 |
 
 For RC32 + MULHU + ADDS + VSH, [Embench images](doc/HARDWARE.md#rc32-vs-cortex-m4)
-are 2.58% larger than Thumb-2 at `-Os` but 25.37% smaller at `-O2`
-(5,534 vs 7,415 bytes).
+are 2.58% larger than Thumb-2 at `-Os` but 25.36% smaller at `-O2`
+(5,535 vs 7,415 bytes).
 
 ### FPGA size and clock comparison
 

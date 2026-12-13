@@ -527,8 +527,11 @@ RC32 Full RTL measurements. The corresponding `embench-iss` and `coremark-iss`
 targets check correctness, not timing. See the [Hardware manual](HARDWARE.md#comparison-with-other-cores)
 for results, memory configurations and cross-platform comparisons.
 
-The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu`. Set it to
-an empty value for base Full.
+The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu`. Use
+`RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` for the full-feature Cached
+results in the [comparison table](HARDWARE.md#rc32-vs-cortex-m4). An empty
+feature list selects the base ISA; to measure the Full /32 core rather than
+Cached, use `coremark-full32` or `embench-full32`.
 The lower-level `*-build32`, `*-iss32` and `*-rtl32` targets use
 `RISCC_TARGET_FEATURES` instead. For a smaller Dhrystone build, set
 `DHRYSTONE_OPT=-Os` instead of the default `-O2`.
@@ -600,13 +603,15 @@ make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
 ```
 
 **Tuned `-O3`.** The published throughput build trades a larger image for
-more inlining and loop optimizations. Keep its application and runtime in
-separate directories so the default build does not reuse tuned objects.
+more inlining and loop optimizations. This command selects the Cached core
+with MULHU, ADDS and VSH. For MULHU alone, set `RISCC_BENCHMARK_FEATURES=mulhu`
+and use different application and runtime directories to avoid reusing objects.
 
 ```sh
 make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
-  COREMARK_BUILD=build/coremark/rc32/fast \
-  RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-fast \
+  RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
+  COREMARK_BUILD=build/coremark/rc32/fast-mulhu-adds-vsh \
+  RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-fast-mulhu-adds-vsh \
   RISCC_CFLAGS="-O3 -fno-pic -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
     -mllvm -inline-threshold=500 -mllvm -enable-loop-flatten \
