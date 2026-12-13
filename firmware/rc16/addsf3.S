@@ -6,13 +6,14 @@
  * __riscc_pack_sf supplies gradual underflow and final rounding.
  */
 
-        .macro EXTRACT_EXP reg
+        .macro EXTRACT_EXP reg, source
 #ifndef __RISCC_FULL__
-        .rept 7
+        SRLI    \reg, \source, 1
+        .rept 6
         SRLI    \reg, \reg, 1
         .endr
 #else
-        SRLI    \reg, \reg, 7
+        SRLI    \reg, \source, 7
 #endif
         .endm
 
@@ -52,10 +53,8 @@ __addsf3:
         AND     r0, r4, r5
         MTS     s4, r0                 /* right sign */
 
-        MOV     r5, r2
-        MOV     r6, r4
-        EXTRACT_EXP r5
-        EXTRACT_EXP r6
+        EXTRACT_EXP r5, r2
+        EXTRACT_EXP r6, r4
         ANDI    r5, 255
         ANDI    r6, 255
 
@@ -106,17 +105,20 @@ __addsf3:
 .Lspecial_return:
         ABI_RETURN
 
+.Lleft_denormal:
+        LDI     r5, 1
+        JMP8    .Lleft_ready
+.Lright_denormal:
+        LDI     r6, 1
+        JMP8    .Lright_ready
+
 .Lfinite:
         /* Exact zeros retain the nonzero operand or IEEE signed-zero rule. */
-        MOV     r0, r2
-        ANDI    r0, 0x7f
+        ADD     r0, r2, r2
         OR      r0, r0, r1
-        OR      r0, r0, r5
         BNEZ    .Lleft_nonzero
-        MOV     r0, r4
-        ANDI    r0, 0x7f
+        ADD     r0, r4, r4
         OR      r0, r0, r3
-        OR      r0, r0, r6
         BNEZ    .Lreturn_right
         MFS     r2, s3
         MFS     r0, s4
@@ -128,38 +130,29 @@ __addsf3:
         MOV     r2, r4
         JMP8    .Lspecial_return
 .Lleft_nonzero:
-        MOV     r0, r4
-        ANDI    r0, 0x7f
+        ADD     r0, r4, r4
         OR      r0, r0, r3
-        OR      r0, r0, r6
         BEQZ    .Lspecial_return
 
         /* Build significands and effective exponents. */
         ANDI    r2, 0x7f
         MOV     r0, r5
-        BNEZ    .Lleft_normal
-        LDI     r5, 1
-        JMP8    .Lleft_ready
-.Lleft_normal:
+        BEQZ    .Lleft_denormal
         ORI     r2, 0x80
 .Lleft_ready:
         ANDI    r4, 0x7f
         MOV     r0, r6
-        BNEZ    .Lright_normal
-        LDI     r6, 1
-        JMP8    .Lright_ready
-.Lright_normal:
+        BEQZ    .Lright_denormal
         ORI     r4, 0x80
 .Lright_ready:
 
-        /* Put the larger magnitude in r2:r1. */
-        SLTU    r0, r5, r6
-        BNEZ    .Lswap
+        /* Exponents and high significands fit in eight bits, so signed
+         * differences order them without overflow. Low limbs need SLTU. */
         SUB     r0, r5, r6
+        BLTZ    .Lswap
         BNEZ    .Lordered
-        SLTU    r0, r2, r4
-        BNEZ    .Lswap
         SUB     r0, r2, r4
+        BLTZ    .Lswap
         BNEZ    .Lordered
         SLTU    r0, r1, r3
         BEQZ    .Lordered

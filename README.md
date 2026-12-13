@@ -40,9 +40,9 @@ and [reference configurations](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
 | Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
 |---|---|---:|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6090 | 1.0388 | **1.0612** |
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5671 | 1.0083 | 1.0466 |
-| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9092 | 0.2275 | 0.2721 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6227 | 1.0457 | **1.0649** |
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5671 | 1.0113 | 1.0476 |
+| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9092 | 0.2280 | 0.2723 |
 | VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
 | VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
 | PicoRV32 | Uncached | 0.305 | — | 0.290 | — |
@@ -67,15 +67,15 @@ reference sizes](doc/HARDWARE.md#benchmark-binary-size).
 
 | Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
 |---|---:|---:|---:|---:|
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,160 | 5,111 | **0.9760** |
-| RISC-C RC32 + MULHU | 1,764 | 7,232 | 5,141 | 0.9811 |
-| RISC-C RC32 Full /32 | 1,764 | 7,224 | 5,265 | 0.9886 |
-| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,196 | 7,840 | 5,230 | 1.0905 |
-| Arm Cortex-M4 | 1,943 | 7,172 | 4,983 | 1.0000 |
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,036 | 4,925 | **0.9791** |
+| RISC-C RC32 + MULHU | 1,764 | 7,108 | 4,955 | 0.9844 |
+| RISC-C RC32 Full /32 | 1,764 | 7,112 | 5,098 | 0.9940 |
+| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,144 | 7,736 | 5,072 | 1.0891 |
+| Arm Cortex-M4 | 1,903 | 7,076 | 4,836 | 1.0000 |
 
 For RC32 + MULHU + ADDS + VSH, [Embench images](doc/HARDWARE.md#rc32-vs-cortex-m4)
-are 2.58% larger than Thumb-2 at `-Os` but 25.36% smaller at `-O2`
-(5,535 vs 7,415 bytes).
+are 1.84% larger than Thumb-2 at `-Os` but 25.42% smaller at `-O2`
+(5,530 vs 7,415 bytes).
 
 ### FPGA size and clock comparison
 

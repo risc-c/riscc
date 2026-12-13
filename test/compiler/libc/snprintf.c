@@ -74,6 +74,19 @@ int main(void)
     CHECK(snprintf(full, sizeof(full), "%-6d", -12) == 6 &&
         !strcmp(full, "-12   "), 15);
 
+    CHECK(snprintf(full, sizeof(full), "%0-5d:%-05i:%0d:%02d", -9, -8,
+        -7, -123) == 19 && !strcmp(full, "-9   :-8   :-7:-123"), 21);
+    CHECK(snprintf(full, sizeof(full), "%012ld:%-12ld", LONG_MIN, LONG_MIN)
+        == 25 && !strcmp(full, "-02147483648:-2147483648 "), 22);
+    small[4] = 'x';
+    CHECK(snprintf(small, 4, "%020ld", LONG_MIN) == 20 &&
+        !strcmp(small, "-00") && small[4] == 'x', 23);
+    CHECK(format_with_va(full, sizeof(full), "%03s:%-3s:%03c:%03%", "",
+        "", 'x') == 15 && !strcmp(full, "   :   :  x:  %"), 24);
+    CHECK(format_with_va(full, sizeof(full), "%-p:%05q:%", (void *)1) == 9
+        && !strcmp(full, "1   :%q:%"), 25);
+    CHECK(snprintf(NULL, 0, "prefix%06d tail", -3) == 17, 26);
+
     /* Decimal boundaries and correction cases, checked without division. */
     for (i = 0; i < 10; ++i)
     {

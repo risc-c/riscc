@@ -177,6 +177,51 @@ a load and its first use to avoid a stall.
 On RC32, `LDPC` reads constants embedded in the code section. A disassembler
 may show these words as instructions or `<unknown>`. Size builds share nearby
 literals or synthesize constants with compact instructions when smaller.
+On Cached cores, literal loads compete with application data in the data
+cache. Moving a function can therefore change data misses as well as
+instruction misses.
+
+To compare alternative layouts of a short, self-checking Full program, link
+both flat binaries at zero and run:
+
+```sh
+python3 tools/compare_cache_layout.py --iss build/tools/riscc_sim --xlen 32 original.bin reordered.bin
+```
+
+Pass `--feature` once per enabled extension, for example `--feature mulhu`.
+Preserve any fall-through dependencies between sections. The tool checks
+for a successful ISS result and reports estimated misses for separate 2 KiB
+caches. It rejects larger images and unequal measured instruction counts.
+Confirm the selected layout on RTL: fewer misses need not mean fewer cycles.
+
+To explore section orders, compile with `-ffunction-sections -fdata-sections`.
+Pass a new output directory, each independent application object, and the
+original non-LTO Clang link command after `--`. For example, with RC32 Full
+startup objects and runtime archives in the working directory:
+
+```sh
+python3 tools/explore_cache_layout.py --output build/layout --xlen 32 \
+  --application app.o --train-function warm_up --max-insns 20000000 \
+  -- build/llvm-riscc/bin/clang --target=riscc-none-elf -mcpu=full -mrc32 \
+  -Wl,--gc-sections -fuse-ld=lld -nostdlib -Wl,-T,firmware/rc32/unified.ld \
+  vectors.o crt0.o app.o libc.a libm.a libbsp.a libirq.a libbuiltins.a -o app.elf
+```
+
+The tool writes separate scripts, ELFs and binaries under the new directory.
+It tries the original layout, name-sorted application data, name-sorted
+functions after or before startup, and functions before startup with sorted
+data. It preserves object order within each group and never sorts archive
+members. Keep any sections that depend on fall-through out of the application
+list. Use the standard linker script selectors for text, rodata, data and bss.
+
+Each distinct image must pass a full ISS run (`0x600d` at `0xfffe`). The
+training symbol must survive linking and be called with a link register.
+The profiler models a warm replay of the first call, including callees.
+It requires at least four fewer misses and a 2% reduction in instructions
+plus weighted misses (11 per miss on RC16, 19 on RC32). Ties on misses favor
+smaller images, then earlier candidates. The JSON `selected` path identifies
+the winner. Validate on independent inputs before deploying; see the
+[measured tradeoffs](HARDWARE.md#rc32-vs-cortex-m4).
 
 RC32 calls need no code-model option. On Sys and Full, the linker can replace
 `LDPC` plus `JALR` with `JALL` or `JMPL` for targets up to `0x1ffffe`.

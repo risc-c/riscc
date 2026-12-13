@@ -43,18 +43,16 @@ __divsf3:
         MFS     r0, s7
         MTS     s3, r0
 
-        XOR     r0, r1, r2
         LDPC    r3, .Ldiv_sign_mask
+        XOR     r0, r1, r2
         AND     r5, r0, r3
 
 #ifdef __RISCC_FULL__
-        MOV     r3, r1
-        SRLI    r3, r3, 8
+        SRLI    r3, r1, 8
         SRLI    r3, r3, 8
         SRLI    r3, r3, 7
         ANDI    r3, 255
-        MOV     r4, r2
-        SRLI    r4, r4, 8
+        SRLI    r4, r2, 8
         SRLI    r4, r4, 8
         SRLI    r4, r4, 7
         ANDI    r4, 255
@@ -130,16 +128,13 @@ __divsf3:
         RET     S7
 
 .Ldiv_finite:
-        MOV     r0, r1
-        ADD     r0, r0, r0
+        ADD     r0, r1, r1
         BNEZ    .Ldiv_numerator_nonzero
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BEQZ    .Ldiv_return_qnan
         JMP8    .Ldiv_return_zero
 .Ldiv_numerator_nonzero:
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BEQZ    .Ldiv_return_infinity
 
         LDPC    r0, .Ldiv_fraction_mask

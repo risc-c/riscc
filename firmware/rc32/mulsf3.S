@@ -43,18 +43,16 @@ __mulsf3:
         MFS     r0, s7
         MTS     s3, r0
 
-        XOR     r0, r1, r2
         LDPC    r3, .Lmul_sign_mask
+        XOR     r0, r1, r2
         AND     r5, r0, r3
 
 #ifdef __RISCC_FULL__
-        MOV     r3, r1
-        SRLI    r3, r3, 8
+        SRLI    r3, r1, 8
         SRLI    r3, r3, 8
         SRLI    r3, r3, 7
         ANDI    r3, 255
-        MOV     r4, r2
-        SRLI    r4, r4, 8
+        SRLI    r4, r2, 8
         SRLI    r4, r4, 8
         SRLI    r4, r4, 7
         ANDI    r4, 255
@@ -91,8 +89,7 @@ __mulsf3:
         AND     r0, r2, r0
         BNEZ    .Lmul_quiet_right
 .Lmul_left_infinity:
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BEQZ    .Lmul_return_qnan
         JMP8    .Lmul_return_infinity
 
@@ -103,8 +100,7 @@ __mulsf3:
         LDPC    r0, .Lmul_fraction_mask
         AND     r0, r2, r0
         BNEZ    .Lmul_quiet_right
-        MOV     r0, r1
-        ADD     r0, r0, r0
+        ADD     r0, r1, r1
         BEQZ    .Lmul_return_qnan
         JMP8    .Lmul_return_infinity
 
@@ -133,11 +129,9 @@ __mulsf3:
         RET     S7
 
 .Lmul_finite:
-        MOV     r0, r1
-        ADD     r0, r0, r0
+        ADD     r0, r1, r1
         BEQZ    .Lmul_zero
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BEQZ    .Lmul_zero
 
         LDPC    r0, .Lmul_fraction_mask

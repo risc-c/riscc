@@ -45,7 +45,11 @@ int memcmp(const void *left, const void *right, size_t count)
             const riscc_word_t left_word = *aw;
             const riscc_word_t right_word = *bw;
             if (left_word != right_word)
+#if defined(__OPTIMIZE_SIZE__)
+                break; /* Reuse the byte tail to locate the first mismatch. */
+#else
                 return riscc_word_compare(left_word, right_word, 0);
+#endif
             ++aw;
             ++bw;
             count -= RISCC_WORD_SIZE;

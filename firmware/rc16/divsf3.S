@@ -6,13 +6,14 @@
  * produce guard/round/sticky bits directly for the shared mainline packer.
  */
 
-        .macro EXTRACT_EXP reg
+        .macro EXTRACT_EXP reg, source
 #ifndef __RISCC_FULL__
-        .rept 7
+        SRLI    \reg, \source, 1
+        .rept 6
         SRLI    \reg, \reg, 1
         .endr
 #else
-        SRLI    \reg, \reg, 7
+        SRLI    \reg, \source, 7
 #endif
         .endm
 
@@ -159,10 +160,8 @@ __divsf3:
         AND     r0, r0, r5
         ST     r0, [r7 + 42]          /* result sign */
 
-        MOV     r5, r2
-        MOV     r6, r4
-        EXTRACT_EXP r5
-        EXTRACT_EXP r6
+        EXTRACT_EXP r5, r2
+        EXTRACT_EXP r6, r4
         ANDI    r5, 255
         ANDI    r6, 255
 
@@ -217,19 +216,25 @@ __divsf3:
 .Lspecial_return:
         ABI_RETURN
 
+.Lleft_denormal:
+        LDI     r5, 1
+        JMP8    .Lleft_ready
+.Lright_denormal:
+        LDI     r6, 1
+        JMP8    .Lright_ready
+
 .Lfinite:
-        /* Restore significands, including implicit bits for normals. */
+        /* A zero exponent means no implicit bit and an effective exponent of one. */
         ANDI    r2, 0x7f
         MOV     r0, r5
-        BEQZ    .Lleft_no_implicit
+        BEQZ    .Lleft_denormal
         ORI     r2, 0x80
-.Lleft_no_implicit:
+.Lleft_ready:
         ANDI    r4, 0x7f
         MOV     r0, r6
-        BEQZ    .Lright_no_implicit
+        BEQZ    .Lright_denormal
         ORI     r4, 0x80
-.Lright_no_implicit:
-
+.Lright_ready:
         OR      r0, r1, r2
         BNEZ    .Lnumerator_nonzero
         OR      r0, r3, r4
@@ -254,29 +259,28 @@ __divsf3:
         ABI_RETURN
 
 .Lnonzero_operands:
-        /* Effective exponents use one for subnormal encodings. */
-        MOV     r0, r5
-        BNEZ    .Lleft_effective
-        LDI     r5, 1
-.Lleft_effective:
-        MOV     r0, r6
-        BNEZ    .Lright_effective
-        LDI     r6, 1
-.Lright_effective:
         SUB     r5, r5, r6
         ADDI    r5, 127
 
 .Lnormalize_left:
+#ifdef __RISCC_FULL__
+        SRLI    r0, r2, 7
+#else
         MOV     r0, r2
         ANDI    r0, 0x80
+#endif
         BNEZ    .Lnormalize_right
         FSL1    r2, r1
         ADD     r1, r1, r1
         ADDI    r5, -1
         JMP8    .Lnormalize_left
 .Lnormalize_right:
+#ifdef __RISCC_FULL__
+        SRLI    r0, r4, 7
+#else
         MOV     r0, r4
         ANDI    r0, 0x80
+#endif
         BNEZ    .Lnormalized
         FSL1    r4, r3
         ADD     r3, r3, r3

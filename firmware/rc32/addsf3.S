@@ -39,20 +39,18 @@ __addsf3:
         MTS     s4, r2
 #endif
         MFS     r0, s7
+        LDPC    r3, .Ladd_sign_mask
         MTS     s3, r0
 
-        LDPC    r3, .Ladd_sign_mask
         AND     r5, r1, r3
         AND     r6, r2, r3
 
 #ifdef __RISCC_FULL__
-        MOV     r3, r1
-        SRLI    r3, r3, 8
+        SRLI    r3, r1, 8
         SRLI    r3, r3, 8
         SRLI    r3, r3, 7
         ANDI    r3, 255
-        MOV     r4, r2
-        SRLI    r4, r4, 8
+        SRLI    r4, r2, 8
         SRLI    r4, r4, 8
         SRLI    r4, r4, 7
         ANDI    r4, 255
@@ -124,11 +122,9 @@ __addsf3:
 
 .Ladd_finite:
         /* Exact zeros return the other operand; two zeros AND their signs. */
-        MOV     r0, r1
-        ADD     r0, r0, r0
+        ADD     r0, r1, r1
         BNEZ    .Ladd_left_nonzero
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BNEZ    .Ladd_return_right
         MOV     r1, r5
         AND     r1, r1, r6
@@ -137,8 +133,7 @@ __addsf3:
         MOV     r1, r2
         JMP8    .Ladd_return
 .Ladd_left_nonzero:
-        MOV     r0, r2
-        ADD     r0, r0, r0
+        ADD     r0, r2, r2
         BEQZ    .Ladd_return
 
         LDPC    r0, .Ladd_fraction_mask
