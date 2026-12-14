@@ -60,7 +60,7 @@ __riscc_pack_sf:
         BNEZ    .Lpack_subnormal_test
         LDPC    r1, .Lpack_infinity
         OR      r1, r1, r2
-        RET     S7
+        RET     S3
 
 .Lpack_subnormal_test:
         CMPI    r3, 1
@@ -87,21 +87,21 @@ __riscc_pack_sf:
 #else
         MTS     s4, r1
         MOV     r1, r3
-        MFS     r0, s7
-        MTS     s3, r0
+        MFS     r0, s3
+        MTS     s7, r0
 #ifdef __RISCC_SYS__
         .reloc  ., R_RISCC_RELAX_CALL, .Lpack_shl23_target
 #endif
         LDPC    r0, .Lpack_shl23_target
-        JALR    s7, r0
+        JALR    s3, r0
         MOV     r3, r1
         MFS     r1, s4
-        MFS     r0, s3
-        MTS     s7, r0
+        MFS     r0, s7
+        MTS     s3, r0
 #endif
         OR      r1, r1, r3
         OR      r1, r1, r2
-        RET     S7
+        RET     S3
         .size __riscc_pack_sf, . - __riscc_pack_sf
 
         .p2align 2

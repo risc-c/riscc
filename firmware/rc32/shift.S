@@ -26,7 +26,7 @@
         ADDI    r0, -1
         BNEZ    .Lashl_loop
 .Lashl_done:
-        RET     s7
+        RET     s3
 #endif
         .size __ashlsi3, . - __ashlsi3
 
@@ -41,7 +41,7 @@
         ADDI    r0, -1
         BNEZ    .Llshr_loop
 .Llshr_done:
-        RET     s7
+        RET     s3
 #endif
         .size __lshrsi3, . - __lshrsi3
 
@@ -56,6 +56,6 @@
         ADDI    r0, -1
         BNEZ    .Lashr_loop
 .Lashr_done:
-        RET     s7
+        RET     s3
 #endif
         .size __ashrsi3, . - __ashrsi3

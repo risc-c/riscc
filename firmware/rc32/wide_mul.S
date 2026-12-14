@@ -25,11 +25,11 @@ __muldi3:
         LDI     r1, 0
         LDI     r2, 0
 .Lmuldi_one:
-        RET     S7
+        RET     S3
 .Lmuldi_two:
         FSL1    r2, r1
         ADD     r1, r1, r1
-        RET     S7
+        RET     S3
 .Lmuldi_three:
         MTS     s2, r2
         MOV     r3, r1
@@ -41,7 +41,7 @@ __muldi3:
         MFS     r3, s2
         ADD     r2, r2, r3
         ADD     r2, r2, r0
-        RET     S7
+        RET     S3
         .p2align 2
 .Lmuldi_target:
         .long   __riscc_muldi3_large
@@ -55,7 +55,7 @@ __muldi3:
 __muldi3:
         /* The second i64 argument is stack-passed as low, high words. */
         MTS     s2, r4
-        MTS     s3, r5
+        MTS     s7, r5
         MTS     s4, r6
         LD      r5, [r7 + 0]
         LD      r6, [r7 + 4]
@@ -85,9 +85,9 @@ __muldi3:
         MOV     r1, r3
         MOV     r2, r4
         MFS     r4, s2
-        MFS     r5, s3
+        MFS     r5, s7
         MFS     r6, s4
-        RET     S7
+        RET     S3
         .size __muldi3, . - __muldi3
 #endif
 

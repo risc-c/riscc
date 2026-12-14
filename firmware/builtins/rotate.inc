@@ -77,7 +77,7 @@ RISCC_ROTL_FAST_NAME:
         .rept RISCC_ROTL_LAST
         FSL1    r1, r1
         .endr
-        RET     S7
+        RET     S3
         .size RISCC_ROTL_FAST_NAME, . - RISCC_ROTL_FAST_NAME
 #ifdef __RISCC_RC32__
         .p2align 2

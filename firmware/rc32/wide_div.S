@@ -159,7 +159,7 @@ __udivmoddi4:
         LDI     r1, 0
         LDI     r0, 32
 .Ludivdi_count:
-        MTS     s3, r0
+        MTS     s7, r0
 .Ludivdi_loop:
         /* Shift remainder:numerator; r1:r2 becomes the quotient in place. */
         FSL1    r4, r3
@@ -180,9 +180,9 @@ __udivmoddi4:
         SUB     r4, r4, r0
         ORI     r1, 1
 .Ludivdi_keep:
-        MFS     r0, s3
+        MFS     r0, s7
         ADDI    r0, -1
-        MTS     s3, r0
+        MTS     s7, r0
         BNEZ    .Ludivdi_loop
         JMP8    .Ludivdi_finish
 
@@ -240,5 +240,5 @@ __udivmoddi4:
         LD      r5, [r7 + 0]
         LD      r6, [r7 + 4]
         ADDI    r7, 8
-        RET     S7
+        RET     S3
         .size __udivmoddi4, . - __udivmoddi4

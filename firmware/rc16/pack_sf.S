@@ -8,7 +8,7 @@
  * Result:
  *   r2:r1 = IEEE-754 binary32, round-to-nearest/ties-to-even
  *
- * Arithmetic entry points tail-call this helper, so S7 still contains their
+ * Arithmetic entry points tail-call this helper, so S3 still contains their
  * caller's return address.  Keeping gradual underflow and rounding here avoids
  * duplicating the least common path in add, multiply, and divide.
  */
@@ -125,5 +125,5 @@ __riscc_pack_sf:
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
         ADDI    r7, 46
-        RET     S7
+        RET     S3
         .size __riscc_pack_sf, . - __riscc_pack_sf

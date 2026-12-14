@@ -14,9 +14,8 @@
 // r4..r6, S5..S6, and the handler stack pointer are C callee-saved state.
 // The wrapper does not use them, so an ABI-conforming C handler preserves
 // them without interrupt-context slots.
-// S0 holds EPC and S1 is the deliberate interrupt scratch register. S2..S4
-// are caller-saved; S5..S6 are callee-saved. S7 holds the public call link and
-// is restored after the C handler.
+// S0 holds EPC and S1 is the deliberate interrupt scratch register. The wrapper
+// saves caller-clobbered S2..S4 and S7, including the public S3 link.
 
         .section .riscc.irq_context,"aw",@nobits
         .p2align 1
@@ -48,7 +47,7 @@ __riscc_irq_stack_top:
 riscc_irq_set_handler:
         LDI16   r0, __riscc_irq_state
         ST      r1, [r0+0]
-        RET     S7
+        RET     S3
         .size riscc_irq_set_handler, . - riscc_irq_set_handler
 
         .section .text.__riscc_irq_entry,"ax",@progbits
@@ -84,7 +83,7 @@ __riscc_irq_entry:
         LDI16   r0, __riscc_irq_state
         LD      r7, [r0+2]
         LD      r0, [r0+0]
-        JALR    S7, r0
+        JALR    S3, r0
 
         MFS     r0, S1
         LD      r7, [r0-14]

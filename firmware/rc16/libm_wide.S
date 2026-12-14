@@ -2,7 +2,7 @@
  * RC16 unsigned arbitrary-precision comparison for the libm inner loops.
  *
  * Start just above the high limb, then walk down.  r4 and r5 hold the two
- * current limbs; no third callee-saved GPR is needed.  S3/S4 are specifically
+ * current limbs; no third callee-saved GPR is needed.  S7/S4 are specifically
  * scratch cache slots, so mainline can preserve r4/r5 without a stack frame.
  */
 
@@ -16,8 +16,8 @@
 #else
         .macro MATH_COMPARE_RETURN
         MFS     r5, s4
-        MFS     r4, s3
-        RET     S7
+        MFS     r4, s7
+        RET     S3
         .endm
 #endif
 
@@ -32,7 +32,7 @@ __riscc_math_compare:
         ST      r4, [r7 + 0]
         ST      r5, [r7 + 2]
 #else
-        MTS     s3, r4
+        MTS     s7, r4
         MTS     s4, r5
 #endif
         MOV     r0, r3

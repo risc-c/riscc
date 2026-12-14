@@ -51,7 +51,7 @@
         ADDI    r0, -1
         BNEZ    .Lashldi_loop
 .Lashldi_done:
-        RET     S7
+        RET     S3
         .size __ashldi3, . - __ashldi3
 
         RC32_FUNCTION __lshrdi3
@@ -94,7 +94,7 @@
         ADDI    r0, -1
         BNEZ    .Llshrdi_loop
 .Llshrdi_done:
-        RET     S7
+        RET     S3
         .size __lshrdi3, . - __lshrdi3
 
         RC32_FUNCTION __ashrdi3
@@ -139,5 +139,5 @@
         ADDI    r0, -1
         BNEZ    .Lashrdi_loop
 .Lashrdi_done:
-        RET     S7
+        RET     S3
         .size __ashrdi3, . - __ashrdi3

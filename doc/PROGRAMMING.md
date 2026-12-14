@@ -244,8 +244,8 @@ local savings can be offset by calls, register pressure or code layout:
 - `-mllvm -riscc-multiblock-spill-hoist` keeps invariant spills in registers
   across multi-block loops.
 - `-mllvm -enable-machine-outliner=always` shares repeated instruction
-  sequences in size builds, outside loops, using the private S3 link. It
-  excludes Nano, IPRA, unwind functions and sequences needing R0 or S3.
+  sequences in size builds, outside loops, using the private S7 link. It
+  excludes Nano, IPRA, unwind functions and sequences needing R0 or S7.
 
 For LTO code generation, also pass backend options to LLD using
 `-Wl,--mllvm=<option>` at link time.

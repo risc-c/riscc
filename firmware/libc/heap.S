@@ -7,6 +7,6 @@ __riscc_heap_limit:
 #ifdef __RISCC_NANO__
         JMP r6
 #else
-        RET     S7
+        RET     S3
 #endif
         .size __riscc_heap_limit, .-__riscc_heap_limit

@@ -58,7 +58,7 @@ feature_check_callee_saved:
         ST     r0, [r7+6]
         MFS     r0, S6
         ST     r0, [r7+8]
-        MFS     r0, S7
+        MFS     r0, S3
         ST     r0, [r7+10]
 
         LDI16   r4, 0x0f0f
@@ -70,10 +70,10 @@ feature_check_callee_saved:
         MTS     S6, r0
         LDI     r1, 7
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
-        JALL    S7, feature_abi_pressure
+        JALL    S3, feature_abi_pressure
 #else
         LDI16   r0, feature_abi_pressure
-        JALR    S7, r0
+        JALR    S3, r0
 #endif
 
         LDI16   r0, 0x0f0f
@@ -120,12 +120,12 @@ feature_check_callee_saved:
         LD     r0, [r7+8]
         MTS     S6, r0
         LD     r0, [r7+10]
-        MTS     S7, r0
+        MTS     S3, r0
         ADDI    r7, 12
-        RET     S7
+        RET     S3
 
 .Lstack_unaligned:
         LDI     r1, 6
-        RET     S7
+        RET     S3
 #endif
         .size feature_check_callee_saved, . - feature_check_callee_saved

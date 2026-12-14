@@ -37,8 +37,8 @@ __addsf3:
 #ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
-        MFS     r0, s7
-        MTS     s3, r0
+        MFS     r0, s3
+        MTS     s7, r0
 #endif
         LDPC    r3, .Ladd_sign_mask
 
@@ -59,7 +59,7 @@ __addsf3:
         .reloc  ., R_RISCC_RELAX_CALL, .Ladd_shr23_target_1
 #endif
         LDPC    r0, .Ladd_shr23_target_1
-        JALR    s7, r0
+        JALR    s3, r0
         MOV     r3, r1
         ANDI    r3, 255
         MFS     r1, s4
@@ -67,13 +67,13 @@ __addsf3:
         .reloc  ., R_RISCC_RELAX_CALL, .Ladd_shr23_target_2
 #endif
         LDPC    r0, .Ladd_shr23_target_2
-        JALR    s7, r0
+        JALR    s3, r0
         MOV     r4, r1
         ANDI    r4, 255
         MFS     r1, s2
         MFS     r2, s4
-        MFS     r0, s3
-        MTS     s7, r0
+        MFS     r0, s7
+        MTS     s3, r0
 #endif
 
         LDI     r0, 255
@@ -118,7 +118,7 @@ __addsf3:
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
         ADDI    r7, 12
-        RET     S7
+        RET     S3
 
 .Ladd_finite:
         /* Exact zeros return the other operand; two zeros AND their signs. */
@@ -233,7 +233,7 @@ __addsf3:
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
         ADDI    r7, 12
-        RET     S7
+        RET     S3
 
 .Ladd_pack:
         MOV     r2, r5

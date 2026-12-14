@@ -1,15 +1,15 @@
 # RISC-C C and Object ABI
 
-This document is the normative ABI v0 for freestanding C objects for
-RC16 mainline RISC-C, its separately linkable Nano profile, and RC32.
+This document defines ABI v1 for freestanding mainline RC16 and RC32
+objects and the separately linkable RC16 Nano ABI.
 It also defines the RC32X extension's effect on the RC32 ABI. Instruction
 semantics and architectural state are specified only by the
 [RISC-C ISA specification](RISC-C-ISA.md).
 
 ## 1. Scope and target identity
 
-ABI v0 identifies the target as `riscc-none-elf` and uses native-width byte
-addresses for both object and function pointers. ABI v0 is pre-stable: its
+ABI v1 identifies the target as `riscc-none-elf` and uses native-width byte
+addresses for both object and function pointers. ABI v1 is pre-stable: its
 revisions may change incompatibly. The `-mcpu` option selects a
 mainline profile: `full` is the default, and `sys` and `min` select the smaller
 profiles. `nano` selects the incompatible RC16 Nano ABI.
@@ -36,7 +36,7 @@ addresses, and native data words are 32 bits wide. RC32X does not change XLEN or
 the C data model; it adds `x0..x15` and the five-bit-selector long-instruction
 formats. The ABI uses the ISA's unified byte-addressed architectural space.
 
-ABI v0 is little-endian. It defines C calls, including variadic calls, static
+ABI v1 is little-endian. It defines C calls, including variadic calls, static
 local-exec TLS, and static ELF links. It does not define a hosted environment,
 dynamic linking, PIC, exceptions, unwinding, atomics, or a C++ runtime.
 
@@ -81,17 +81,18 @@ The caller removes stack arguments.
 | `r7` | Stack pointer; restored to its incoming value before return |
 | `S0` | Architectural exception/link-suppression register; unavailable to ordinary allocation |
 | `S1` | Runtime interrupt scratch; unavailable to ordinary allocation |
-| `S2..S4` | Caller-saved compiler-managed software-cache registers |
+| `S2`, `S4` | Caller-saved compiler-managed software-cache registers |
+| `S3` | Public C link register; call-clobbered |
 | `S5..S6` | Callee-saved compiler-managed software-cache registers |
-| `S7` | Public C link register; call-clobbered |
+| `S7` | Private link or software-cache register; caller-saved |
 
 `r0` is a normal general register, not a zero register. Instructions with an
 implicit `r0` definition or use, including compare and branch instructions,
 have their architectural clobber or dependency.
 
-A callee restores incoming `r4..r6` and `S5..S6` before it returns. `S2..S4`
+A callee restores incoming `r4..r6` and `S5..S6` before it returns. `S2..S4` and `S7`
 are caller-saved. The compiler uses the software-managed S bank for links,
-callee-saved GPR backups, and spill values; a value in `S2..S4` that must
+callee-saved GPR backups, and spill values; a value in any of these registers that must
 survive a call is saved first. Hand-written code may use the same bank if it
 obeys the call convention of every function it calls.
 
@@ -99,7 +100,7 @@ obeys the call convention of every function it calls.
 
 RC32X applies only to RC32, but it is a separate ABI: an RC32X static link must
 not contain ordinary RC32 objects. It retains the `r` and S-register roles
-above, including the public `S7` link convention and the `r1..r3` C argument
+above, including the public `S3` link convention and the `r1..r3` C argument
 and result slots. Its additional registers are allocatable
 as follows:
 
@@ -126,24 +127,24 @@ compiler may move it to another register or spill it to the stack.
 
 ## 4. Calls, arguments, and results
 
-The public mainline call forms are `JALL S7, target` where the selected profile
-provides it and `JALR S7, register` for an indirect call. A normal return uses
-`RET S7`, or the saved incoming address directly: `RET Sa` if it is in an
+The public mainline call forms are `JALL S3, target` where the selected profile
+provides it and `JALR S3, register` for an indirect call. A normal return uses
+`RET S3`, or the saved incoming address directly: `RET Sa` if it is in an
 S register, or `JMP ra` (`JALR S0, ra`) if it is in a general register.
-Returning does not require restoring call-clobbered `S7`; a tail call must
+Returning does not require restoring call-clobbered `S3`; a tail call must
 still supply the incoming return address in the callee's link register.
 RC16 Min materializes a direct target with `LUI`/`ORI`; RC32 Min uses `LDPC`.
 Both then call through `JALR`. An RC32X caller whose indirect target is in an
-`x` register may use `JALR S7, [xN+0]`. Link values and function pointers are
+`x` register may use `JALR S3, [xN+0]`. Link values and function pointers are
 ordinary byte addresses.
 
 For RC16 and RC32, a compiler may give a direct-only local function an
 object-private S-register link convention; callers and callee must agree.
-The current compiler selects `S3` for ordinary private calls. Tail-only local
-chains inherit `S7` when all their entry paths use the public convention,
-avoiding link copies; chains also reached from an `S3` entry retain `S3`.
+The current compiler selects `S7` for ordinary private calls. Tail-only local
+chains inherit `S3` when all their entry paths use the public convention,
+avoiding link copies; chains also reached from an `S7` entry retain `S7`.
 Externally visible, address-taken, indirectly called, and naked functions
-use public `S7`. These private choices do not change the object ABI or reserve
+use public `S3`. These private choices do not change the object ABI or reserve
 an architectural register exclusively for private links.
 
 Nano calls use `JALR r6, register`; direct calls materialize the instruction
@@ -204,7 +205,7 @@ before an unnamed argument is passed, and the usual C restrictions on the type
 requested by `va_arg` apply.
 
 Tail calls, dynamic `alloca`, and compiler-generated interrupt-function
-calling conventions are outside ABI v0.
+calling conventions are outside ABI v1.
 
 ## 5. Thread-local storage
 
@@ -218,7 +219,7 @@ negative offsets are outside the C TLS ABI and may be used by an interrupt or
 context-switch runtime. Startup initializes the object to the initial TLS
 block, and a scheduler updates it before resuming another thread.
 
-ABI v0 supports only C `__thread` and `_Thread_local` objects in the static
+ABI v1 supports only C `__thread` and `_Thread_local` objects in the static
 local-exec model. A TLS address is
 `value(__riscc_current_context) + TPOFF(symbol)`. A compiler may reuse the
 loaded anchor throughout a function, so thread identity must remain unchanged
@@ -288,7 +289,8 @@ its I16 operations and PC-relative targets with `AUIPC` plus long `JALR`.
 
 All RISC-C objects are ELF32 little-endian. Every object uses provisional
 `EM_RISCC = 0xc8c8`. `e_flags` has ABI bits
-`EF_RISCC_ABI_V0 = 0x01`, one profile field, and the following
+`EF_RISCC_ABI_V1 = 0x02` for mainline or `EF_RISCC_ABI_V0 = 0x01` for
+Nano, one profile field, and the following
 configuration bits:
 
 | Configuration | `e_flags` bit |
@@ -305,7 +307,7 @@ configuration bits:
 | `nano` | `0x40` |
 
 The ABI field is `0x0f`, the profile field is `0xf0`, and the configuration
-field is `0x300`; unknown bits are not defined by ABI v0. `EF_RISCC_RC32X`
+field is `0x300`; unknown bits are not defined by ABI v1. `EF_RISCC_RC32X`
 requires `EF_RISCC_RC32`. RC32 objects must use ELF32 and carry
 `EF_RISCC_RC32`; RC16 and Nano objects must use ELF32 and must not carry
 either configuration bit. An object produced with `-mrc32x`, or which contains
@@ -408,8 +410,11 @@ configurations and profiles. RC16 and RC32 objects are incompatible because
 their C data layouts, stack slots, and pointer widths differ. RC32X
 is a distinct ABI with its own callee-saved `x` registers; it is not linkable
 with ordinary RC32 objects, even where the argument and result slots coincide.
-ABI v0 revisions may be mutually incompatible; all objects in a static link
-must be rebuilt with a matching ABI v0 revision.
+Mainline ABI v0 used S7 as its public link. LLD rejects these objects,
+even in an otherwise all-v0 mainline link. Rebuild startup code, libraries,
+LTO inputs and applications together. Hand-written public assembly must use
+S3 for calls and returns. Clang defines `__RISCC_ABI__` as 1 on mainline
+and 0 on Nano.
 
 It does not define memory protection, privilege, board memory maps, startup
 code, linker-script layout, interrupt dispatch, scheduler context layout,

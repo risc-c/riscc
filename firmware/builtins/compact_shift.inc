@@ -27,7 +27,7 @@
         \step   r1, r1, 1
         .endif
 .Lpair_done\@:
-        RET     S7
+        RET     S3
         .endm
 
 #endif

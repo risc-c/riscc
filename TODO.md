@@ -9,7 +9,7 @@ move its outcome there with the evidence and conditions for revisiting it.
 
 - [ ] Implement the defined RC32X instruction formats in LLVM MC, the
   disassembler, ISS, encoding tests, and differential fuzzer.
-- [ ] Implement the ABI v0 RC32X convention in LLVM/Clang/lld and the runtime,
+- [ ] Implement the ABI v1 RC32X convention in LLVM/Clang/lld and the runtime,
   with executable calling-convention and object-compatibility tests. Keep
   `-mrc32x` rejected until this support is complete.
 - [ ] Implement and characterize an RC32X reference core, including the cost of

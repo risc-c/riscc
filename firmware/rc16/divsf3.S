@@ -41,7 +41,7 @@
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
         ADDI    r7, 46
-        RET     S7
+        RET     S3
         .endm
 
         .macro DIV_ROUND
@@ -71,7 +71,7 @@
          * One base-2^16 Knuth quotient digit.  r6:r5 holds the normalized
          * divisor high:low, r4:r3 holds the incoming partial remainder, and
          * r2 is the next dividend limb.  The quotient digit is kept at -14
-         * from r7.  The private S3 link makes one copy serve both digits.
+         * from r7.  The private S7 link makes one copy serve both digits.
          *
          * DIVU divides the two top partial-remainder limbs by divisor-high.
          * Normalization makes that limb at least 0x8000, so the standard
@@ -133,7 +133,7 @@
         SUB     r3, r3, r2              /* proven zero after correction */
         MOV     r3, r4                  /* return remainder low */
         MOV     r4, r0                  /* return remainder high */
-        RET     s3
+        RET     s7
         .endm
 #endif
 
@@ -333,13 +333,13 @@ __divsf3:
 
         /* The two digits share one local helper; both appended limbs are zero. */
         LDI     r2, 0
-        JALL    s3, .Lmdu_div_digit
+        JALL    s7, .Lmdu_div_digit
         MFS     r0, s2
         ST     r0, [r7 + 28]
 
         MFS     r5, s4
         LDI     r2, 0
-        JALL    s3, .Lmdu_div_digit
+        JALL    s7, .Lmdu_div_digit
 
         LD     r2, [r7 + 28]
         MFS     r1, s2

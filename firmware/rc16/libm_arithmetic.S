@@ -5,7 +5,7 @@
 #ifdef __RISCC_NANO__
 #define MATH_RETURN JMP r6
 #else
-#define MATH_RETURN RET S7
+#define MATH_RETURN RET S3
 #endif
 
         .macro FUNCTION name
@@ -59,7 +59,7 @@
 #else
         MTS     s2, r4
         MFS     r0, s5
-        MTS     s3, r0
+        MTS     s7, r0
         MTS     s4, r5
         MTS     s5, r6
 #endif
@@ -88,7 +88,7 @@
 #else
         MFS     r6, s5
         MFS     r5, s4
-        MFS     r0, s3
+        MFS     r0, s7
         MTS     s5, r0
         MFS     r4, s2
 #endif

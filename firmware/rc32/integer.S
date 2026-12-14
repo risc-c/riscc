@@ -32,11 +32,11 @@
         BNEZ    .Lmul_loop
 .Lmul_done:
         MOV     r1, r3
-        RET     s7
+        RET     s3
         .size __mulsi3, . - __mulsi3
 
         // S4 holds result mode in bits 0..1 (quotient, remainder, or both)
-        // and the original operand signs in bits 2..3. S2..S4 are caller-saved.
+        // and the original operand signs in bits 2..3. S2/S7/S4 are caller-saved.
         .section .text.__udivmodsi4,"ax",@progbits
         .p2align 1
 #ifdef RISCC_SPLIT_DIV_SECTIONS
@@ -70,7 +70,7 @@ __udivsi3:
         BEQZ    .Ludiv_large_quotient
         SLTU    r1, r1, r2
         XORI    r1, 1
-        RET     s7
+        RET     s3
 .Ludiv_large_quotient:
         MOV     r0, r2
         BEQZ    .Ludiv_return_zero
@@ -81,7 +81,7 @@ __udivsi3:
         JMP8    .Ludiv_normalize
 .Ludiv_return_zero:
         LDI     r1, 0
-        RET     s7
+        RET     s3
         .size __udivsi3, . - __udivsi3
 
 #ifdef RISCC_SPLIT_DIV_SECTIONS
@@ -186,7 +186,7 @@ __udivmodsi4:
 
 .Ludiv_normalize:
         MTS     s2, r4
-        MTS     s3, r6
+        MTS     s7, r6
         MOV     r4, r1                 // remainder
         SRLI    r1, r1, 1             // alignment limit, then quotient
         LDI     r6, 1                  // current quotient bit
@@ -210,7 +210,7 @@ __udivmodsi4:
         BNEZ    .Ludiv_loop
         MOV     r2, r4
         MFS     r4, s2
-        MFS     r6, s3
+        MFS     r6, s7
         JMP8    .Ludiv_finish
 
 .Ludiv_quotient_zero:
@@ -252,8 +252,8 @@ __udivmodsi4:
         BEQZ    .Ludiv_return
         ST      r2, [r3 + 0]
 .Ludiv_return:
-        RET     s7
+        RET     s3
 .Ludiv_remainder:
         MOV     r1, r2
-        RET     s7
+        RET     s3
         .size __udivmodsi4, . - __udivmodsi4

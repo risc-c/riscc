@@ -101,7 +101,7 @@ def replay(lines, image, xlen, window=None, *, entry=None):
         if entry is not None and return_pc is None:
             if pc != entry:
                 # JALL/JALR write the byte return address to Sd. Private
-                # functions need not use the public S7 link convention.
+                # functions need not use the public S3 link convention.
                 rd = (ir >> 11) & 7
                 link = None
                 if rd and (long_jump or (ir & 0xc0ff) == 0xc0f9):

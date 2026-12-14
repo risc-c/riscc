@@ -31,7 +31,7 @@
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
         ADDI    r7, 46
-        RET     S7
+        RET     S3
         .endm
 
         .macro MUL_ROUND

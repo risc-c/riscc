@@ -11,13 +11,13 @@
         .extern riscc_irq_enable
         .extern riscc_irq_disable
 main:
-        JALL    S7, irq_smoke_install
-        JALL    S7, riscc_irq_enable
+        JALL    S3, irq_smoke_install
+        JALL    S3, riscc_irq_enable
 
-        // S3 holds a normal-stack save area. Exercise caller-saved S2/S4 and
-        // callee-saved S5/S6 while S7 holds interrupted link state.
+        // S7 holds a normal-stack save area. Exercise caller-saved S2/S4 and
+        // callee-saved S5/S6 while S3 holds interrupted link state.
         ADDI    r7, -32
-        MTS     S3, r7
+        MTS     S7, r7
         LDI     r0, 0x2a
         MTS     S2, r0
         LDI     r0, 0x4a
@@ -27,7 +27,7 @@ main:
         LDI     r0, 0x6b
         MTS     S6, r0
         LDI     r0, 0x7c
-        MTS     S7, r0
+        MTS     S3, r0
 
         LDI     r0, 0x11
         LDI     r1, 0x22
@@ -35,7 +35,7 @@ main:
         LDI     r3, 0x44
         LDI     r4, 0x55
         LDPC    r5, .Lirq_cause
-        MFS     r6, S3
+        MFS     r6, S7
         LDI     r7, 0x77
         STH     r4, [r5]          // Testbench IRQ raise register.
 
@@ -48,7 +48,7 @@ main:
         ST      r5, [r6+20]
         ST      r6, [r6+24]
         ST      r7, [r6+28]
-        MFS     r7, S3
+        MFS     r7, S7
 
         LDPC    r0, .Lirq_count
         LD      r0, [r0+0]
@@ -88,7 +88,7 @@ main:
         BNEZ    .Lfail
 
         // Check ordinary-stack and interrupted S-register state.
-        MFS     r0, S3
+        MFS     r0, S7
         SUB     r0, r7, r0
         BNEZ    .Lfail
         MFS     r0, S2
@@ -107,13 +107,13 @@ main:
         LDI     r1, 0x6b
         SUB     r0, r0, r1
         BNEZ    .Lfail
-        MFS     r0, S7
+        MFS     r0, S3
         LDI     r1, 0x7c
         SUB     r0, r0, r1
         BNEZ    .Lfail
 
         ADDI    r7, 32
-        JALL    S7, riscc_irq_disable
+        JALL    S3, riscc_irq_disable
         LDPC    r0, .Lpass_code
         LDPC    r1, .Lirq_cause
         ADDI    r1, 4
@@ -141,7 +141,7 @@ main:
 .Lfail_code:
         .long   0x0000dead
 
-        // Exercise caller-saved S2..S4 in the C handler while preserving
+        // Exercise caller-saved S2/S7/S4 in the C handler while preserving
         // callee-saved r4, S5, and S6 in this ABI-conforming helper.
         .section .text.irq_smoke_clobber_s,"ax",@progbits
         .p2align 1
@@ -159,7 +159,7 @@ irq_smoke_clobber_s:
         LDI     r0, 2
         MTS     S2, r0
         LDI     r0, 3
-        MTS     S3, r0
+        MTS     S7, r0
         LDI     r0, 4
         MTS     S4, r0
         LDI     r0, 5
@@ -173,5 +173,5 @@ irq_smoke_clobber_s:
         MTS     S6, r0
         LD      r4, [r7+0]
         ADDI    r7, 12
-        RET     S7
+        RET     S3
         .size irq_smoke_clobber_s, . - irq_smoke_clobber_s

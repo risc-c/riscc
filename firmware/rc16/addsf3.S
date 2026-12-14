@@ -31,7 +31,7 @@
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
         ADDI    r7, 46
-        RET     S7
+        RET     S3
         .endm
 
         .section .text.__addsf3,"ax",@progbits
@@ -127,7 +127,7 @@ __addsf3:
          * Only the selected operand's sign is needed at pack time. */
         XOR     r0, r2, r4
         MTS     s2, r0
-        MTS     s3, r2
+        MTS     s7, r2
         MTS     s4, r4
 
         /* Build significands and effective exponents. */
@@ -163,7 +163,7 @@ __addsf3:
         MOV     r5, r6
         MOV     r6, r0
         MFS     r0, s4
-        MTS     s3, r0
+        MTS     s7, r0
 
 .Lordered:
         /* Add GRS bits before aligning the smaller operand. */
@@ -236,7 +236,7 @@ __addsf3:
         ABI_RETURN
 
 .Lpack:
-        MFS     r3, s3
+        MFS     r3, s7
         LUI     r0, 0x80
         AND     r3, r3, r0
         MOV     r4, r5

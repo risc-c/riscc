@@ -12,7 +12,7 @@ __negdi2:
         SUB     r1, r0, r1
         SUB     r2, r0, r2
         SUB     r2, r2, r3
-        RET     S7
+        RET     S3
         .size __negdi2, . - __negdi2
 
         // Each family shares its tail; unrelated helpers can be discarded.
@@ -55,13 +55,13 @@ __cmpdi2:
         BNEZ    .Lcmpdi_less
 .Lcmpdi_greater:
         LDI     r1, 2
-        RET     S7
+        RET     S3
 .Lcmpdi_less:
         LDI     r1, 0
-        RET     S7
+        RET     S3
 .Lcmpdi_equal:
         LDI     r1, 1
-        RET     S7
+        RET     S3
         .size __cmpdi2, . - __cmpdi2
 
         .section .text.__clzdi2,"ax",@progbits
@@ -96,10 +96,10 @@ __clzdi2:
         ADDI    r1, 1
         BGEZ    .Lclz_loop
 .Lclz_done:
-        RET     S7
+        RET     S3
 .Lclz_zero:
         ADDI    r1, 32
-        RET     S7
+        RET     S3
         .size __clzdi2, . - __clzdi2
 
         .section .text.__ctzdi2,"ax",@progbits
@@ -136,8 +136,8 @@ __ctzdi2:
         ANDI    r0, 1
         BEQZ    .Lctz_loop
 .Lctz_done:
-        RET     S7
+        RET     S3
 .Lctz_zero:
         ADDI    r1, 32
-        RET     S7
+        RET     S3
         .size __ctzdi2, . - __ctzdi2

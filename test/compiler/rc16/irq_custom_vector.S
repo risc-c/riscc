@@ -7,10 +7,10 @@
         .type main,@function
 main:
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
-        JALL    S7, riscc_irq_enable
+        JALL    S3, riscc_irq_enable
 #else
         LDI16   r0, riscc_irq_enable
-        JALR    S7, r0
+        JALR    S3, r0
 #endif
         LDI16   r0, 1
         LDI16   r1, 0xfffa

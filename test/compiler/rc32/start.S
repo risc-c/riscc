@@ -36,7 +36,7 @@ _start:
         .reloc  ., R_RISCC_RELAX_CALL, .Lmain
 #endif
         LDPC    r0, .Lmain
-        JALR    s7, r0
+        JALR    s3, r0
         HALT
 .Lstart_end:
         .size _start, .Lstart_end - _start

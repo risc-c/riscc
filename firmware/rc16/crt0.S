@@ -26,9 +26,9 @@ _start:
 .Lzero_done:
 #ifdef __RISCC_MIN__
         LDI16   r0, main
-        JALR    S7, r0
+        JALR    S3, r0
 #else
-        JALL    S7, main
+        JALL    S3, main
 #endif
         HALT
         .size _start, . - _start

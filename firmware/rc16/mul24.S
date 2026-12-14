@@ -50,7 +50,7 @@ __riscc_umul24x24:
         /* Carry the high byte of a0*b0 into column one. Adding a0*b1
          * still fits in 16 bits (255*255 + 254); only a1*b0 can carry. */
         MUL     r0, r1, r3
-        MTS     s3, r0
+        MTS     s7, r0
         SRLI    r0, r0, 8
         MTS     s4, r0
         MUL     r0, r1, r6
@@ -67,10 +67,10 @@ __riscc_umul24x24:
         SRLI    r3, r0, 8
         OR      r3, r3, r1              /* carry into column two */
         SLLI    r0, r0, 8
-        MFS     r1, s3
+        MFS     r1, s7
         ANDI    r1, 255
         OR      r1, r1, r0
-        MTS     s3, r1                  /* result low */
+        MTS     s7, r1                  /* result low */
 
         /* Accumulate column two and its carries. The first addition
          * fits: the incoming carry is at most 509. */
@@ -99,7 +99,7 @@ __riscc_umul24x24:
         OR      r5, r5, r6
         ADD     r3, r4, r0
         ADD     r3, r3, r5
-        MFS     r1, s3
+        MFS     r1, s7
         RET     S6
 #endif
         .size __riscc_umul24x24, . - __riscc_umul24x24

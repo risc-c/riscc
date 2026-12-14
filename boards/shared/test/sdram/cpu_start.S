@@ -3,7 +3,7 @@
 _start:
     LDPC r7, .Lstack
     LDPC r0, .Lmain
-    JALR s7, r0
+    JALR s3, r0
     HALT
 .p2align 2
 .Lstack: .long 0x3ff0

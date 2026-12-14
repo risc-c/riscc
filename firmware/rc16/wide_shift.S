@@ -28,7 +28,7 @@
         NANO_RETURN
         .endm
 #else
-#define WIDE_RETURN RET S7
+#define WIDE_RETURN RET S3
 
         /*
          * Wide results use an sret pointer in r1; the four input limbs and
@@ -37,7 +37,7 @@
          */
         .macro WIDE_DI_SAVE
         MTS     s2, r4
-        MTS     s3, r1
+        MTS     s7, r1
         LD      r1, [r7 + 0]
         LD      r2, [r7 + 2]
         LD      r3, [r7 + 4]
@@ -45,13 +45,13 @@
         .endm
 
         .macro WIDE_DI_RETURN
-        MFS     r0, s3
+        MFS     r0, s7
         ST      r1, [r0 + 0]
         ST      r2, [r0 + 2]
         ST      r3, [r0 + 4]
         ST      r4, [r0 + 6]
         MFS     r4, s2
-        RET     S7
+        RET     S3
         .endm
 #endif
 

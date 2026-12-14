@@ -35,7 +35,7 @@ __riscc_vformat:
         ST      r4, [r7 + SAVE_R4]
         ST      r5, [r7 + SAVE_R5]
         ST      r6, [r7 + SAVE_R6]
-        MFS     r0, S7
+        MFS     r0, S3
         ST      r0, [r7 + LINK]
         MOV     r5, r3
         LDI     r4, 0
@@ -55,7 +55,7 @@ __riscc_vformat:
         LD      r1, [r7 + CONTEXT]
         LD      r0, [r7 + PUT]
         ADDI    r4, 1
-        JALR    S7, r0
+        JALR    S3, r0
 .Lscan:
         LDB     r2, [r5]
         ADDI    r5, 1
@@ -274,7 +274,7 @@ __riscc_vformat:
         LD      r1, [r7 + CONTEXT]
         LD      r0, [r7 + PUT]
         LDI     r2, 45
-        JALR    S7, r0
+        JALR    S3, r0
         LD      r0, [r7 + WRITTEN]
         ADDI    r0, 1
         ST      r0, [r7 + WRITTEN]
@@ -316,7 +316,7 @@ __riscc_vformat:
         LD      r2, [r7 + PAD]
         LD      r1, [r7 + CONTEXT]
         LD      r0, [r7 + PUT]
-        JALR    S7, r0
+        JALR    S3, r0
         ADDI    r6, -1
         MOV     r0, r6
         BNEZ    .Lpadding
@@ -328,7 +328,7 @@ __riscc_vformat:
         LD      r1, [r7 + CONTEXT]
         LD      r0, [r7 + PUT]
         ADDI    r4, 1
-        JALR    S7, r0
+        JALR    S3, r0
         ADDI    r5, -1
         MOV     r0, r5
         BNEZ    .Ltext

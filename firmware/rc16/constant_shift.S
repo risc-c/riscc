@@ -13,7 +13,7 @@
 #ifdef __RISCC_NANO__
 #define SHIFT_RETURN JMP r6
 #else
-#define SHIFT_RETURN RET S7
+#define SHIFT_RETURN RET S3
 #endif
 
         .macro SHIFT_LABEL name

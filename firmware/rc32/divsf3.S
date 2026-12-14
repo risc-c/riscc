@@ -38,8 +38,8 @@ __divsf3:
 #ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
-        MFS     r0, s7
-        MTS     s3, r0
+        MFS     r0, s3
+        MTS     s7, r0
 #endif
 
         LDPC    r3, .Ldiv_sign_mask
@@ -60,7 +60,7 @@ __divsf3:
         .reloc  ., R_RISCC_RELAX_CALL, .Ldiv_shr23_target_1
 #endif
         LDPC    r0, .Ldiv_shr23_target_1
-        JALR    s7, r0
+        JALR    s3, r0
         MOV     r3, r1
         ANDI    r3, 255
         MFS     r1, s4
@@ -68,13 +68,13 @@ __divsf3:
         .reloc  ., R_RISCC_RELAX_CALL, .Ldiv_shr23_target_2
 #endif
         LDPC    r0, .Ldiv_shr23_target_2
-        JALR    s7, r0
+        JALR    s3, r0
         MOV     r4, r1
         ANDI    r4, 255
         MFS     r1, s2
         MFS     r2, s4
-        MFS     r0, s3
-        MTS     s7, r0
+        MFS     r0, s7
+        MTS     s3, r0
 #endif
 
         LDI     r0, 255
@@ -122,7 +122,7 @@ __divsf3:
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         ADDI    r7, 8
-        RET     S7
+        RET     S3
 
 .Ldiv_finite:
         ADD     r0, r1, r1

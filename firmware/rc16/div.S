@@ -79,7 +79,7 @@
         LD      r5, [r7 + 12]
         LD      r6, [r7 + 14]
         ADDI    r7, 40
-        RET     S7
+        RET     S3
         .endm
 
         .macro ABI_RETURN64
@@ -139,7 +139,7 @@
         SAVE_R5
 #else
         MTS     s2, r4
-        MTS     s3, r5
+        MTS     s7, r5
 #endif
 #endif
         .else
@@ -160,11 +160,11 @@
         NANO_RETURN
 #else
         MFS     r4, s2
-        MFS     r5, s3
-        RET     s7
+        MFS     r5, s7
+        RET     s3
 #endif
 #else
-        RET     s7
+        RET     s3
 #endif
         .endm
 
@@ -468,7 +468,7 @@ __udivmodsi4:
         LDI     r5, 0                   /* remainder low */
         LDI     r6, 0                   /* remainder high */
         LDI     r0, 32
-        MTS     s3, r0
+        MTS     s7, r0
 #endif
 
 .Ludivsi_loop:
@@ -536,9 +536,9 @@ __udivmodsi4:
         ADDI    r0, -1
         ST     r0, [r7 - 12]
 #else
-        MFS     r0, s3
+        MFS     r0, s7
         ADDI    r0, -1
-        MTS     s3, r0
+        MTS     s7, r0
 #endif
         BNEZ    .Ludivsi_loop
 
@@ -604,10 +604,10 @@ __udivmodsi4:
         LDI16   r0, \name
         JALR    r6, r0
 #elif defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
-        JALL    s7, \name
+        JALL    s3, \name
 #else
         LDI16   r0, \name
-        JALR    s7, r0
+        JALR    s3, r0
 #endif
         .endm
 
@@ -660,7 +660,7 @@ __divmodsi4:
 #ifdef __RISCC_NANO__
         ST     r6, [r7 - 14]           /* incoming link */
 #else
-        MFS     r0, s7
+        MFS     r0, s3
         ST     r0, [r7 - 14]           /* incoming link */
 #endif
 
@@ -733,7 +733,7 @@ __divmodsi4:
         NANO_SIGNED_RETURN
 #else
         LD     r0, [r7 - 14]
-        MTS     s7, r0
+        MTS     s3, r0
         ABI_RETURN
 #endif
         .size __divsi3, . - __divsi3
@@ -847,7 +847,7 @@ __udivmoddi4:
 #ifdef __RISCC_NANO__
         ST     r0, [r7 - 18]
 #else
-        MTS     s3, r0
+        MTS     s7, r0
 #endif
 
 .Ludivdi_loop:
@@ -996,9 +996,9 @@ __udivmoddi4:
         ADDI    r0, -1
         ST     r0, [r7 - 18]
 #else
-        MFS     r0, s3
+        MFS     r0, s7
         ADDI    r0, -1
-        MTS     s3, r0
+        MTS     s7, r0
 #endif
         BNEZ    .Ludivdi_loop
 

@@ -9,7 +9,7 @@
 #ifdef __RISCC_NANO__
 #define MATH_RETURN JMP r6
 #else
-#define MATH_RETURN RET S7
+#define MATH_RETURN RET S3
 #endif
 
         .macro SAVE_R4

@@ -78,7 +78,7 @@
         .section .text.__riscc_shlsi_return,"ax",@progbits
         .p2align 1
 __riscc_shlsi_return:
-        RET     S7
+        RET     S3
 
         .macro LSHR_STEP count, next
         .section .text.__riscc_lshrsi\count,"ax",@progbits
@@ -123,7 +123,7 @@ __riscc_shlsi_return:
         .section .text.__riscc_lshrsi_return,"ax",@progbits
         .p2align 1
 __riscc_lshrsi_return:
-        RET     S7
+        RET     S3
 
         .macro ASHR_STEP count, next
         .section .text.__riscc_ashrsi\count,"ax",@progbits
@@ -168,6 +168,6 @@ __riscc_lshrsi_return:
         .section .text.__riscc_ashrsi_return,"ax",@progbits
         .p2align 1
 __riscc_ashrsi_return:
-        RET     S7
+        RET     S3
 
 #include "../builtins/rotate.inc"

@@ -61,11 +61,11 @@
         LD      r5, [r7 + 2]
         LD      r6, [r7 + 4]
         ADDI    r7, 32
-        RET     S7
+        RET     S3
         .endm
 
         .macro ABI_RETURN64
-        MFS     r0, s3
+        MFS     r0, s7
         ST      r1, [r0 + 0]
         ST      r2, [r0 + 2]
         ST      r3, [r0 + 4]
@@ -106,7 +106,7 @@
         LD     r3, [r7 + 4]
         LD     r4, [r7 + 6]
 #else
-        MTS    s3, r1
+        MTS    s7, r1
         LD     r1, [r7 + 32]
         LD     r2, [r7 + 34]
         LD     r3, [r7 + 36]
@@ -342,7 +342,7 @@
         /* Cross terms contribute directly to result word one. */
         MUL     r5, r1, r4
         MUL     r6, r2, r3
-        MTS     s3, r5
+        MTS     s7, r5
         MTS     s4, r6
 
         /*
@@ -374,7 +374,7 @@
         ADD     r4, r4, r5
         SRLI    r5, r4, 8
         ADD     r2, r3, r5
-        MFS     r5, s3
+        MFS     r5, s7
         ADD     r2, r2, r5
         MFS     r5, s4
         ADD     r2, r2, r5

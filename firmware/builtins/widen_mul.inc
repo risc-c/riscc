@@ -5,7 +5,7 @@
  * produce the signed result directly; their intermediate cross sums fit in
  * one signed word. P0 and the low limbs always use unsigned bit patterns.
  *
- * The general path preserves r4/r5 in caller-saved S2/S3 and leaves r6 alone.
+ * The general path preserves r4/r5 in caller-saved S2/S7 and leaves r6 alone.
  * Zero, identity, and multiplication by two or three need no saved registers.
  * The _large entry skips second-operand dispatch when its caller proves that
  * operand exceeds three. It retains the first-operand zero fast path. Both
@@ -52,7 +52,7 @@
         .else
         MOV     r2, r3
         .endif
-        RET     s7
+        RET     s3
 .Ltriple\@:
         ADD     r2, r1, r1
         ADD     r1, r1, r2
@@ -63,7 +63,7 @@
         .else
         ADD     r2, r2, r3
         .endif
-        RET     s7
+        RET     s3
 .Lidentity\@:
         .if \signed
         LDI     r0, 0
@@ -72,7 +72,7 @@
         .else
         LDI     r2, 0
         .endif
-        RET     s7
+        RET     s3
         .size \name, . - \name
 
         .section .text.\name\()_large,"ax",@progbits
@@ -89,7 +89,7 @@
         BEQZ    .Lzero\@
 .Lgeneral\@:
         MTS     s2, r4
-        MTS     s3, r5
+        MTS     s7, r5
 #ifdef __RISCC_RC32__
         LDPC    r0, .Lmask\@
 #else
@@ -115,9 +115,9 @@
         OR      r1, r1, r5
         RISCC_MUL_HALF_SHIFT \high_shift, r4, r4
         ADD     r2, r2, r4
-        MFS     r5, s3
+        MFS     r5, s7
         MFS     r4, s2
-        RET     s7
+        RET     s3
         .size \name\()_large, . - \name\()_large
 #ifdef __RISCC_RC32__
         .p2align 2
@@ -130,7 +130,7 @@
 .Lzero\@:
         LDI     r1, 0
         LDI     r2, 0
-        RET     s7
+        RET     s3
         .endm
 
         RISCC_NATIVE_PRODUCT __riscc_umulwide, SRLI
@@ -180,21 +180,21 @@
         SLTU    r0, r3, r2
         ADD     r2, r1, r0
         MOV     r1, r3
-        RET     s7
+        RET     s3
 .Lsmall\@:
         LDI     r2, 0
-        RET     s7
+        RET     s3
 .Ltiny\@:
         // For the remaining two-bit inputs, x*x = 5*x - 6.
         SLLI    r0, r1, 2
         ADD     r1, r1, r0
         ADDI    r1, -6
         LDI     r2, 0
-        RET     s7
+        RET     s3
 .Lhalf\@:
         MUL     r1, r2, r2
         LDI     r2, 0
-        RET     s7
+        RET     s3
         .size \name, . - \name
 #ifdef __RISCC_RC32__
         .p2align 2
