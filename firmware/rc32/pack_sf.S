@@ -39,9 +39,7 @@ __riscc_pack_sf:
         ANDI    r0, 7
         CMPI    r0, 5
         BGEZ    .Lpack_round_up
-        MOV     r0, r1
-        ANDI    r0, 7
-        CMPI    r0, 4
+        CMPI    r0, -1                 // GRS - 5 == -1 only at halfway
         BNEZ    .Lpack_rounded
         MOV     r0, r1
         ANDI    r0, 8
@@ -73,9 +71,13 @@ __riscc_pack_sf:
         LDI     r3, 0
 
 .Lpack_fields:
+#ifdef __RISCC_FULL__
+        SRLI    r1, r1, 3
+#else
         .rept 3
         SRLI    r1, r1, 1
         .endr
+#endif
         LDPC    r0, .Lpack_fraction
         AND     r1, r1, r0
 #ifdef __RISCC_FULL__

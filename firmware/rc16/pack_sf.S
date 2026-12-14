@@ -26,9 +26,8 @@ __riscc_pack_sf:
 .Lunderflow:
         LDI     r5, 1
         SUB     r5, r5, r4             /* shift = 1 - exponent */
-        LDI     r6, 32
-        SLTU    r0, r5, r6
-        BNEZ    .Lunderflow_loop_test
+        CMPI    r5, 32
+        BLTZ    .Lunderflow_loop_test
         OR      r0, r1, r2
         LDI     r1, 0
         LDI     r2, 0
@@ -54,13 +53,11 @@ __riscc_pack_sf:
          * Increment by one retained ulp when GRS > 100, or for the
          * exactly-halfway case when the retained significand is odd.
          */
-        MOV     r5, r1
-        ANDI    r5, 7
-        LDI     r6, 4
-        SLTU    r0, r6, r5
+        MOV     r0, r1
+        ANDI    r0, 7
+        CMPI    r0, 4
+        BLTZ    .Lrounded
         BNEZ    .Lround_up
-        SUB     r0, r5, r6
-        BNEZ    .Lrounded
         MOV     r0, r1
         ANDI    r0, 8
         BEQZ    .Lrounded
@@ -104,8 +101,7 @@ __riscc_pack_sf:
         SRLI    r2, r2, 1
         .endr
 #else
-        MOV     r5, r2
-        SLLI    r5, r5, 8
+        SLLI    r5, r2, 8
         SLLI    r5, r5, 5
         SRLI    r1, r1, 3
         OR      r1, r1, r5
@@ -113,16 +109,15 @@ __riscc_pack_sf:
 #endif
 
         /* High result word: sign | exponent<<7 | fraction[22:16]. */
-        MOV     r5, r4
 #ifndef __RISCC_FULL__
         .rept 7
-        ADD     r5, r5, r5
+        ADD     r4, r4, r4
         .endr
 #else
-        SLLI    r5, r5, 7
+        SLLI    r4, r4, 7
 #endif
         ANDI    r2, 0x7f
-        OR      r2, r2, r5
+        OR      r2, r2, r4
         OR      r2, r2, r3
 
 .Lreturn:

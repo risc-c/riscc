@@ -167,6 +167,9 @@ Compare **linked images**, not just compiler output. Variable shifts,
 wide arithmetic and division can pull in runtime helpers. MULHU helps
 with widening multiplication and division by constants. Private functions
 may use different calling conventions from the [public ABI](RISC-C-ABI.md).
+When all callers are known, the compiler can pass extra arguments in
+registers for size builds and for leaf functions in speed builds. This
+does not change externally visible calls or function pointers.
 
 The compiler schedules mainline code for the [Cached pipeline](HARDWARE.md#cached-pipeline-timing).
 In handwritten assembly for that core, put an independent instruction between
@@ -421,6 +424,23 @@ and `fputs`. Its `printf`, `fprintf`, `sprintf`, and `snprintf` families support
 `%%`, `%c`, `%s`, `%d`, `%i`, `%u`, `%x`, `%X`, `%p`, decimal width, `-`, `0`,
 and `l`. There is no file system, `scanf`, floating-point formatting,
 precision, or `long long` formatting. UART input has no EOF indication.
+
+RC32 Full libraries built with `RISCC_LIB_OPT=-Os` or `-Oz` can use
+`RISCC_COMPACT_PRINTF=1`. This replaces the C formatter with an assembly
+implementation using native four-byte argument slots. It keeps the same
+conversions and output callbacks. Smaller code shifts other sections and
+may increase cache conflicts, so the C implementation remains the default.
+
+Select the runtime once for the whole build. For example, to build all
+Embench images with the compact formatter, without profiling:
+
+```sh
+make -j16 embench-build EMBENCH_OPT=-Os RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
+  RISCC_COMPACT_PRINTF=1
+```
+
+Other profiles, RC16 and speed builds continue to use C. See the
+[linked sizes and timing tradeoffs](HARDWARE.md#benchmark-binary-size).
 
 `<stdlib.h>` includes `malloc`, `free`, `calloc`, and `realloc`. The allocator
 is single-threaded and must not be called from interrupt handlers. `exit`,

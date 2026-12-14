@@ -32,16 +32,15 @@
         .hidden __divsf3
         .type __divsf3,@function
 __divsf3:
-        ADDI    r7, -12
+        ADDI    r7, -8
         ST      r4, [r7 + 0]
         ST      r5, [r7 + 4]
-        ST      r6, [r7 + 8]
 #ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
-#endif
         MFS     r0, s7
         MTS     s3, r0
+#endif
 
         LDPC    r3, .Ldiv_sign_mask
         XOR     r0, r1, r2
@@ -74,6 +73,8 @@ __divsf3:
         ANDI    r4, 255
         MFS     r1, s2
         MFS     r2, s4
+        MFS     r0, s3
+        MTS     s7, r0
 #endif
 
         LDI     r0, 255
@@ -116,15 +117,11 @@ __divsf3:
         OR      r1, r1, r5
         JMP8    .Ldiv_return
 .Ldiv_return_zero:
-        LDI     r1, 0
-        OR      r1, r1, r5
+        MOV     r1, r5
 .Ldiv_return:
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
-        LD      r6, [r7 + 8]
-        ADDI    r7, 12
+        ADDI    r7, 8
         RET     S7
 
 .Ldiv_finite:
@@ -201,12 +198,9 @@ __divsf3:
         MOV     r1, r4
         MFS     r2, s2
 
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
-        LD      r6, [r7 + 8]
-        ADDI    r7, 12
+        ADDI    r7, 8
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
         .reloc  ., R_RISCC_RELAX_TAIL, .Ldiv_pack_target
 #endif

@@ -50,9 +50,10 @@
         FSL1    r4, r3
         ADD     r3, r3, r3
 
-        SLTU    r0, r4, r6
-        BNEZ    .Ldiv_keep\@
+        /* The doubled remainder is below 2^25, so the high limbs' signed
+         * difference gives both ordering and equality without overflow. */
         SUB     r0, r4, r6
+        BLTZ    .Ldiv_keep\@
         BNEZ    .Ldiv_subtract\@
         SLTU    r0, r3, r5
         BNEZ    .Ldiv_keep\@
@@ -297,23 +298,18 @@ __divsf3:
          * quotient unchanged and makes two 16-bit quotient digits available.
          */
         ST     r5, [r7 + 44]
-        MOV     r5, r3
-        SLLI    r5, r5, 8               /* divisor low limb */
+        SLLI    r5, r3, 8               /* divisor low limb */
         MTS     s4, r5
-        MOV     r6, r4
-        SLLI    r6, r6, 8
+        SLLI    r6, r4, 8
         SRLI    r0, r3, 8
         OR      r6, r6, r0              /* divisor high limb, >= 0x8000 */
 
         /* Select X and the matching exponent, so divisor <= X < 2*divisor. */
-        SLTU    r0, r2, r4
-        BNEZ    .Lmdu_numerator_less
         SUB     r0, r2, r4
-        BNEZ    .Lmdu_numerator_ready
+        BLTZ    .Lmdu_numerator_less
+        BNEZ    .Lmdu_numerator_selected
         SLTU    r0, r1, r3
-        BNEZ    .Lmdu_numerator_less
-.Lmdu_numerator_ready:
-        JMP8    .Lmdu_numerator_selected
+        BEQZ    .Lmdu_numerator_selected
 .Lmdu_numerator_less:
         FSL1    r2, r1
         ADD     r1, r1, r1
@@ -361,9 +357,8 @@ __divsf3:
         MOV     r6, r4                 /* divisor high */
 
         /* Choose a remainder in [divisor, 2*divisor). */
-        SLTU    r0, r2, r6
-        BNEZ    .Lnumerator_less
         SUB     r0, r2, r6
+        BLTZ    .Lnumerator_less
         BNEZ    .Lnumerator_ge
         SLTU    r0, r1, r5
         BNEZ    .Lnumerator_less

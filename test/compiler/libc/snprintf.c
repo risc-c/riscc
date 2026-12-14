@@ -87,6 +87,18 @@ int main(void)
         && !strcmp(full, "1   :%q:%"), 25);
     CHECK(snprintf(NULL, 0, "prefix%06d tail", -3) == 17, 26);
 
+    /* Unknown and incomplete conversions do not consume arguments. */
+    CHECK(format_with_va(full, sizeof(full), "%08q:%li:%X:%-05l", -7L, 42u)
+        == 10 && !strcmp(full, "%q:-7:2A:%"), 27);
+    CHECK(snprintf(full, sizeof(full), "%-0-05s:%03c:%s", "", 0, "x") == 11
+        && !memcmp(full, "     :  \0:x", 12), 28);
+    CHECK(snprintf(full, sizeof(full), "%0ld:%lu", LONG_MIN, ULONG_MAX)
+        == 22 && !strcmp(full, "-2147483648:4294967295"), 29);
+    CHECK(snprintf(full, sizeof(full), "%l") == 1 && !strcmp(full, "%"), 30);
+
+    CHECK(snprintf(full, sizeof(full), "%s%-s%s%c", "", "", "", 'x') == 1
+        && !strcmp(full, "x"), 31);
+
     /* Decimal boundaries and correction cases, checked without division. */
     for (i = 0; i < 10; ++i)
     {

@@ -34,5 +34,9 @@ int main(void)
     CHECK(fputs("z", stdout) == 0, 4);
     CHECK(puts("") == 0, 5);
     CHECK(output_length == 4 && !memcmp(output, "xyz\n", 4), 6);
+    output_length = 0;
+    CHECK(printf("%03d", -7) == 3, 7);
+    CHECK(fprintf(stderr, ":%X", 42u) == 3, 8);
+    CHECK(output_length == 6 && !memcmp(output, "-07:2A", 6), 9);
     pass();
 }

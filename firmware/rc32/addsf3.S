@@ -37,10 +37,10 @@ __addsf3:
 #ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
-#endif
         MFS     r0, s7
-        LDPC    r3, .Ladd_sign_mask
         MTS     s3, r0
+#endif
+        LDPC    r3, .Ladd_sign_mask
 
         AND     r5, r1, r3
         AND     r6, r2, r3
@@ -72,6 +72,8 @@ __addsf3:
         ANDI    r4, 255
         MFS     r1, s2
         MFS     r2, s4
+        MFS     r0, s3
+        MTS     s7, r0
 #endif
 
         LDI     r0, 255
@@ -112,8 +114,6 @@ __addsf3:
 .Ladd_return_qnan:
         LDPC    r1, .Ladd_qnan
 .Ladd_return:
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
@@ -126,8 +126,7 @@ __addsf3:
         BNEZ    .Ladd_left_nonzero
         ADD     r0, r2, r2
         BNEZ    .Ladd_return_right
-        MOV     r1, r5
-        AND     r1, r1, r6
+        AND     r1, r5, r6
         JMP8    .Ladd_return
 .Ladd_return_right:
         MOV     r1, r2
@@ -155,9 +154,8 @@ __addsf3:
         LDPC    r0, .Ladd_hidden
         OR      r2, r2, r0
 .Ladd_right_ready:
-        SLTU    r0, r3, r4
-        BNEZ    .Ladd_swap
         SUB     r0, r3, r4
+        BLTZ    .Ladd_swap
         BNEZ    .Ladd_ordered
         SLTU    r0, r1, r2
         BEQZ    .Ladd_ordered
@@ -174,28 +172,31 @@ __addsf3:
 .Ladd_ordered:
         XOR     r0, r5, r6
         MTS     s2, r0
+#ifdef __RISCC_FULL__
+        SLLI    r1, r1, 3
+        SLLI    r2, r2, 3
+#else
         .rept 3
         ADD     r1, r1, r1
         ADD     r2, r2, r2
         .endr
+#endif
 
         SUB     r4, r3, r4
         LDI     r6, 0                  // alignment sticky
-        LDI     r0, 32
-        SLTU    r0, r4, r0
-        BNEZ    .Ladd_align_start
+        CMPI    r4, 32
+        BLTZ    .Ladd_align_start
         LDI     r2, 1
         JMP8    .Ladd_aligned
 .Ladd_align_start:
         MOV     r0, r4                 // keep the countdown in the branch register
         BEQZ    .Ladd_aligned
 .Ladd_align_loop:
-        MOV     r4, r2
-        ANDI    r4, 1
-        OR      r6, r6, r4
+        OR      r6, r6, r2             // bit zero collects every discarded bit
         SRLI    r2, r2, 1
         ADDI    r0, -1
         BNEZ    .Ladd_align_loop
+        ANDI    r6, 1
         OR      r2, r2, r6
 .Ladd_aligned:
         MFS     r0, s2
@@ -228,8 +229,6 @@ __addsf3:
 
 .Ladd_cancelled:
         LDI     r1, 0
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
@@ -238,8 +237,6 @@ __addsf3:
 
 .Ladd_pack:
         MOV     r2, r5
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]

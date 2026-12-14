@@ -5,6 +5,13 @@
 
 typedef void (*format_put)(void *context, int character);
 
+/* Standalone builds use C unless the library supplies the RC32 formatter. */
+#if defined(RISCC_USE_RC32_VFORMAT) && defined(__RISCC_RC32__) && \
+    defined(__RISCC_FULL__) && defined(__OPTIMIZE_SIZE__)
+extern int vformat(format_put put, void *context, const char *format,
+    va_list arguments) __asm__("__riscc_vformat")
+    __attribute__((visibility("hidden")));
+#else
 static void put_character(format_put put, void *context, int character,
     int *count)
 {
@@ -258,6 +265,7 @@ emit:
     }
     return written;
 }
+#endif
 
 struct file_sink
 {
@@ -280,18 +288,33 @@ static void string_put(void *context, int character)
     *sink->next++ = (char)character;
 }
 
+/* Reserve the terminator once for the compact callback. At speed levels,
+ * keep size invariant so inlining can skip stores for count-only calls. */
 struct bounded_sink
 {
+#if defined(__OPTIMIZE_SIZE__)
+    char *next;
+    size_t remaining;
+#else
     char *string;
     size_t size;
     size_t stored;
+#endif
 };
 
 static void bounded_put(void *context, int character)
 {
     struct bounded_sink *sink = (struct bounded_sink *)context;
+#if defined(__OPTIMIZE_SIZE__)
+    if (sink->remaining)
+    {
+        *sink->next++ = (char)character;
+        --sink->remaining;
+    }
+#else
     if (sink->size && sink->stored + 1u < sink->size)
         sink->string[sink->stored++] = (char)character;
+#endif
 }
 
 int vfprintf(FILE *stream, const char *format, va_list arguments)
@@ -346,10 +369,17 @@ int sprintf(char *string, const char *format, ...)
 int vsnprintf(char *string, size_t size, const char *format,
     va_list arguments)
 {
+#if defined(__OPTIMIZE_SIZE__)
+    struct bounded_sink sink = {string, size ? size - 1 : 0};
+    int result = vformat(bounded_put, &sink, format, arguments);
+    if (size)
+        *sink.next = '\0';
+#else
     struct bounded_sink sink = {string, size, 0};
     int result = vformat(bounded_put, &sink, format, arguments);
     if (size)
         string[sink.stored] = '\0';
+#endif
     return result;
 }
 

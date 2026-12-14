@@ -39,9 +39,9 @@ __mulsf3:
 #ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
-#endif
         MFS     r0, s7
         MTS     s3, r0
+#endif
 
         LDPC    r3, .Lmul_sign_mask
         XOR     r0, r1, r2
@@ -74,6 +74,8 @@ __mulsf3:
         ANDI    r4, 255
         MFS     r1, s2
         MFS     r2, s4
+        MFS     r0, s3
+        MTS     s7, r0
 #endif
 
         LDI     r0, 255
@@ -120,8 +122,6 @@ __mulsf3:
         LDPC    r1, .Lmul_infinity
         OR      r1, r1, r5
 .Lmul_return:
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
@@ -172,6 +172,26 @@ __mulsf3:
         JMP8    .Lmul_normalize_right
 
 .Lmul_multiply_ready:
+#ifdef __RISCC_MULHU__
+        /* Left-justify both significands: the exact product occupies bits
+         * 63:16. Normalize to bit 62 before extracting 27 bits with sticky. */
+        SLLI    r1, r1, 8
+        SLLI    r2, r2, 8
+        MULHU   r4, r1, r2
+        MOV     r0, r1
+        BGEZ    .Lmul_extract
+        FSR1    r4, r1
+        SRLI    r1, r1, 1
+        ADDI    r3, 1
+.Lmul_extract:
+        MOV     r0, r1
+        ANDI    r0, 15
+        OR      r0, r0, r4
+        SRLI    r1, r1, 4
+        MOV     r2, r5
+        BEQZ    .Lmul_pack
+        ORI     r1, 1
+#else
         MTS     s2, r5                 // preserve result sign
         LDI     r4, 0                  // multiplicand high
         LDI     r5, 0                  // product low
@@ -180,9 +200,8 @@ __mulsf3:
         MOV     r0, r2
         ANDI    r0, 1
         BEQZ    .Lmul_no_add
-        MOV     r0, r5
         ADD     r5, r5, r1
-        SLTU    r0, r5, r0
+        SLTU    r0, r5, r1
         ADD     r6, r6, r4
         ADD     r6, r6, r0
 .Lmul_no_add:
@@ -195,34 +214,30 @@ __mulsf3:
         LDPC    r0, .Lmul_bit47
         AND     r0, r6, r0
         BEQZ    .Lmul_product_bit46
-        LDI     r4, 21
+        LDI     r0, 21
         ADDI    r3, 1
         JMP8    .Lmul_product_shift_ready
 .Lmul_product_bit46:
-        LDI     r4, 20
+        LDI     r0, 20
 .Lmul_product_shift_ready:
         LDI     r2, 0                  // discarded-bit sticky
 .Lmul_product_shift:
-        MOV     r0, r5
-        ANDI    r0, 1
-        OR      r2, r2, r0
+        OR      r2, r2, r5             // bit zero collects every discarded bit
         FSR1    r5, r6
         SRLI    r6, r6, 1
-        ADDI    r4, -1
-        MOV     r0, r4
+        ADDI    r0, -1
         BNEZ    .Lmul_product_shift
+        ANDI    r2, 1
         OR      r1, r5, r2
         MFS     r2, s2
+#endif
         JMP8    .Lmul_pack
 
 .Lmul_zero:
-        LDI     r1, 0
-        OR      r1, r1, r5
+        MOV     r1, r5
         JMP8    .Lmul_return
 
 .Lmul_pack:
-        MFS     r0, s3
-        MTS     s7, r0
         LD      r4, [r7 + 0]
         LD      r5, [r7 + 4]
         LD      r6, [r7 + 8]
@@ -236,8 +251,10 @@ __mulsf3:
         .size __mulsf3, .Lmul_end - __mulsf3
 
         .p2align 2
+#ifndef __RISCC_MULHU__
 .Lmul_bit47:
         .long   0x00008000
+#endif
 .Lmul_pack_target:
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
         .long   call_target(__riscc_pack_sf)
@@ -253,5 +270,7 @@ __mulsf3:
         .reloc  .Lmul_quiet_bit, R_RISCC_RELAX_LITERAL, .Lmul_quiet_bit
         .reloc  .Lmul_qnan, R_RISCC_RELAX_LITERAL, .Lmul_qnan
         .reloc  .Lmul_infinity, R_RISCC_RELAX_LITERAL, .Lmul_infinity
+#ifndef __RISCC_MULHU__
         .reloc  .Lmul_bit47, R_RISCC_RELAX_LITERAL, .Lmul_bit47
+#endif
 #endif

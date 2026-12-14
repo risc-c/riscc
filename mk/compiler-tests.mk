@@ -746,7 +746,7 @@ $(foreach profile,$(RC32_COMPILER_PROFILES), \
 
 # Benchmarks
 
-.PHONY: compiler-benchmarks
+.PHONY: compiler-benchmarks compiler-float-rounding
 
 benchmark_bins = $(addprefix $(COMPILER_BUILD)/benchmarks/$(1)/, \
 	$(addsuffix .bin,$(BENCHMARKS)))
@@ -785,6 +785,13 @@ $(foreach opt,$(BENCH_OPT_LEVELS),$(eval $(call BENCHMARK_RULES,$(opt))))
 
 BENCHMARK_BINS := $(foreach opt,$(BENCH_OPT_LEVELS), \
 	$(call benchmark_bins,$(opt)))
+
+compiler-float-rounding: $(foreach opt,$(BENCH_OPT_LEVELS), \
+		$(COMPILER_BUILD)/benchmarks/$(opt)/float_rounding.bin) $(RISCC_SIM)
+	@for image in $(filter %.bin,$^); do \
+	  $(RISCC_SIM) "$$image" $(SIM_PROFILE_FLAGS) \
+	    --require-result --max-insns $(FLOAT_MAX_INSNS) || exit; \
+	done
 
 compiler-benchmarks: $(BENCHMARK_BINS) $(RISCC_SIM)
 	@for opt in $(BENCH_OPT_LEVELS); do \
@@ -1192,12 +1199,24 @@ test-compiler-rc16-min test-compiler-rc16-sys: llvm-riscc $(RISCC_SIM)
 test-compiler-rc16-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 PROFILE=full \
 	  compiler-smoke compiler-smoke-matrix compiler-features compiler-float \
-	  compiler-libc compiler-libc-size compiler-stdio compiler-irqs \
+	  compiler-float-rounding compiler-libc compiler-libc-size compiler-stdio compiler-irqs \
 	  compiler-c-abi-profile compiler-cpp-profile
+
+test-compiler-rc32-full: test-compact-printf
+
+.PHONY: test-compact-printf
+test-compact-printf: llvm-riscc $(RISCC_SIM)
+	+@for features in '' mulhu; do \
+	  $(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 \
+	    PROFILE=full RISCC_TARGET_FEATURES="$$features" RISCC_LIB_OPT=-Os \
+	    RISCC_COMPACT_PRINTF=1 OPT_LEVELS=os \
+	    compiler-libc-run-os-snprintf compiler-libc-run-os-bsp_stdio || exit; \
+	done
 
 test-compiler-rc32-min test-compiler-rc32-sys \
 		test-compiler-rc32-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 \
 	  PROFILE=$(patsubst test-compiler-rc32-%,%,$@) \
 	  compiler-rc32-profile compiler-c-abi-profile compiler-cpp-profile \
+	  $(if $(filter test-compiler-rc32-full,$@),compiler-float-rounding) \
 	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile)

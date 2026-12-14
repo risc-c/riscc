@@ -62,11 +62,7 @@
         .hidden __mulsf3
         .type __mulsf3,@function
 __mulsf3:
-        /*
-         * Reserve this frame's low words for __riscc_umul24x24.  The Full
-         * profile calls that leaf without moving r7, so its private scratch
-         * must not overlap this routine's live words.
-         */
+        /* Match the shared frame restored by __riscc_pack_sf. */
         ADDI    r7, -46
         ST      r4, [r7 + 0]
         LD      r3, [r7 + 46]           /* second operand */
@@ -139,15 +135,47 @@ __mulsf3:
 .Lspecial_return:
         ABI_RETURN
 
+.Lzero:
+        LDI     r1, 0
+        LD      r2, [r7 + 38]
+        JMP8    .Lspecial_return
+
+        /* Only exponent-zero inputs need zero testing and normalization.
+         * Start at effective exponent one and subtract one per shift. */
 .Lleft_denormal:
+        OR      r0, r1, r2
+        BEQZ    .Lzero
         LDI     r5, 1
+.Lnormalize_left:
+        FSL1    r2, r1
+        ADD     r1, r1, r1
+        ADDI    r5, -1
+#ifdef __RISCC_FULL__
+        SRLI    r0, r2, 7
+#else
+        MOV     r0, r2
+        ANDI    r0, 0x80
+#endif
+        BEQZ    .Lnormalize_left
         JMP8    .Lleft_ready
 .Lright_denormal:
+        OR      r0, r3, r4
+        BEQZ    .Lzero
         LDI     r6, 1
+.Lnormalize_right:
+        FSL1    r4, r3
+        ADD     r3, r3, r3
+        ADDI    r6, -1
+#ifdef __RISCC_FULL__
+        SRLI    r0, r4, 7
+#else
+        MOV     r0, r4
+        ANDI    r0, 0x80
+#endif
+        BEQZ    .Lnormalize_right
         JMP8    .Lright_ready
 
 .Lfinite:
-        /* A zero exponent means no implicit bit and an effective exponent of one. */
         ANDI    r2, 0x7f
         MOV     r0, r5
         BEQZ    .Lleft_denormal
@@ -158,41 +186,8 @@ __mulsf3:
         BEQZ    .Lright_denormal
         ORI     r4, 0x80
 .Lright_ready:
-        OR      r0, r1, r2
-        BEQZ    .Lzero
-        OR      r0, r3, r4
-        BEQZ    .Lzero
-
         ADD     r5, r5, r6
         ADDI    r5, -127
-
-.Lnormalize_left:
-#ifdef __RISCC_FULL__
-        SRLI    r0, r2, 7
-#else
-        MOV     r0, r2
-        ANDI    r0, 0x80
-#endif
-        BNEZ    .Lnormalize_right
-        FSL1    r2, r1
-        ADD     r1, r1, r1
-        ADDI    r5, -1
-        JMP8    .Lnormalize_left
-
-.Lnormalize_right:
-#ifdef __RISCC_FULL__
-        SRLI    r0, r4, 7
-#else
-        MOV     r0, r4
-        ANDI    r0, 0x80
-#endif
-        BNEZ    .Lnormalized
-        FSL1    r4, r3
-        ADD     r3, r3, r3
-        ADDI    r5, -1
-        JMP8    .Lnormalize_right
-
-.Lnormalized:
         ST     r5, [r7 + 40]          /* signed biased result exponent */
 #ifdef __RISCC_FULL__
         /*
@@ -249,7 +244,6 @@ __mulsf3:
          * significand.  Everything below it is folded into sticky bit zero.
          */
         MOV     r4, r2
-        MOV     r5, r1
         MOV     r0, r3
         BLTZ    .Lproduct_bit47
         ANDI    r4, 0x0f
@@ -262,7 +256,7 @@ __mulsf3:
         ST     r0, [r7 + 40]
         LDI     r0, 5
 .Lproduct_shift:
-        OR      r4, r4, r5
+        OR      r4, r4, r1
 .Lproduct_shift_loop:
         FSR1    r2, r3
         SRLI    r3, r3, 1
@@ -278,9 +272,4 @@ __mulsf3:
         LD     r4, [r7 + 40]
         JUMP_PACK                      /* preserve the caller's link */
 
-.Lzero:
-        LDI     r1, 0
-        LD     r2, [r7 + 38]
-.Lreturn:
-        ABI_RETURN
         .size __mulsf3, . - __mulsf3

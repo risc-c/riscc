@@ -59,23 +59,27 @@ single-clock fallthrough recovery.
 
 ### Binary-size summary
 
-**Lower is better.** Sizes are complete `-Os` images in bytes, built with
-LLVM 23.1.7 for RISC-C and LLVM 23.1.0 for RISC-V and Arm. Embench is the
-geometric mean of 19 images. The last column gives equal weight to the three
-suite size ratios relative to Cortex-M4 (1.0000). See [build settings and
+**Lower is better.** Sizes are complete `-Os` images in bytes. All targets
+use the same Clang and LLD 23.1.7 binaries. The default builds use common
+libc sources. Embench is the geometric mean of 19 images. The last column
+gives equal weight to the three suite size ratios relative to Cortex-M4
+(1.0000). See [build settings and
 reference sizes](doc/HARDWARE.md#benchmark-binary-size).
 
 | Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
 |---|---:|---:|---:|---:|
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,764 | 7,036 | 4,925 | **0.9791** |
-| RISC-C RC32 + MULHU | 1,764 | 7,108 | 4,955 | 0.9844 |
-| RISC-C RC32 Full /32 | 1,764 | 7,112 | 5,098 | 0.9940 |
+| RISC-C RC32 + MULHU + ADDS + VSH, compact `printf`¹ | 1,728 | 6,908 | 4,762 | **0.9557** |
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,728 | 7,036 | 4,924 | 0.9724 |
+| RISC-C RC32 + MULHU | 1,728 | 7,108 | 4,955 | 0.9777 |
+| RISC-C RC32 Full /32 | 1,728 | 7,112 | 5,097 | 0.9872 |
 | VexRiscv / PicoRV32, RV32IC+Zmmul | 2,144 | 7,736 | 5,072 | 1.0891 |
 | Arm Cortex-M4 | 1,903 | 7,076 | 4,836 | 1.0000 |
 
-For RC32 + MULHU + ADDS + VSH, [Embench images](doc/HARDWARE.md#rc32-vs-cortex-m4)
-are 1.84% larger than Thumb-2 at `-Os` but 25.42% smaller at `-O2`
-(5,530 vs 7,415 bytes).
+¹ The [compact runtime](doc/PROGRAMMING.md#c-library-headers) uses the same
+RC32 assembly formatter across all three suites, without profiling. It trades
+some workloads’ execution speed for size. Embench is 1.52% smaller than
+Thumb-2 with this runtime, 1.83% larger at default `-Os`, and 25.42% smaller
+at `-O2` (5,530 vs 7,415 bytes).
 
 ### FPGA size and clock comparison
 

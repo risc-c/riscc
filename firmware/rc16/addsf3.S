@@ -47,12 +47,6 @@ __addsf3:
         ST      r5, [r7 + 2]
         ST      r6, [r7 + 4]
 
-        LUI     r5, 0x80
-        AND     r0, r2, r5
-        MTS     s3, r0                 /* left sign */
-        AND     r0, r4, r5
-        MTS     s4, r0                 /* right sign */
-
         EXTRACT_EXP r5, r2
         EXTRACT_EXP r6, r4
         ANDI    r5, 255
@@ -73,9 +67,7 @@ __addsf3:
         ANDI    r0, 0x7f
         OR      r0, r0, r3
         BNEZ    .Lquiet_right
-        MFS     r0, s3
-        MFS     r5, s4
-        XOR     r0, r0, r5
+        XOR     r0, r2, r4
         BLTZ    .Lqnan
         JMP8    .Lspecial_return
 
@@ -120,10 +112,7 @@ __addsf3:
         ADD     r0, r4, r4
         OR      r0, r0, r3
         BNEZ    .Lreturn_right
-        MFS     r2, s3
-        MFS     r0, s4
-        AND     r2, r2, r0
-        LDI     r1, 0
+        AND     r2, r2, r4
         JMP8    .Lspecial_return
 .Lreturn_right:
         MOV     r1, r3
@@ -133,6 +122,13 @@ __addsf3:
         ADD     r0, r4, r4
         OR      r0, r0, r3
         BEQZ    .Lspecial_return
+
+        /* Keep the sign difference invariant when ordering the magnitudes.
+         * Only the selected operand's sign is needed at pack time. */
+        XOR     r0, r2, r4
+        MTS     s2, r0
+        MTS     s3, r2
+        MTS     s4, r4
 
         /* Build significands and effective exponents. */
         ANDI    r2, 0x7f
@@ -166,12 +162,8 @@ __addsf3:
         MOV     r0, r5
         MOV     r5, r6
         MOV     r6, r0
-        MFS     r0, s3
-        MTS     s2, r0
         MFS     r0, s4
         MTS     s3, r0
-        MFS     r0, s2
-        MTS     s4, r0
 
 .Lordered:
         /* Add GRS bits before aligning the smaller operand. */
@@ -183,37 +175,30 @@ __addsf3:
         .endr
 
         SUB     r6, r5, r6
-        MTS     s2, r6                 /* remaining alignment count */
-        LDI     r6, 0                  /* alignment sticky */
-        MFS     r0, s2
-        CMPI    r0, 32
-        BLTZ    .Lalign_test
+        CMPI    r6, 32
+        BLTZ    .Lalign_start
         LDI     r3, 1
         LDI     r4, 0
         JMP8    .Laligned
+.Lalign_start:
+        MOV     r0, r6
+        BEQZ    .Laligned
+        LDI     r6, 0
 .Lalign_loop:
-        MOV     r0, r3
-        ANDI    r0, 1
-        OR      r6, r6, r0
+        OR      r6, r6, r3             /* bit zero collects every discarded bit */
         FSR1    r3, r4
         SRLI    r4, r4, 1
-        MFS     r0, s2
         ADDI    r0, -1
-        MTS     s2, r0
-.Lalign_test:
-        MFS     r0, s2
         BNEZ    .Lalign_loop
+        ANDI    r6, 1
         OR      r3, r3, r6
 .Laligned:
 
-        MFS     r6, s3
-        MFS     r0, s4
-        XOR     r0, r6, r0
+        MFS     r0, s2
         BLTZ    .Lsubtract
 
-        MOV     r6, r1
         ADD     r1, r1, r3
-        SLTU    r0, r1, r6
+        SLTU    r0, r1, r3
         ADD     r2, r2, r4
         ADD     r2, r2, r0
         LUI     r6, 8
@@ -252,6 +237,8 @@ __addsf3:
 
 .Lpack:
         MFS     r3, s3
+        LUI     r0, 0x80
+        AND     r3, r3, r0
         MOV     r4, r5
         JUMP_PACK                      /* preserve the caller's link */
         .size __addsf3, . - __addsf3
