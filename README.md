@@ -40,8 +40,8 @@ and [reference configurations](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
 | Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
 |---|---|---:|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6293 | 1.0484 | **1.0664** |
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5714 | 1.0126 | 1.0485 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6294 | 1.0503 | **1.0671** |
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5715 | 1.0126 | 1.0485 |
 | RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9100 | 0.2281 | 0.2724 |
 | VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
 | VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
@@ -78,8 +78,8 @@ reference sizes](doc/HARDWARE.md#benchmark-binary-size).
 ¹ The [compact runtime](doc/PROGRAMMING.md#c-library-headers) uses the same
 RC32 assembly formatter across all three suites, without profiling. It trades
 some workloads’ execution speed for size. Embench is 1.52% smaller than
-Thumb-2 with this runtime, 1.83% larger at default `-Os`, and 25.45% smaller
-at `-O2` (5,528 vs 7,415 bytes).
+Thumb-2 with this runtime, 1.83% larger at default `-Os`, and 25.42% smaller
+at `-O2` (5,530 vs 7,415 bytes).
 
 ### FPGA size and clock comparison
 
