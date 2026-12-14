@@ -7,15 +7,15 @@
  */
 
 #ifdef __RISCC_NANO__
-#define MATH_RETURN JMP r6
+#define MATH_RETURN JMP r7
 #else
 #define MATH_RETURN RET S3
 #endif
 
         .macro SAVE_R4
 #ifdef __RISCC_NANO__
-        ADDI    r7, -2
-        ST      r4, [r7 + 0]
+        ADDI    r6, -2
+        ST      r4, [r6 + 0]
 #else
         MTS     s2, r4
 #endif
@@ -23,8 +23,8 @@
 
         .macro RESTORE_R4
 #ifdef __RISCC_NANO__
-        LD      r4, [r7 + 0]
-        ADDI    r7, 2
+        LD      r4, [r6 + 0]
+        ADDI    r6, 2
 #else
         MFS     r4, s2
 #endif
@@ -73,7 +73,7 @@
         FUNCTION __riscc_math_shift_left_two
         SAVE_R4
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
+        ST     r5, [r6 - 2]
 #endif
         LDI     r3, 0                   /* previous unmodified lower limb */
         MOV     r0, r2
@@ -107,7 +107,7 @@
         BNEZ    .Lmath_shl2_loop
 .Lmath_shl2_done:
 #ifdef __RISCC_NANO__
-        LD     r5, [r7 - 2]
+        LD     r5, [r6 - 2]
 #endif
         RESTORE_R4
         MATH_RETURN
@@ -116,7 +116,7 @@
         FUNCTION __riscc_math_shift_right_one
         SAVE_R4
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
+        ST     r5, [r6 - 2]
         LUI     r5, 128
 #endif
         MOV     r0, r2
@@ -148,7 +148,7 @@
         BNEZ    .Lmath_shr1_loop
 .Lmath_shr1_done:
 #ifdef __RISCC_NANO__
-        LD     r5, [r7 - 2]
+        LD     r5, [r6 - 2]
 #endif
         RESTORE_R4
         MATH_RETURN

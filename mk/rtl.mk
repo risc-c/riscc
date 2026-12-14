@@ -220,7 +220,7 @@ test-rc16-application: $(RISCC_SIM) \
 		build/test/rc16/native/sys/16/tb
 	@for profile in min sys; do \
 	  $(MAKE) --no-print-directory RISCC_XLEN=16 PROFILE=$$profile firmware || exit; \
-	  build_dir=$(abspath build/test/application/rc16)/$$profile; \
+	  build_dir=$(abspath build/test/application/rc16)/$$profile$(RISCC_FEATURE_RUNTIME_SUFFIX); \
 	  $(MAKE) --no-print-directory -C test/application \
 	    RISCC_ROOT=$(abspath .) RISCC_XLEN=16 PROFILE=$$profile \
 	    BUILD=$$build_dir all || exit; \
@@ -234,14 +234,17 @@ test-rc16-application: $(RISCC_SIM) \
 	done
 	@echo "RC16 riscc.mk application ISS/RTL PASS"
 
-test-nano-application: $(RISCC_SIM) build/test/nano/tb
+NANO_FIRMWARE_TB := build/test/nano/tb
+NANO_APPLICATION_BUILD := build/test/application/nano$(RISCC_FEATURE_RUNTIME_SUFFIX)
+
+test-nano-application: $(RISCC_SIM) $(NANO_FIRMWARE_TB)
 	+$(MAKE) --no-print-directory PROFILE=nano firmware
 	+$(MAKE) --no-print-directory -C test/application \
 	  RISCC_ROOT=$(abspath .) RISCC_XLEN=16 PROFILE=nano \
-	  BUILD=$(abspath build/test/application/nano) all
-	$(RISCC_SIM) build/test/application/nano/application.bin --nano \
+	  BUILD=$(abspath $(NANO_APPLICATION_BUILD)) all
+	$(RISCC_SIM) $(NANO_APPLICATION_BUILD)/application.bin --nano \
 	  --require-result --max-insns 10000000
-	build/test/nano/tb build/test/application/nano/application.bin \
+	$(NANO_FIRMWARE_TB) $(NANO_APPLICATION_BUILD)/application.bin \
 	  --max-cycles 100000000
 	@echo "Nano riscc.mk application ISS/RTL PASS"
 
@@ -249,7 +252,7 @@ test-rc32-application: $(RISCC_SIM) \
 		$(foreach profile,$(RC32_PROFILES),build/test/rc32/$(profile)/16/tb)
 	@for profile in $(RC32_PROFILES); do \
 	  $(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=$$profile firmware || exit; \
-	  build_dir=$(abspath build/test/application/rc32)/$$profile; \
+	  build_dir=$(abspath build/test/application/rc32)/$$profile$(RISCC_FEATURE_RUNTIME_SUFFIX); \
 	  $(MAKE) --no-print-directory -C test/application \
 	    RISCC_ROOT=$(abspath .) RISCC_XLEN=32 PROFILE=$$profile \
 	    BUILD=$$build_dir all || exit; \

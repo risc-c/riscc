@@ -387,7 +387,7 @@ $(foreach profile,$(RC16_COMPILER_PROFILES), \
 RC32_COMPILER_PROFILES := min sys full
 RC32_COMPILER_BUILD = build/compiler/rc32/$(PROFILE)$(RISCC_RUNTIME_SUFFIX)
 RC32_COMPILER_TARGET_FLAGS = --target=riscc-none-elf -mcpu=$(PROFILE) -mrc32 \
-	$(addprefix -m,$(RISCC_TARGET_FEATURES))
+	$(RISCC_FEATURE_FLAGS)
 RC32_COMPILER_CFLAGS = $(CFLAGS_NO_OPT) -Itest/compiler/rc32 -Ifirmware/include
 RC32_COMPILER_MODULES := main helper builtins division codegen float tail
 # Leave headroom for the expanding arithmetic and call/ABI regression suite.
@@ -645,7 +645,7 @@ CPP_COMPILER_MAX_CYCLES ?= 30000000
 ifeq ($(RISCC_XLEN),32)
 CPP_COMPILER_TB = $(call compiler_native_tb,32)
 else ifeq ($(PROFILE),nano)
-CPP_COMPILER_TB = build/test/nano/tb
+CPP_COMPILER_TB = $(NANO_FIRMWARE_TB)
 else
 CPP_COMPILER_TB = $(call compiler_native_tb,16)
 endif
@@ -1171,6 +1171,14 @@ TEST_COMPILER_PROFILE_RUNS := \
 # job starts.
 test-compiler: check-llvm-mc-encodings check-nano-mc-encodings \
 	check-rc32-mc-encodings check-runtime-sections $(TEST_COMPILER_PROFILE_RUNS)
+
+.PHONY: test-jalz-compiler
+test-compiler: test-jalz-compiler
+test-jalz-compiler: llvm-riscc $(RISCC_SIM) build/test/nano/tb \
+		$(foreach x,16 32,$(foreach p,min sys full,build/test/wide/$(x)/$(p)/0/native/tb))
+	$(PYTHON) tools/test_riscc_asm.py
+	$(PYTHON) test/compiler/test_jalz_sim.py --cpp $(RISCC_SIM)
+	$(PYTHON) test/compiler/test_jalz_functional.py --llvm-bin $(LLVM_BIN) --sim $(RISCC_SIM)
 
 test-adds-compiler: llvm-riscc $(RISCC_SIM) \
 	test/compiler/adds_functional.c test/compiler/test_adds_functional.py

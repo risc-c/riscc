@@ -709,9 +709,15 @@ struct Sim
                     if (rel == -1)
                         halted = true;
                 }
+                else if (rd == 7) // JALZ: unsigned absolute word index
+                {
+                    (opts.nano ? r[7] : s[7]) = static_cast<uint16_t>(pc_next << 1);
+                    pc_next = rel8;
+                    taken = true;
+                }
                 else
                 {
-                    throw std::runtime_error("branch cc 101/110/111 reserved");
+                    throw std::runtime_error("reserved branch condition");
                 }
                 instr_cycles = (opts.fast && taken) ?
                     3 : cycle.direct;
@@ -778,21 +784,9 @@ struct Sim
             }
             else if (func == 0x0a)
             {
-                if (rb == 0)
-                {
-                    r[rd] = load_byte(r[ra], false);
-                    instr_cycles = cycle.direct_load;
-                }
-                else
-                {
+                if (rb > 1 || (opts.nano && rb != 0))
                     throw std::runtime_error("direct load sub-op reserved");
-                }
-            }
-            else if (func == 0x0e)
-            {
-                if (rb != 0)
-                    throw std::runtime_error("direct byte-load sub-op reserved");
-                r[rd] = load_byte(r[ra], true);
+                r[rd] = load_byte(r[ra], rb == 1);
                 instr_cycles = cycle.direct_load;
             }
             else if (func == 0x0c || func == 0x0d)
@@ -1356,6 +1350,11 @@ struct RC32Sim
                     taken = static_cast<int32_t>(r[0]) >= 0;
                 else if (rd == 4)
                     taken = true;
+                else if (rd == 7) // JALZ
+                {
+                    s[7] = pc_next_default;
+                    pc_next = static_cast<uint32_t>(rotated) << 1;
+                }
                 else
                     throw std::runtime_error("RC32 branch condition reserved");
                 if (taken)
@@ -1391,14 +1390,14 @@ struct RC32Sim
             {
                 r[rd] = load_word(r[ra] + r[rb]);
             }
-            else if (func == 0x0a || func == 0x0e)
+            else if (func == 0x0a)
             {
-                if (rb == 0)
-                    r[rd] = load_byte(r[ra], func == 0x0e);
-                else if (rb == 2)
+                if (rb < 2)
+                    r[rd] = load_byte(r[ra], rb == 1);
+                else if (rb < 4)
                 {
                     const uint16_t value = load_half(r[ra]);
-                    r[rd] = (func == 0x0e && (value & 0x8000)) ?
+                    r[rd] = (rb == 3 && (value & 0x8000)) ?
                         (0xffff0000u | value) : value;
                 }
                 else

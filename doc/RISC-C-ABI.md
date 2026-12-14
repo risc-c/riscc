@@ -1,7 +1,7 @@
 # RISC-C C and Object ABI
 
 This document defines ABI v1 for freestanding mainline RC16 and RC32
-objects and the separately linkable RC16 Nano ABI.
+objects and for the separately linkable RC16 Nano profile.
 It also defines the RC32X extension's effect on the RC32 ABI. Instruction
 semantics and architectural state are specified only by the
 [RISC-C ISA specification](RISC-C-ISA.md).
@@ -68,7 +68,8 @@ profile.
 
 ## 3. Stack and registers
 
-The data stack is byte addressed and grows toward lower addresses. `r7` is
+The data stack is byte addressed and grows toward lower addresses. The stack
+pointer (`r7` on mainline, `r6` on Nano) is
 aligned to the native slot size at every C call boundary: two bytes in RC16 and
 four bytes in RC32. There is no red zone and no register-argument home area.
 The caller removes stack arguments.
@@ -119,9 +120,9 @@ that their common operations retain compact encodings.
 
 Nano is an RC16-only configuration. It keeps the RC16 stack layout and data
 model, but has no S-register bank. It uses the same `r1..r3` argument and
-result slots as mainline. `r0..r3` and `r6` are caller-saved;
-`r4` and `r5` are callee-saved; and `r7` is the fixed stack pointer. A call
-delivers its return address in `r6`, which is not otherwise reserved. A
+result slots as mainline. `r0..r3` and `r7` are caller-saved;
+`r4` and `r5` are callee-saved; and `r6` is the fixed stack pointer. A call
+delivers its return address in `r7`, which is not otherwise reserved. A
 non-leaf function treats that address like any other live value, so the
 compiler may move it to another register or spill it to the stack.
 
@@ -140,15 +141,19 @@ ordinary byte addresses.
 
 For RC16 and RC32, a compiler may give a direct-only local function an
 object-private S-register link convention; callers and callee must agree.
-The current compiler selects `S7` for ordinary private calls. Tail-only local
+The compiler selects `S7` for ordinary private calls. `JALZ target` always
+writes `S7`, so it can call an S7-linked helper directly but not a public
+S3 entry point. An S7-linked helper can return with `RET S7`. Tail-only local
 chains inherit `S3` when all their entry paths use the public convention,
 avoiding link copies; chains also reached from an `S7` entry retain `S7`.
 Externally visible, address-taken, indirectly called, and naked functions
 use public `S3`. These private choices do not change the object ABI or reserve
 an architectural register exclusively for private links.
 
-Nano calls use `JALR r6, register`; direct calls materialize the instruction
-address in `r0`. A Nano return uses `JMP register`.
+Nano calls use `JALR r7, register`; direct calls materialize the instruction
+address in `r0`. With `JALZ`, a call to an even address
+in `0..0x1fe` can instead link directly in `r7` without setting up `r0`.
+A Nano return uses `JMP register`.
 The return-address operand may be any GPR holding the saved incoming link;
 `r0` as the destination suppresses creation of a new link.
 
@@ -158,7 +163,7 @@ Integer
 values narrower than a slot are extended to the slot width according to
 signedness. An argument is never split between registers and the stack: if all
 of its slots do not fit in the remaining argument registers, it and every
-following argument are stack arguments. The first stack argument is at `0(r7)`
+following argument are stack arguments. The first stack argument is at `0(r7)` (`0(r6)` on Nano)
 on callee entry; following arguments use increasing addresses.
 
 Scalar and aggregate results up to three native slots occupy `r1`, `r2`, and
@@ -178,7 +183,7 @@ When the callee and all its callers are size-optimized, such private calls may
 also pass integer and pointer arguments in up to six native slots, `r1`–`r6`.
 Any additional argument registers become caller-saved for that private call;
 the no-split rule and result registers are unchanged. Nano permits five slots,
-`r1`–`r5`, retaining `r6` for the link. Variadic and mandatory-tail-call
+`r1`–`r5`, retaining `r7` for the link. Variadic and mandatory-tail-call
 interfaces retain the public argument convention.
 
 There are no floating-point argument or result registers. A scalar `float`
@@ -289,9 +294,8 @@ its I16 operations and PC-relative targets with `AUIPC` plus long `JALR`.
 
 All RISC-C objects are ELF32 little-endian. Every object uses provisional
 `EM_RISCC = 0xc8c8`. `e_flags` has ABI bits
-`EF_RISCC_ABI_V1 = 0x02` for mainline or `EF_RISCC_ABI_V0 = 0x01` for
-Nano, one profile field, and the following
-configuration bits:
+`EF_RISCC_ABI_V1 = 0x02` on every profile, one profile field, and the
+following configuration bits:
 
 | Configuration | `e_flags` bit |
 |---|---:|
@@ -351,6 +355,7 @@ shared or PIC link.
 | `R_RISCC_RELAX_CALL` | 21 | RC32 Sys/Full: call-site relaxation marker naming its target literal |
 | `R_RISCC_RELAX_TAIL` | 22 | RC32 Sys/Full: link-free jump relaxation marker naming its target literal |
 | `R_RISCC_RELAX_LITERAL` | 23 | RC32: private four-byte literal that may be relocated or shared with a reachable equal word |
+| `R_RISCC_JALZ8` | 24 | even absolute byte address `S + A` in `0..0x1fe`; bits 7:1 stay in place and bit 8 goes in bit 0 |
 
 Each call relaxation marker is located at the first halfword of `LDPC r0`
 followed by `JALR Sa,r0` (`Sa` is `S1..S7`). A link-free jump marker identifies
@@ -410,11 +415,11 @@ configurations and profiles. RC16 and RC32 objects are incompatible because
 their C data layouts, stack slots, and pointer widths differ. RC32X
 is a distinct ABI with its own callee-saved `x` registers; it is not linkable
 with ordinary RC32 objects, even where the argument and result slots coincide.
-Mainline ABI v0 used S7 as its public link. LLD rejects these objects,
-even in an otherwise all-v0 mainline link. Rebuild startup code, libraries,
-LTO inputs and applications together. Hand-written public assembly must use
-S3 for calls and returns. Clang defines `__RISCC_ABI__` as 1 on mainline
-and 0 on Nano.
+ABI v0 used S7 as the mainline public link and used r7 as the Nano stack
+pointer with r6 as its link. LLD rejects v0 objects. Rebuild startup code,
+libraries, LTO inputs and applications together. Hand-written public assembly
+must use S3 on mainline, or r7 with an r6 stack pointer on Nano. Clang
+defines `__RISCC_ABI__` as 1 on every profile.
 
 It does not define memory protection, privilege, board memory maps, startup
 code, linker-script layout, interrupt dispatch, scheduler context layout,

@@ -14,7 +14,9 @@ RISCC_CLANG ?= $(LLVM_RISCC_BUILD)/bin/clang
 RISCC_AR ?= $(LLVM_RISCC_BUILD)/bin/llvm-ar
 RISCC_OBJCOPY ?= $(LLVM_RISCC_BUILD)/bin/llvm-objcopy
 PROFILE ?= full
+# Space-separated optional features, e.g. jalz on any profile.
 RISCC_TARGET_FEATURES ?=
+RISCC_FEATURE_FLAGS := $(addprefix -m,$(RISCC_TARGET_FEATURES))
 RISCC_FEATURE_EMPTY :=
 RISCC_FEATURE_SPACE := $(RISCC_FEATURE_EMPTY) $(RISCC_FEATURE_EMPTY)
 # Keep no-feature application/runtime paths unchanged while isolating each
@@ -49,7 +51,7 @@ RISCC_XLEN_FLAGS :=
 endif
 
 RISCC_TARGET_FLAGS := --target=riscc-none-elf -mcpu=$(PROFILE) \
-	$(RISCC_XLEN_FLAGS) $(addprefix -m,$(RISCC_TARGET_FEATURES))
+	$(RISCC_XLEN_FLAGS) $(RISCC_FEATURE_FLAGS)
 RISCC_CFLAGS := $(if $(filter nano min,$(PROFILE)),-Oz,-Os) -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables \
 	-ffunction-sections -fdata-sections -I$(RISCC_ROOT)/firmware/include

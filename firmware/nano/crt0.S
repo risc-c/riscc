@@ -9,7 +9,7 @@
         .extern __zero_end
         .extern __stack_top
 _start:
-        LDI16   r7, __stack_top
+        LDI16   r6, __stack_top
         LDI16   r1, __zero_start
         LDI16   r2, __zero_end
         LDI     r3, 0
@@ -23,6 +23,6 @@ _start:
 
 .Lzero_done:
         LDI16   r0, main
-        JALR    r6, r0
+        JALR    r7, r0
         HALT
         .size _start, . - _start

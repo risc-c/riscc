@@ -318,7 +318,7 @@ ignoring them.
 
 GNU inline assembly supports `r`, `i`, and `m` constraints. Code must list all
 fixed registers it changes and use a `memory` clobber when it touches memory
-not named by an operand. Do not modify `r7` or ABI-reserved S registers from
+not named by an operand. Do not modify the stack pointer (`r7`, or `r6` on Nano) or ABI-reserved S registers from
 ordinary C inline assembly.
 
 ## 4. Use the simulator
@@ -696,6 +696,32 @@ make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \
   RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-Os-no-lto \
   RISCC_LDFLAGS='-Wl,--threads=1,--gc-sections -flto -Xlinker --mllvm=-mattr=+rc32,+mulhu' coremark-iss
 ```
+
+## Zero-page calls
+
+On all profiles, `-mjalz` (`RISCC_TARGET_FEATURES=jalz`)
+enables compact calls to functions explicitly marked for the first 512
+bytes of code. On mainline the callee must use the private S7 link: make
+it local and call it directly without taking its address. Public functions
+use S3 even when placed in the zero page. For example:
+
+```c
+__attribute__((section(".text.jalz.scale"), noinline))
+static unsigned scale(unsigned x) { return x + x; }
+```
+
+The unified linker scripts place `.text.jalz` and `.text.jalz.*` after
+startup and before ordinary text. The entry address must be even and at
+most `0x1fe`; the function body can extend beyond the page. LLD checks
+`R_RISCC_JALZ8` even with `--no-relax`. An out-of-range explicit call is a
+link error. Unmarked functions, indirect calls and sibling transfers keep
+their ordinary call or jump sequences. `-mno-jalz` disables selection.
+
+Explicit assembly uses `jalz symbol` or an absolute **byte** address, not a
+PC-relative displacement. Mainline links in `s7` (`ret s7`). Nano links in
+`r7` (`jmp r7`) and uses `r6` as its stack pointer. The instruction is always
+available; `-mjalz` controls compiler selection only. `make test-jalz-compiler`
+checks linked calls on the ISS and RTL, with and without LTO on every profile.
 
 ## Experimental Cached options
 

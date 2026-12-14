@@ -24,6 +24,9 @@ SECTIONS
 
   .text ALIGN(4) :
   {
+    /* Keep the compact reset jump in range before placing zero-page callees. */
+    *(.text._start)
+    *(.text.jalz .text.jalz.*)
     *(.text .text.*)
   } > RAM
 

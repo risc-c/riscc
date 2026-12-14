@@ -136,8 +136,14 @@ def emit_ldpc(corpus: Corpus, rd: int, rel: int) -> None:
         corpus.expected.extend(b"\0\0\0\0")
 
 
+def emit_jalz(corpus: Corpus) -> None:
+    for target in range(0, 0x200, 2):
+        corpus.emit(f"jalz {target}", word(0xbf00 | (target & 0xfe) | (target >> 8)))
+
+
 def make_min_corpus() -> Corpus:
     corpus = Corpus("min", "min")
+    emit_jalz(corpus)
 
     for mnemonic, store in (("ld", False), ("st", True)):
         for reg in range(8):
@@ -180,9 +186,9 @@ def make_min_corpus() -> Corpus:
                             rr(rd, ra, 8, rb))
 
     for mnemonic, func, selector in (
-            ("ldb", 0x0a, 0), ("ldbs", 0x0e, 0),
+            ("ldb", 0x0a, 0), ("ldbs", 0x0a, 1),
             ("stb", 0x0b, 0), ("ldh", 0x0a, 2),
-            ("ldhs", 0x0e, 2), ("sth", 0x0b, 2)):
+            ("ldhs", 0x0a, 3), ("sth", 0x0b, 2)):
         for rd in range(8):
             for ra in range(8):
                 corpus.emit(f"{mnemonic} r{rd}, [r{ra}]",
@@ -224,6 +230,7 @@ def make_min_corpus() -> Corpus:
 
 def make_sys_corpus() -> Corpus:
     corpus = Corpus("sys", "sys")
+    emit_jalz(corpus)
     for sreg in range(8):
         corpus.emit(f"reti s{sreg}", sysop(5, sreg, 0))
     corpus.emit("cli", sysop(2, 0, 0))
@@ -244,6 +251,7 @@ def make_sys_corpus() -> Corpus:
 
 def make_full_corpus() -> Corpus:
     corpus = Corpus("full", "full")
+    emit_jalz(corpus)
     for rd in range(8):
         for ra in range(8):
             for rb in range(8):
@@ -360,6 +368,9 @@ def main() -> int:
             total_bytes += len(corpus.expected)
 
         for cpu, instruction in (
+                ("min", "jalz -2"),
+                ("sys", "jalz 1"),
+                ("full", "jalz 512"),
                 ("min", "jall s0, 0"),
                 ("min", "reti s0"),
                 ("min", "iflush"),

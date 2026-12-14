@@ -74,7 +74,7 @@ def main() -> int:
                 nonlocal instruction_count
                 pc = len(expected)
                 encoded = oracle.encode_insn(
-                    oracle_op, operands, labels or {}, pc
+                    oracle_op, operands, labels or {}, pc, nano=True
                 )
                 instruction_offsets.append(pc)
                 source_positions.append(source_position)
@@ -107,6 +107,9 @@ def main() -> int:
                 for imm in range(-128, 128):
                     operands = [f"r{rd}", str(imm)]
                     emit(f"addi {', '.join(operands)}", "ADDI", operands)
+
+            for target in range(0, 0x200, 2):
+                emit(f"jalz {target}", "JALZ", [str(target)])
 
             branch_id = 0
             for op in ("BEQZ", "BNEZ", "BLTZ", "BGEZ", "JMP8"):

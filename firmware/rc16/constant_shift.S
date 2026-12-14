@@ -11,7 +11,7 @@
 #include "../builtins/compact_shift.inc"
 
 #ifdef __RISCC_NANO__
-#define SHIFT_RETURN JMP r6
+#define SHIFT_RETURN JMP r7
 #else
 #define SHIFT_RETURN RET S3
 #endif

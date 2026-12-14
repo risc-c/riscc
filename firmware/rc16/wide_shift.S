@@ -11,16 +11,16 @@
 #define WIDE_RETURN NANO_RETURN
 
         .macro NANO_SAVE
-        ST      r4, [r7 - 6]
+        ST      r4, [r6 - 6]
         .endm
 
         .macro NANO_RETURN
-        LD      r4, [r7 - 6]
-        JMP     r6
+        LD      r4, [r6 - 6]
+        JMP     r7
         .endm
 
         .macro NANO_RETURN64
-        LD      r0, [r7 - 8]
+        LD      r0, [r6 - 8]
         ST      r1, [r0 + 0]
         ST      r2, [r0 + 2]
         ST      r3, [r0 + 4]
@@ -154,14 +154,14 @@
 
         FUNCTION __ashldi3
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
-        ST     r1, [r7 - 8]
-        LD     r1, [r7 + 0]
-        LD     r2, [r7 + 2]
-        LD     r3, [r7 + 4]
-        LD     r4, [r7 + 6]
-        LD     r0, [r7 + 8]
-        ST     r0, [r7 - 4]
+        ST     r5, [r6 - 2]
+        ST     r1, [r6 - 8]
+        LD     r1, [r6 + 0]
+        LD     r2, [r6 + 2]
+        LD     r3, [r6 + 4]
+        LD     r4, [r6 + 6]
+        LD     r0, [r6 + 8]
+        ST     r0, [r6 - 4]
 #else
         WIDE_DI_SAVE
         LD      r0, [r7 + 8]
@@ -203,9 +203,9 @@
         ADD     r2, r2, r2
         OR      r2, r2, r0
         ADD     r1, r1, r1
-        LD     r0, [r7 - 4]
+        LD     r0, [r6 - 4]
         ADDI    r0, -1
-        ST     r0, [r7 - 4]
+        ST     r0, [r6 - 4]
 #else
         FSL1    r4, r3
         FSL1    r3, r2
@@ -216,7 +216,7 @@
         BNEZ    .Lshldi_loop
 .Lshldi_done:
 #ifdef __RISCC_NANO__
-        LD     r5, [r7 - 2]
+        LD     r5, [r6 - 2]
 #else
         WIDE_DI_RETURN
 #endif
@@ -227,14 +227,14 @@
 
         FUNCTION __lshrdi3
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
-        ST     r1, [r7 - 8]
-        LD     r1, [r7 + 0]
-        LD     r2, [r7 + 2]
-        LD     r3, [r7 + 4]
-        LD     r4, [r7 + 6]
-        LD     r0, [r7 + 8]
-        ST     r0, [r7 - 4]
+        ST     r5, [r6 - 2]
+        ST     r1, [r6 - 8]
+        LD     r1, [r6 + 0]
+        LD     r2, [r6 + 2]
+        LD     r3, [r6 + 4]
+        LD     r4, [r6 + 6]
+        LD     r0, [r6 + 8]
+        ST     r0, [r6 - 4]
         LUI     r5, 128
 #else
         WIDE_DI_SAVE
@@ -278,9 +278,9 @@
         OR      r3, r3, r5
 .Llshrdi_carry3_done:
         SRLI    r4, r4, 1
-        LD     r0, [r7 - 4]
+        LD     r0, [r6 - 4]
         ADDI    r0, -1
-        ST     r0, [r7 - 4]
+        ST     r0, [r6 - 4]
 #else
         FSR1    r1, r2
         FSR1    r2, r3
@@ -291,7 +291,7 @@
         BNEZ    .Llshrdi_loop
 .Llshrdi_done:
 #ifdef __RISCC_NANO__
-        LD     r5, [r7 - 2]
+        LD     r5, [r6 - 2]
 #else
         WIDE_DI_RETURN
 #endif
@@ -302,14 +302,14 @@
 
         FUNCTION __ashrdi3
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
-        ST     r1, [r7 - 8]
-        LD     r1, [r7 + 0]
-        LD     r2, [r7 + 2]
-        LD     r3, [r7 + 4]
-        LD     r4, [r7 + 6]
-        LD     r0, [r7 + 8]
-        ST     r0, [r7 - 4]
+        ST     r5, [r6 - 2]
+        ST     r1, [r6 - 8]
+        LD     r1, [r6 + 0]
+        LD     r2, [r6 + 2]
+        LD     r3, [r6 + 4]
+        LD     r4, [r6 + 6]
+        LD     r0, [r6 + 8]
+        ST     r0, [r6 - 4]
         LUI     r5, 128
 #else
         WIDE_DI_SAVE
@@ -354,9 +354,9 @@
         OR      r3, r3, r5
 .Lashrdi_carry3_done:
         SRAI    r4, r4, 1
-        LD     r0, [r7 - 4]
+        LD     r0, [r6 - 4]
         ADDI    r0, -1
-        ST     r0, [r7 - 4]
+        ST     r0, [r6 - 4]
 #else
         FSR1    r1, r2
         FSR1    r2, r3
@@ -367,7 +367,7 @@
         BNEZ    .Lashrdi_loop
 .Lashrdi_done:
 #ifdef __RISCC_NANO__
-        LD     r5, [r7 - 2]
+        LD     r5, [r6 - 2]
 #else
         WIDE_DI_RETURN
 #endif

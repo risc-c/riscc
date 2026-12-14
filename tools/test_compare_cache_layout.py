@@ -60,7 +60,8 @@ class CacheLayoutTests(unittest.TestCase):
                                     (32, 0x41fc, 508), (32, 0x4102, 0),
                                     (32, 0x81ff, 64), (32, 0x8102, 68),
                                     (16, 0x8102, None), (32, 0xc142, 264),
-                                    (16, 0xc150, 256), (32, 0xc172, 256),
+                                    (16, 0xc150, 256), (16, 0xc151, 256),
+                                    (32, 0xc152, 256), (32, 0xc153, 256),
                                     (32, 0x4101, None), (16, 0xc158, None)]:
             with self.subTest(width=width, ir=hex(ir)):
                 self.assertEqual(load_address(ir, 64, regs, width), expected)

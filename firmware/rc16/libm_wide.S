@@ -8,10 +8,10 @@
 
 #ifdef __RISCC_NANO__
         .macro MATH_COMPARE_RETURN
-        LD      r5, [r7 + 2]
-        LD      r4, [r7 + 0]
-        ADDI    r7, 4
-        JMP     r6
+        LD      r5, [r6 + 2]
+        LD      r4, [r6 + 0]
+        ADDI    r6, 4
+        JMP     r7
         .endm
 #else
         .macro MATH_COMPARE_RETURN
@@ -28,9 +28,9 @@
         .type __riscc_math_compare,@function
 __riscc_math_compare:
 #ifdef __RISCC_NANO__
-        ADDI    r7, -4
-        ST      r4, [r7 + 0]
-        ST      r5, [r7 + 2]
+        ADDI    r6, -4
+        ST      r4, [r6 + 0]
+        ST      r5, [r6 + 2]
 #else
         MTS     s7, r4
         MTS     s4, r5

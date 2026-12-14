@@ -17,7 +17,8 @@ Profile model mirrors the three RTL builds:
     --iflush        enable IFLUSH (requires sys/full profile)
     --nano          nano ABI: no S-bank/sys profile/CMPI/JALL, JALR links to rd
 In min and sys, SRLI/SRAI shift by exactly 1 and FSL1/FSR1 are defined.
-SLLI and MUL are undefined outside Full; JALL is undefined only in Min.
+SLLI and MUL are undefined outside Full; JALL requires Sys or Full.
+JALZ links to r7 on Nano and S7 on all mainline profiles.
 
 Usage: riscc_sim.py image.bin [--min] [--full] [--mulhu] [--mdu] [--iflush]
                        [--nano]
@@ -324,7 +325,8 @@ class Sim:
             elif aaa == 6:
                 self.r[ddd] ^= imm8
             else:                                       # branch group
-                rel = sx8(((imm8 >> 1) | ((imm8 & 1) << 7)))
+                rotated = (imm8 >> 1) | ((imm8 & 1) << 7)
+                rel = sx8(rotated)
                 if ddd < 4:
                     t = [self.r[0] == 0, self.r[0] != 0,
                          bool(self.r[0] & 0x8000), not (self.r[0] & 0x8000)][ddd]
@@ -336,8 +338,12 @@ class Sim:
                     # parks at that address; the ISS can terminate instead.
                     if rel == -1:
                         self.halted = True
+                elif ddd == 7:                          # JALZ
+                    link = self.r if self.nano else self.s
+                    link[7] = pc_next << 1
+                    pc_next = rotated
                 else:
-                    raise Undefined("branch cc 101/110/111 reserved")
+                    raise Undefined("reserved branch condition")
         else:                                           # register format
             if f5 < 0x08:                               # ALU / MUL
                 a, b = self.r[aaa], self.r[bbb]
@@ -366,15 +372,10 @@ class Sim:
             elif f5 == 0x08:                            # LDX rd, [ra+rb]
                 addr = (self.r[aaa] + self.r[bbb]) & 0xFFFF
                 self.r[ddd] = self.load_word(addr)
-            elif f5 == 0x0A:                            # LDB rd, [ra]
-                if bbb == 0:
-                    self.r[ddd] = self.ldb(self.r[aaa], False)
-                else:
+            elif f5 == 0x0A:                            # LDB / LDBS
+                if bbb > 1 or (self.nano and bbb != 0):
                     raise Undefined("direct load sub-op reserved")
-            elif f5 == 0x0E:                            # LDBS rd, [ra]
-                if bbb != 0:
-                    raise Undefined("direct byte-load sub-op reserved")
-                self.r[ddd] = self.ldb(self.r[aaa], True)
+                self.r[ddd] = self.ldb(self.r[aaa], bbb == 1)
             elif f5 in (0x0C, 0x0D):                    # SRLI / SRAI
                 n = 1 if self.nano else ((bbb + 1) if self.shifts else 1)
                 v = self.r[aaa]

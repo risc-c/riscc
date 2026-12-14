@@ -13,6 +13,8 @@
  * obtains that low/high pair directly with MULHU.
  */
 
+#include "abi.inc"
+
 #ifdef __RISCC_NANO__
 #define MUL_RETURN NANO_RETURN
 #define MUL_ARG0 8
@@ -29,16 +31,16 @@
 
 #ifdef __RISCC_NANO__
         .macro NANO_SAVE
-        ST      r4, [r7 - 26]
+        ST      r4, [r6 - 26]
         .endm
 
         .macro NANO_RETURN
-        LD      r4, [r7 - 26]
-        JMP     r6
+        LD      r4, [r6 - 26]
+        JMP     r7
         .endm
 
         .macro NANO_RETURN64
-        LD      r0, [r7 - 24]
+        LD      r0, [r6 - 24]
         ST      r1, [r0 + 0]
         ST      r2, [r0 + 2]
         ST      r3, [r0 + 4]
@@ -100,11 +102,11 @@
         FUNCTION __muldi3
         /* i64 results use an sret pointer in r1; both inputs are on stack. */
 #ifdef __RISCC_NANO__
-        ST     r1, [r7 - 24]
-        LD     r1, [r7 + 0]
-        LD     r2, [r7 + 2]
-        LD     r3, [r7 + 4]
-        LD     r4, [r7 + 6]
+        ST     r1, [r6 - 24]
+        LD     r1, [r6 + 0]
+        LD     r2, [r6 + 2]
+        LD     r3, [r6 + 4]
+        LD     r4, [r6 + 6]
 #else
         MTS    s7, r1
         LD     r1, [r7 + 32]
@@ -113,85 +115,85 @@
         LD     r4, [r7 + 38]
 #endif
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
-        ST     r6, [r7 - 4]
+        ST     r5, [r6 - 2]
+        ST     r7, [r6 - 4]
 #endif
 
         LDI     r0, 0
-        ST     r0, [r7 - 6]            /* result, low to high */
-        ST     r0, [r7 - 8]
-        ST     r0, [r7 - 10]
-        ST     r0, [r7 - 12]
+        ST     r0, [SP - 6]            /* result, low to high */
+        ST     r0, [SP - 8]
+        ST     r0, [SP - 10]
+        ST     r0, [SP - 12]
 
-        LD     r5, [r7 + MUL_ARG0]
-        ST     r5, [r7 - 14]           /* multiplier, low to high */
+        LD     r5, [SP + MUL_ARG0]
+        ST     r5, [SP - 14]           /* multiplier, low to high */
         OR      r0, r0, r5
-        LD     r5, [r7 + MUL_ARG2]
-        ST     r5, [r7 - 16]
+        LD     r5, [SP + MUL_ARG2]
+        ST     r5, [SP - 16]
         OR      r0, r0, r5
-        LD     r5, [r7 + MUL_ARG4]
-        ST     r5, [r7 - 18]
+        LD     r5, [SP + MUL_ARG4]
+        ST     r5, [SP - 18]
         OR      r0, r0, r5
-        LD     r5, [r7 + MUL_ARG6]
-        ST     r5, [r7 - 20]
+        LD     r5, [SP + MUL_ARG6]
+        ST     r5, [SP - 20]
         OR      r0, r0, r5
         BEQZ    .Lmuldi_done
 
 .Lmuldi_loop:
-        LD     r0, [r7 - 14]
+        LD     r0, [SP - 14]
         ANDI    r0, 1
         BEQZ    .Lmuldi_no_add
 
-        LD     r5, [r7 - 6]
+        LD     r5, [SP - 6]
         MOV     r0, r5
         ADD     r5, r5, r1
-        SLTU    r6, r5, r0
-        ST     r5, [r7 - 6]
+        SLTU    TMP, r5, r0
+        ST     r5, [SP - 6]
 
-        LD     r5, [r7 - 8]
+        LD     r5, [SP - 8]
         MOV     r0, r5
-        ADD     r5, r5, r6
+        ADD     r5, r5, TMP
         SLTU    r0, r5, r0
 #ifdef __RISCC_NANO__
-        ST     r0, [r7 - 22]
+        ST     r0, [r6 - 22]
 #else
         MTS     s4, r0
 #endif
         MOV     r0, r5
         ADD     r5, r5, r2
-        SLTU    r6, r5, r0
+        SLTU    TMP, r5, r0
 #ifdef __RISCC_NANO__
-        LD     r0, [r7 - 22]
+        LD     r0, [r6 - 22]
 #else
         MFS     r0, s4
 #endif
-        OR      r6, r6, r0
-        ST     r5, [r7 - 8]
+        OR      TMP, TMP, r0
+        ST     r5, [SP - 8]
 
-        LD     r5, [r7 - 10]
+        LD     r5, [SP - 10]
         MOV     r0, r5
-        ADD     r5, r5, r6
+        ADD     r5, r5, TMP
         SLTU    r0, r5, r0
 #ifdef __RISCC_NANO__
-        ST     r0, [r7 - 22]
+        ST     r0, [r6 - 22]
 #else
         MTS     s4, r0
 #endif
         MOV     r0, r5
         ADD     r5, r5, r3
-        SLTU    r6, r5, r0
+        SLTU    TMP, r5, r0
 #ifdef __RISCC_NANO__
-        LD     r0, [r7 - 22]
+        LD     r0, [r6 - 22]
 #else
         MFS     r0, s4
 #endif
-        OR      r6, r6, r0
-        ST     r5, [r7 - 10]
+        OR      TMP, TMP, r0
+        ST     r5, [SP - 10]
 
-        LD     r5, [r7 - 12]
-        ADD     r5, r5, r6
+        LD     r5, [SP - 12]
+        ADD     r5, r5, TMP
         ADD     r5, r5, r4
-        ST     r5, [r7 - 12]
+        ST     r5, [SP - 12]
 
 .Lmuldi_no_add:
 #ifdef __RISCC_NANO__
@@ -219,10 +221,10 @@
 #endif
 
         /* Shift the saved multiplier right by one. */
-        LD     r5, [r7 - 14]
-        LD     r6, [r7 - 16]
+        LD     r5, [SP - 14]
+        LD     TMP, [SP - 16]
 #ifdef __RISCC_NANO__
-        MOV     r0, r6
+        MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
         BEQZ    .Lmuldi_shr0_done
@@ -232,12 +234,12 @@
 #else
         FSR1    r5, r6
 #endif
-        ST     r5, [r7 - 14]
+        ST     r5, [SP - 14]
 
-        LD     r5, [r7 - 16]
-        LD     r6, [r7 - 18]
+        LD     r5, [SP - 16]
+        LD     TMP, [SP - 18]
 #ifdef __RISCC_NANO__
-        MOV     r0, r6
+        MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
         BEQZ    .Lmuldi_shr1_done
@@ -247,12 +249,12 @@
 #else
         FSR1    r5, r6
 #endif
-        ST     r5, [r7 - 16]
+        ST     r5, [SP - 16]
 
-        LD     r5, [r7 - 18]
-        LD     r6, [r7 - 20]
+        LD     r5, [SP - 18]
+        LD     TMP, [SP - 20]
 #ifdef __RISCC_NANO__
-        MOV     r0, r6
+        MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
         BEQZ    .Lmuldi_shr2_done
@@ -262,29 +264,29 @@
 #else
         FSR1    r5, r6
 #endif
-        ST     r5, [r7 - 18]
+        ST     r5, [SP - 18]
 
-        LD     r5, [r7 - 20]
+        LD     r5, [SP - 20]
         SRLI    r5, r5, 1
-        ST     r5, [r7 - 20]
+        ST     r5, [SP - 20]
 
-        LD     r0, [r7 - 14]
-        LD     r5, [r7 - 16]
+        LD     r0, [SP - 14]
+        LD     r5, [SP - 16]
         OR      r0, r0, r5
-        LD     r5, [r7 - 18]
+        LD     r5, [SP - 18]
         OR      r0, r0, r5
-        LD     r5, [r7 - 20]
+        LD     r5, [SP - 20]
         OR      r0, r0, r5
         BNEZ    .Lmuldi_loop
 
 .Lmuldi_done:
-        LD     r1, [r7 - 6]
-        LD     r2, [r7 - 8]
-        LD     r3, [r7 - 10]
-        LD     r4, [r7 - 12]
+        LD     r1, [SP - 6]
+        LD     r2, [SP - 8]
+        LD     r3, [SP - 10]
+        LD     r4, [SP - 12]
 #ifdef __RISCC_NANO__
-        LD     r6, [r7 - 4]
-        LD     r5, [r7 - 2]
+        LD     r7, [r6 - 4]
+        LD     r5, [r6 - 2]
         NANO_RETURN64
 #else
         ABI_RETURN64
@@ -316,8 +318,8 @@
 #ifdef __RISCC_FULL__
         FUNCTION __mulsi3
 #ifdef __RISCC_NANO__
-        LD      r3, [r7 + 0]
-        LD      r4, [r7 + 2]
+        LD      r3, [r6 + 0]
+        LD      r4, [r6 + 2]
 #else
         LD      r3, [r7 + 32]
         LD      r4, [r7 + 34]
@@ -388,18 +390,18 @@
 #else
         FUNCTION __mulsi3
 #ifdef __RISCC_NANO__
-        LD      r3, [r7 + 0]
-        LD      r4, [r7 + 2]
+        LD      r3, [r6 + 0]
+        LD      r4, [r6 + 2]
 #else
         LD      r3, [r7 + 32]
         LD      r4, [r7 + 34]
 #endif
 #ifdef __RISCC_NANO__
-        ST     r5, [r7 - 2]
-        ST     r6, [r7 - 4]
+        ST     r5, [r6 - 2]
+        ST     r7, [r6 - 4]
 #endif
         LDI     r5, 0                   /* result low */
-        LDI     r6, 0                   /* result high */
+        LDI     TMP, 0                   /* result high */
         OR      r0, r3, r4
         BEQZ    .Lmulsi_done
 
@@ -410,8 +412,8 @@
         MOV     r0, r5
         ADD     r5, r5, r1
         SLTU    r0, r5, r0
-        ADD     r6, r6, r2
-        ADD     r6, r6, r0
+        ADD     TMP, TMP, r2
+        ADD     TMP, TMP, r0
 
 .Lmulsi_no_add:
 #ifdef __RISCC_NANO__
@@ -441,10 +443,10 @@
 
 .Lmulsi_done:
         MOV     r1, r5
-        MOV     r2, r6
+        MOV     r2, TMP
 #ifdef __RISCC_NANO__
-        LD     r6, [r7 - 4]
-        LD     r5, [r7 - 2]
+        LD     r7, [r6 - 4]
+        LD     r5, [r6 - 2]
 #endif
         MUL_RETURN
         .size __mulsi3, . - __mulsi3

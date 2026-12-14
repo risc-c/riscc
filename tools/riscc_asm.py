@@ -14,7 +14,9 @@ with ``-D NAME`` on the command line, or select an ISA profile with
 selection defines its corresponding ``RISCC_*`` symbol; Full also defines
 ``RISCC_SYS``.  Pass ``--mdu`` with the Full profile to define the MDU
 capability symbols.  Pass ``--iflush`` with the Sys or Full profile to enable
-the optional IFLUSH instruction and define ``RISCC_IFLUSH``.
+the optional IFLUSH instruction and define ``RISCC_IFLUSH``. All profiles
+support ``JALZ`` with an even absolute byte target in 0..0x1fe. ``--rc32``
+enables RC32 typed halfword accesses only, not a full RC32 assembler.
 """
 import argparse
 import ast
@@ -66,15 +68,18 @@ R_FUNC = {
     # S-capable A read port and ordinary ALU adder.
     "ADDS": 0x18,
     "LDX": 0x08,
-    "LDB": 0x0A,
-    "STB": 0x0B,
     "SRLI": 0x0C,
     "SRAI": 0x0D,
-    "LDBS": 0x0E,
     "SLLI": 0x0F,
     "FSL1": 0x11,
     "FSR1": 0x11,
     "SYS": 0x1F,
+}
+
+# Direct memory: (0101S, wwE), with E selecting signed extension on loads.
+TYPED_MEM = {
+    "LDB": (0x0A, 0), "LDBS": (0x0A, 1), "STB": (0x0B, 0),
+    "LDH": (0x0A, 2), "LDHS": (0x0A, 3), "STH": (0x0B, 2),
 }
 
 # RET/RETI, IFLUSH, and CLI/STI share bbb=000.  ccc occupies ddd: bit 1
@@ -465,7 +470,8 @@ def enc_long(rd: int, imm16: int) -> bytes:
 
 
 def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
-                iflush: bool = False, adds: bool = False) -> bytes:
+                iflush: bool = False, adds: bool = False, *,
+                nano: bool = False, rc32: bool = False) -> bytes:
     op = op.upper()
     if op in ("JALL", "JMPL"):
         op = MNEMONIC_ALIASES[op]
@@ -527,6 +533,14 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
             enc_u8(value & 0xFF, f"{op} imm8")
         return encode_word(enc_i(rd, I_OP[op], imm))
 
+    if op == "JALZ":
+        n_ops(1, "JALZ target")
+        target = eval_expr(operands[0], labels)
+        if target & 1 or not 0 <= target <= 0x1FE:
+            raise AsmError("JALZ target must be an even byte address in 0..0x1fe")
+        # Same rotation as a branch, but an unsigned absolute halfword index.
+        return encode_word(enc_branch(7, target >> 1))
+
     if op in BR_CC:
         n_ops(1, f"{op} target")
         target = eval_expr(operands[0], labels)
@@ -584,21 +598,18 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
             raise AsmError("LDX requires [ra+rb]")
         return encode_word(enc_r(rd, reg(mem[0]), R_FUNC[op], reg(mem[1])))
 
-    if op in ("LDB", "LDBS"):
+    if op in TYPED_MEM:
+        func, selector = TYPED_MEM[op]
+        if nano and selector:
+            raise AsmError(f"{op} is unavailable in the nano profile")
+        if selector & 2 and not rc32:
+            raise AsmError(f"{op} requires --rc32")
         n_ops(2, f"{op} rd, [ra]")
         rd = reg(operands[0])
         mem = parse_mem(operands[1])
         if len(mem) != 1:
             raise AsmError(f"{op} requires [ra]")
-        return encode_word(enc_r(rd, reg(mem[0]), R_FUNC[op], 0))
-
-    if op == "STB":
-        n_ops(2, f"{op} rd, [ra]")
-        rd = reg(operands[0])
-        mem = parse_mem(operands[1])
-        if len(mem) != 1:
-            raise AsmError(f"{op} requires [ra]")
-        return encode_word(enc_r(rd, reg(mem[0]), R_FUNC["STB"], 0))
+        return encode_word(enc_r(rd, reg(mem[0]), func, selector))
 
     if op in ("JALR", "JMP"):
         # JALR Sd, ra: S[ddd] = pc_next unless ddd == S0, pc = ra.
@@ -649,14 +660,16 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
 
 
 def emit_item(item: Item, labels: Dict[str, int], bases: Dict[str, int],
-              iflush: bool = False, adds: bool = False) -> bytes:
+              iflush: bool = False, adds: bool = False, *,
+              nano: bool = False, rc32: bool = False) -> bytes:
     pc = bases[item.section] + item.offset
     if item.kind == "INSN":
         if pc & 1:
             raise AsmError(
                 f"line {item.lineno}: instruction address not 2-byte-aligned")
         try:
-            return encode_insn(item.op, item.operands, labels, pc, iflush, adds)
+            return encode_insn(item.op, item.operands, labels, pc, iflush, adds,
+                               nano=nano, rc32=rc32)
         except AsmError as exc:
             raise AsmError(f"line {item.lineno}: {exc}") from exc
     if item.kind == "BYTE":
@@ -680,9 +693,15 @@ def emit_item(item: Item, labels: Dict[str, int], bases: Dict[str, int],
 
 
 def assemble(lines: List[str], defines: set[str] | None = None,
-             iflush: bool = False, adds: bool = False) -> bytes:
-    active_defines = defines or set()
-    if adds and "RISCC_NANO" in active_defines:
+             iflush: bool = False, adds: bool = False, *, rc32: bool = False) -> bytes:
+    active_defines = set(defines or ())
+    nano = "RISCC_NANO" in active_defines
+
+    if rc32:
+        if nano:
+            raise AsmError("--rc32 is unavailable in the nano profile")
+        active_defines.add("RISCC_RC32")
+    if adds and nano:
         raise AsmError("--adds is unavailable in the nano profile")
     if iflush and not ({"RISCC_SYS", "RISCC_FULL"} & active_defines):
         raise AsmError("--iflush requires the sys or full profile")
@@ -697,7 +716,7 @@ def assemble(lines: List[str], defines: set[str] | None = None,
 
     blobs = {name: bytearray(sizes[name]) for name in SECTION_ORDER}
     for item in items:
-        data = emit_item(item, labels, bases, iflush, adds)
+        data = emit_item(item, labels, bases, iflush, adds, nano=nano, rc32=rc32)
         if len(data) != item.size:
             raise AsmError(
                 f"line {item.lineno}: internal size mismatch for {item.op}: "
@@ -727,6 +746,9 @@ def main() -> int:
                         help="define MDU capability symbols (requires --profile full)")
     parser.add_argument("--iflush", action="store_true",
                         help="enable IFLUSH (requires --profile sys or full)")
+
+    parser.add_argument("--rc32", action="store_true",
+                        help="enable RC32 typed halfword accesses only")
     parser.add_argument("--adds", action="store_true",
                         help="enable ADDS rd, Sa, rb (requires a non-Nano profile)")
     parser.add_argument("input")
@@ -754,7 +776,7 @@ def main() -> int:
             defines.add("RISCC_ADDS")
         with open(args.input, "r", encoding="utf-8") as src:
             image = assemble(src.readlines(), defines, iflush=args.iflush,
-                             adds=args.adds)
+                             adds=args.adds, rc32=args.rc32)
         with open(args.output, "wb") as out:
             out.write(image)
     except (OSError, AsmError, SyntaxError) as exc:

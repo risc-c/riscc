@@ -3,6 +3,7 @@ FIRMWARE_RULES := Makefile mk/firmware.mk
 # Keep library variants separate so changing optimization cannot reuse stale
 # archives. The default retains the established compact-runtime paths.
 RISCC_TARGET_FEATURES ?=
+RISCC_FEATURE_FLAGS := $(addprefix -m,$(RISCC_TARGET_FEATURES))
 RISCC_FEATURE_EMPTY :=
 RISCC_FEATURE_SPACE := $(RISCC_FEATURE_EMPTY) $(RISCC_FEATURE_EMPTY)
 # Sort feature names before incorporating them into an archive directory.  The
@@ -61,7 +62,8 @@ ifeq ($(RISCC_XLEN),32)
 RISCC_LINKER_SCRIPT := firmware/rc32/unified.ld
 endif
 RISCC_TARGET_FLAGS ?= --target=riscc-none-elf -mcpu=$(PROFILE) \
-	$(RISCC_XLEN_FLAGS) $(addprefix -m,$(RISCC_TARGET_FEATURES))
+	$(RISCC_XLEN_FLAGS) $(RISCC_FEATURE_FLAGS)
+# The ISS decodes JALZ without a command-line switch.
 SIM_PROFILE_FLAGS := $(SIM_FLAGS_$(PROFILE)) \
 	$(RISCC_SIM_XLEN_FLAGS) \
 	$(patsubst mdu,--mdu,$(filter mdu,$(RISCC_TARGET_FEATURES))) \

@@ -126,6 +126,9 @@ def main() -> int:
                         operands = [f"r{rd}", str(imm)]
                         emit(f"{op.lower()} {', '.join(operands)}", op, operands)
 
+            for target in range(0, 0x200, 2):
+                emit(f"jalz {target}", "JALZ", [str(target)])
+
             # All five branch opcodes and all signed 8-bit word displacements.
             # Local labels make MC resolve the fixups rather than leaving relocs.
             branch_id = 0

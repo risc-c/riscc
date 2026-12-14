@@ -6,22 +6,26 @@
         .type feature_check_callee_saved,@function
         .extern feature_abi_pressure
 feature_check_callee_saved:
+#ifdef __RISCC_NANO__
+        MOV     r0, r6
+#else
         MOV     r0, r7
+#endif
         ANDI    r0, 1
         BNEZ    .Lstack_unaligned
 #ifdef __RISCC_NANO__
-        // Nano preserves r4 and r5. Save our incoming r6 return address
+        // Nano preserves r4 and r5. Save our incoming r7 return address
         // because the nested call is allowed to clobber it.
-        ADDI    r7, -6
-        ST     r4, [r7+0]
-        ST     r5, [r7+2]
-        ST     r6, [r7+4]
+        ADDI    r6, -6
+        ST     r4, [r6+0]
+        ST     r5, [r6+2]
+        ST     r7, [r6+4]
 
         LDI16   r4, 0x0f0f
         LDI16   r5, 0x55aa
         LDI     r1, 7
         LDI16   r0, feature_abi_pressure
-        JALR    r6, r0
+        JALR    r7, r0
 
         LDI16   r0, 0x0f0f
         SUB     r0, r4, r0
@@ -40,15 +44,15 @@ feature_check_callee_saved:
         LDI     r1, 2
 
 .Lrestore_nano:
-        LD     r4, [r7+0]
-        LD     r5, [r7+2]
-        LD     r2, [r7+4]
-        ADDI    r7, 6
+        LD     r4, [r6+0]
+        LD     r5, [r6+2]
+        LD     r2, [r6+4]
+        ADDI    r6, 6
         JMP     r2
 
 .Lstack_unaligned:
         LDI     r1, 3
-        JMP     r6
+        JMP     r7
 #else
         ADDI    r7, -12
         ST     r4, [r7+0]

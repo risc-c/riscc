@@ -2,8 +2,10 @@
  * RC16 in-place arbitrary-precision helpers used in libm inner loops.
  */
 
+#include "abi.inc"
+
 #ifdef __RISCC_NANO__
-#define MATH_RETURN JMP r6
+#define MATH_RETURN JMP r7
 #else
 #define MATH_RETURN RET S3
 #endif
@@ -53,9 +55,9 @@
 
         FUNCTION __riscc_math_subtract
 #ifdef __RISCC_NANO__
-        ST     r4, [r7 - 6]
-        ST     r5, [r7 - 2]
-        ST     r6, [r7 - 4]
+        ST     r4, [r6 - 6]
+        ST     r5, [r6 - 2]
+        ST     r7, [r6 - 4]
 #else
         MTS     s2, r4
         MFS     r0, s5
@@ -68,11 +70,11 @@
         BEQZ    .Lmath_subtract_done
 .Lmath_subtract_loop:
         LD     r5, [r1 + 0]
-        LD     r6, [r2 + 0]
+        LD     TMP, [r2 + 0]
         SUB     r0, r5, r4
         SLTU    r4, r5, r4
-        SUB     r5, r0, r6
-        SLTU    r0, r0, r6
+        SUB     r5, r0, TMP
+        SLTU    r0, r0, TMP
         OR      r4, r4, r0
         ST     r5, [r1 + 0]
         ADDI    r1, 2
@@ -82,9 +84,9 @@
         BNEZ    .Lmath_subtract_loop
 .Lmath_subtract_done:
 #ifdef __RISCC_NANO__
-        LD     r6, [r7 - 4]
-        LD     r5, [r7 - 2]
-        LD     r4, [r7 - 6]
+        LD     r7, [r6 - 4]
+        LD     r5, [r6 - 2]
+        LD     r4, [r6 - 6]
 #else
         MFS     r6, s5
         MFS     r5, s4

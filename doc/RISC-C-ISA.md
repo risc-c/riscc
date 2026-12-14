@@ -10,25 +10,19 @@ The RISC-C specification and reference implementations are released under
 the ISC License and may be used, copied, modified, and distributed for any
 purpose, with or without fee.
 
-Version: `v0.22.0`.
+Version: `v0.23.0`.
 
 Author: Arto Vuori <avuori@iki.fi>
 
 ## 1. RC16 Base Integer Instruction Set
 
-This chapter describes the compact RC16 base integer ISA. RC16 has `XLEN = 16`.
-The `min` profile defines the base instruction set; section 9 summarizes the
-profile differences.
+RC16 has `XLEN = 16`. The `min` profile defines the base instruction set;
+`sys` and `full` add instructions as listed in [section 9](#9-profiles).
+The [appendices](#appendices) cover variants and extensions.
+[Appendix K](#appendix-k-complete-instruction-encoding-table) lists all encodings.
 
-Most base instructions use one 16-bit instruction halfword. Some profiles and
-extensions define two-halfword instructions. Architectural addresses are byte
-addresses; instructions are two-byte aligned. Unless a rule names a narrower
-access or field explicitly, an
-operation on a register, an S-register, or a data word is `XLEN` bits wide.
-
-The mainline ISA provides the ordered `min`, `sys`, and `full` profiles.
-Appendix A defines the Nano variant, and Appendix C defines the optional RC32
-width extension.
+Unless specified otherwise, registers, addresses and native data words are
+XLEN bits wide. Instructions are aligned to two bytes.
 
 ### 1.1 Architectural State
 
@@ -37,37 +31,22 @@ width extension.
 | `r0..r7` | XLEN | general-purpose registers |
 | `S0..S7` | XLEN | S registers |
 | `pc` | XLEN | byte-addressed program counter |
-| `IE` | 1 | interrupt-enable bit (`sys` profile) |
+| `IE` | 1 | interrupt-enable bit (`sys` and `full`) |
 
-There are no arithmetic condition codes and no architectural zero register.
-All `r`- and S-register writes retain their low XLEN bits. Program-counter
-updates retain their low XLEN bits.
+There are no arithmetic condition codes or architectural zero register.
+`r0` is ordinary storage. Compact conditional branches test it, and `CMPI`
+writes its result there.
 
-`r0` has no special storage behavior. All short conditional branches test
-`r0`, and `CMPI` always writes its result to `r0`.
+`MFS` and `MTS` access all eight S registers. `JALR` and `JALL` write their
+link to an S register unless the destination is `S0`, which suppresses the
+write. In `sys` and `full`, interrupt entry overwrites `S0` with the return
+address (EPC). These special uses do not restrict ordinary `MFS` or `MTS`.
 
-`MFS` and `MTS` read and write `S0..S7` as XLEN-bit storage. `JALR` uses an
-S-register destination for its link, and `RET` uses an S-register operand for
-its return address. The `sys` profile additionally provides `RETI`, `CLI`,
-and `STI`. Only `S0` has special
-architectural treatment:
+Reset sets `pc` to a platform-defined address and clears `IE` where present.
+General and S registers have unspecified reset values. Register and `pc`
+writes retain the low XLEN bits.
 
-- In `JALR`, destination `S0` suppresses the link write.
-- In the `sys` profile, `S0` is `EPC`, the interrupt return program
-  counter.
-
-Except for the roles of `S0` defined above, S-register use is unrestricted.
-Interrupt entry overwrites `S0`.
-
-`IE` is initialized to zero by reset. Reset `pc` is platform-defined;
-general-register and S-register values are unspecified following reset.
-
-Unless an instruction explicitly assigns `pc`, execution continues at
-`pc_next`.
-
-The PC, links, function pointers, object pointers, S-register values, and
-general-register values are all XLEN bits wide. Every architectural address in
-one of these objects uses the same byte-addressed representation.
+Unless an instruction changes `pc`, execution continues at the following instruction.
 
 All named source operands and effective-address operands are read from the
 architectural state before an instruction writes any architectural
@@ -76,9 +55,8 @@ source register.
 
 ### 1.2 Instruction Length and Major Opcodes
 
-Most base instructions occupy one 16-bit halfword. Some profiles and extensions
-define instructions that occupy two halfwords. The two most-significant bits of
-the first halfword select one of four major opcode spaces:
+Compact instructions occupy one 16-bit halfword; long instructions occupy two.
+The two most-significant bits of the first halfword select the format:
 
 | bits `[15:14]` | format bits `[15:0]` | instruction class |
 |---|---|---|
@@ -92,13 +70,8 @@ When present, the named fields retain their positions across formats: `ddd`,
 `iiiiiiii` encodes an immediate value. An instruction may give a field a
 different meaning.
 
-Every instruction is naturally aligned to two bytes.
-
-Bits are numbered from least significant to most significant: bit 0 is the
-least-significant bit of a byte or data word, and bit 15 is the
-most-significant bit of a 16-bit instruction or instruction-memory halfword.
-Instruction-format diagrams show the most-significant bit at the left. Byte
-order does not change bit numbering within a byte.
+Bit 0 is the least-significant bit. Instruction diagrams show bit 15 of
+each halfword on the left.
 
 Unless explicitly defined otherwise, unused instruction fields must be zero.
 Encodings with nonzero unused fields, reserved encodings, instructions absent
@@ -112,7 +85,7 @@ are undefined.
 | `R[x]`, `S[x]` | general register or S-register `x` |
 | `MXLEN[a]` | XLEN-bit native word at byte address `a` |
 | `M32[a]`, `M16[a]`, `M8[a]` | 32-bit word, 16-bit halfword, or 8-bit byte at byte address `a` |
-| `pc_next` | byte address immediately following the current instruction |
+| `pc_next` | Byte address of the following instruction: `pc + 2` for compact instructions, `pc + 4` for long instructions. |
 | `x ← y` | write value `y` to architectural state `x` |
 | `x = y` | define temporary value `x` as `y` |
 | `sxN(x)`, `zxN(x)` | sign-extend or zero-extend the N-bit value `x` to XLEN bits |
@@ -129,23 +102,41 @@ logical shift by `n >= XLEN` produces zero and an arithmetic right shift by
 
 Arithmetic register results wrap modulo `2^XLEN`.
 
+### 1.4 Canonical Instruction Forms
+
+Assemblers and compilers should emit these forms so hardware can recognize
+one encoding for each operation. Other equivalent instruction sequences
+remain valid.
+
+| operation | canonical form |
+|---|---|
+| `MOV rd, ra` | `OR rd, ra, ra` |
+| Copy S to R | `MFS rd, Sa` |
+| Copy R to S | `MTS Sd, ra` |
+| `NOP` | `OR r0, r0, r0` |
+| `HALT` | `JMP8 .` (branch to itself, `rel8 = -1`) |
+
+`HALT` is a loop, not a separate processor state. Hardware may suspend
+fetching while in the loop, but interrupt and reset behavior must be unchanged.
+
+Hardware may fuse adjacent instructions provided it preserves their
+architectural effects, including operand overlap, interrupt handling and
+independent entry at the second instruction.
+
 ## 2. Address Spaces and Memory Access
 
-RISC-C has one architectural byte address space for instructions and data.
-The PC, control-flow targets, links, function pointers, object pointers, and
-all load/store effective addresses use the same representation. RC16 has a
-64 KiB architectural address space and RC32 has a 4 GiB architectural address
-space.
+RC16 uses one 64 KiB byte address space for instructions and data. The PC,
+control-flow targets, links, pointers and effective addresses all use the
+same representation.
 
 Memory is little-endian. Effective addresses and PC-relative address
 calculations use XLEN-bit addition and wrap modulo `2^XLEN`. Instruction fetch
 reads `M16[pc]`; an instruction target must be two-byte aligned.
 
 Whether a region is executable, readable, or writable is platform-defined.
-When stores modify executable memory, software must make them visible using
-platform-defined ordering, then invalidate instruction-side caches with
-the optional `iflush` extension where supported. Otherwise, cache maintenance
-is platform-defined.
+Before executing modified code, software must make the writes visible to
+instruction fetch and perform any required instruction-cache maintenance.
+The platform defines the ordering and maintenance procedures.
 
 ### 2.1 Memory Ordering and Atomicity
 
@@ -154,25 +145,21 @@ For each core, ordinary memory accesses are observed in program order.
 A byte access is an indivisible 8-bit access. An aligned halfword access is an
 indivisible 16-bit access, and an aligned data-word access is an indivisible
 XLEN-bit access. No agent may observe only part of an indivisible access.
+If a narrower bus splits an access into multiple transfers, the platform
+must preserve this guarantee for ordinary memory shared with other agents.
 
 Visibility and ordering between a core and other cores, devices, or DMA engines
-are platform-defined. Beyond local instruction-cache invalidation with `IFLUSH`,
-the base ISA does not define cache coherence, general memory fences,
-atomic read-modify-write operations, or memory-mapped device ordering and side
-effects. A platform or extension may define them.
+are platform-defined, as are the ordering and side effects of memory-mapped
+I/O. The base ISA does not define cache coherence, general memory fences or
+atomic read-modify-write operations.
 
 ### 2.2 Alignment
 
-`LD`, `ST`, and `LDX` require a two-byte-aligned effective address in RC16 and
-a four-byte-aligned effective address in RC32. RC32 `LDPC` has the same
-four-byte alignment requirement. The effective address, rather than an
-individual base or displacement, determines alignment. Unaligned accesses are
-undefined. Byte accesses have no alignment requirement.
+Alignment applies to the effective address, not to the base or displacement
+separately. Byte accesses have no alignment requirement. Halfwords and RC16
+native words require two-byte alignment. Unaligned accesses are undefined.
 
 ## 3. Load and Store Instructions
-
-This section defines the load and store encodings. Section 2 defines the
-unified address space, ordering, and alignment requirements.
 
 ### 3.1 Native-Width Data-Word Accesses
 
@@ -196,8 +183,7 @@ For `LD`, `ddd` selects `rd`; for `ST`, it selects `rs`.
 | `0` | `LD rd, [ra+simm]` | `R[d] ← MXLEN[R[a] + simm]` |
 | `1` | `ST rs, [ra+simm]` | `MXLEN[R[a] + simm] ← R[s]` |
 
-The omitted displacement is zero. `LD` and `ST` must meet the data-word
-alignment requirement in section 2.2.
+An omitted displacement is zero.
 
 An indexed native-width load uses the register format:
 
@@ -209,44 +195,26 @@ An indexed native-width load uses the register format:
 |:---:|---|---|
 | `01000` | `LDX rd, [ra+rb]` | `R[d] ← MXLEN[R[a] + R[b]]` |
 
-Here `ddd`, `aaa`, and `bbb` select `rd`, `ra`, and `rb`. `LDX` has the same
-data-word alignment requirement as `LD` and `ST`. There is no indexed
-native-width store: a store uses the immediate-offset form above.
+There is no indexed native-width store.
 
 ### 3.2 Direct Typed Access Encoding
 
-Direct typed accesses use the register format:
-
 ```text
-11 ddd aaa fffff bbb
+11 ddd aaa 0101S wwE
 ```
 
 `ddd` selects the load destination `rd` or store source `rs`; `aaa` selects
-the address register `ra`. In this format, `bbb` is an access-width selector,
-not a register. RC16 defines `bbb=000` for bytes. RC32 additionally defines
-`bbb=010` for halfwords; other selectors are reserved for wider extensions.
-
-The function field selects the operation class:
-
-| `fffff` | operation class |
-|:---:|---|
-| `01010` | direct zero-extending load |
-| `01011` | direct store |
-| `01110` | direct sign-extending load |
+the address register `ra`. `S=0` selects a load and `S=1` a store. Loads
+zero-extend when `E=0` and sign-extend when `E=1`. Stores with `E=1` are
+reserved. RC16 defines `ww=00` for bytes; all other widths are reserved.
 
 ### 3.3 RC16 Typed Data-Byte Accesses
 
-RC16 direct typed accesses are byte accesses and use `bbb=000`:
-
-| `fffff` | `bbb` | instruction | operation |
+| `fffff` | `wwE` | instruction | operation |
 |:---:|:---:|---|---|
 | `01010` | `000` | `LDB rd, [ra]` | `R[d] ← zx8(M8[R[a]])` |
+| `01010` | `001` | `LDBS rd, [ra]` | `R[d] ← sx8(M8[R[a]])` |
 | `01011` | `000` | `STB rs, [ra]` | `M8[R[a]] ← R[s][7:0]` |
-| `01110` | `000` | `LDBS rd, [ra]` | `R[d] ← sx8(M8[R[a]])` |
-
-`LDB` and `LDBS` zero- and sign-extend the addressed byte to XLEN bits.
-`STB` writes the low byte of its source register. Byte memory accesses
-have no alignment requirement.
 
 ## 4. Immediate and Branch Instructions
 
@@ -273,17 +241,8 @@ implicitly `r0`.
 | `110` | `XORI rd, imm8` | `R[d] ← R[d] ^ zx8(imm8)` |
 | `111` | branch group | specified below |
 
-`LDI` writes the zero-extended 8-bit immediate to `rd`.
-
-`LUI` writes the immediate into bits `[15:8]` and clears bits `[7:0]`.
-
-`ADDI` adds a sign-extended immediate to the old value of `rd`.
-
-`CMPI` subtracts its sign-extended immediate from `rs` and writes the result
-to `r0`; it does not modify `rs`.
-
-`ANDI`, `ORI`, and `XORI` perform bitwise AND, OR, and XOR, respectively,
-between `rd` and a zero-extended immediate, then write the result to `rd`.
+When `rs` is `r0`, `CMPI` subtracts from the old value of `r0` and
+writes the result back to `r0`.
 
 ### 4.2 Branch Group
 
@@ -312,23 +271,11 @@ two bytes.
 | `010` | `BLTZ rel8` | branch if `R[0][XLEN-1] == 1` |
 | `011` | `BGEZ rel8` | branch if `R[0][XLEN-1] == 0` |
 | `100` | `JMP8 rel8` | unconditional branch |
-| `101..111` | reserved | undefined |
+| `101..110` | reserved | undefined |
+| `111` | `JALZ addr8` | absolute call, link in `S7` (`r7` on Nano); see Appendix H |
 
-`BEQZ` branches when `r0` is zero. Otherwise, execution continues at
-`pc_next`.
-
-`BNEZ` branches when `r0` is nonzero. Otherwise, execution continues at
-`pc_next`.
-
-`BLTZ` branches when the sign bit of `r0` is one. Otherwise, execution
-continues at `pc_next`.
-
-`BGEZ` branches when the sign bit of `r0` is zero. Otherwise, execution
-continues at `pc_next`.
-
-`JMP8` always transfers control to `pc_target`.
-
-For a taken branch, `pc ← pc_target`; otherwise `pc ← pc_next`.
+For a taken relative branch, `pc ← pc_target`; otherwise `pc ← pc_next`.
+`JALZ` uses an absolute target instead.
 
 ## 5. Register-Format Instructions
 
@@ -352,47 +299,20 @@ Unless specified otherwise, `ddd`, `aaa`, and `bbb` select `rd`, `ra`, and
 | `00110` | `XOR rd, ra, rb` | `R[d] ← R[a] ^ R[b]` |
 | `00111` | `MUL rd, ra, rb` | `R[d] ← (R[a] * R[b])[XLEN-1:0]` |
 | `01000` | indexed native-width load | section 3.1 |
-| `01010` | direct zero-extending load | section 3.2 |
-| `01011` | direct store | section 3.2 |
+| `01010` | direct typed load | section 3.2 |
+| `01011` | direct typed store | section 3.2 |
 | `01100` | `SRLI rd, ra, imm` | `R[d] ← R[a] >> (bbb + 1)` |
 | `01101` | `SRAI rd, ra, imm` | `R[d] ← signedXLEN(R[a]) >>> (bbb + 1)` |
-| `01110` | direct sign-extending load | section 3.2 |
+
 | `01111` | `SLLI rd, ra, imm` | `R[d] ← R[a] << (bbb + 1)` |
-| `10000` | `DIVU rr, rq, rb` | paired unsigned divide/remainder; Appendix B |
 | `10001` | two-operand group | section 5.1 |
-| `10100` | `MULHU rl, rh, rb` | paired unsigned product; Appendix B |
-| `11000` | `ADDS rd, Sa, rb` | mixed-bank add; Appendix F |
 | `11111` | control and S-register group | section 6 |
 
 All unlisted `fffff` values are reserved and undefined. The load and store
 encodings in this table are specified in section 3.
 
-`ADD` adds the two source registers and writes the low XLEN bits of the result
-to `rd`.
-
-`ADDS rd, Sa, rb` is the optional S-bank add in Appendix F. It adds one
-S-register and one ordinary register and writes the low XLEN bits to `rd`.
-The S source occupies the `aaa` encoding field and the ordinary source
-occupies `bbb`.
-
-`SUB` subtracts `rb` from `ra` and writes the low XLEN bits of the result to
-`rd`.
-
-`SLT` and `SLTU` perform signed and unsigned less-than comparisons,
-respectively. Each writes one to `rd` when `ra` is less than `rb`; otherwise
-it writes zero.
-
-`AND`, `OR`, and `XOR` perform the corresponding bitwise operation on `ra`
-and `rb`, then write the result to `rd`.
-
-`SLLI` and `SRLI` shift `ra` left and right, respectively, inserting zeros
-into the vacated bits. Their shift count is `bbb+1`.
-
-`SRAI` shifts `ra` right and copies the original sign bit into vacated high
-bits. Its shift count is `bbb+1`.
-
-`MUL` writes the low XLEN bits of the product of `ra` and `rb` to `rd`. This
-low XLEN-bit portion is the same for signed and unsigned multiplication.
+The low XLEN bits of a product are the same for signed and unsigned
+multiplication.
 
 `SLLI`, `SRLI`, and `SRAI` encode shift counts from 1 through 8. In the
 `min` and `sys` profiles, `SRLI` and `SRAI` always shift by one and their
@@ -408,23 +328,17 @@ The compact two-operand format is:
 ```
 
 `ddd` selects the read/write register `rd`, `aaa` selects the source register
-`ra`, and `ooo = { A, V, R }` selects the operation. `A` selects arithmetic
-shifting, `V` selects a variable shift rather than a funnel shift, and `R`
-selects right rather than left:
+`ra`, and `ooo` selects the operation:
 
 | `ooo` | instruction | operation |
 |:---:|---|---|
 | `000` | `FSL1 rd, ra` | `R[d] ← (R[d] << 1) \| R[a][XLEN-1]` |
 | `001` | `FSR1 rd, ra` | `R[d] ← (R[d] >> 1) \| (R[a][0] << (XLEN-1))` |
-| `010` | `SLL rd, ra` | variable logical-left shift; Appendix E |
-| `011` | `SRL rd, ra` | variable logical-right shift; Appendix E |
-| `100..110` | reserved | undefined |
-| `111` | `SRA rd, ra` | variable arithmetic-right shift; Appendix E |
+| `010..111` | reserved | undefined |
 
 `FSL1` and `FSR1` shift `rd` by one bit and insert one endpoint bit from `ra`.
 Both operands are read before `rd` is written, including when `rd` and `ra`
-name the same register. The `SLL`, `SRL`, and `SRA` encodings are defined only
-when the optional extension in Appendix E is implemented.
+name the same register.
 
 ## 6. Control Transfer and S-Register Instructions
 
@@ -443,16 +357,10 @@ control-selector values are defined:
 | `000` | `101` | `RETI Sa` | `IE ← 1`; `pc ← S[a]` |
 | `000` | `010` | `CLI` | `IE ← 0` |
 | `000` | `111` | `STI` | `IE ← 1` |
-| `000` | `011` | `IFLUSH` (optional extension) | invalidate local instruction cache and BTB |
 
-For RET/RETI and CLI/STI, `ddd[1]` selects a return (`0`) or a direct `IE`
-operation (`1`), and `ddd[2] = ddd[0]` supplies the zero/one value. The
-return/value-zero combination preserves `IE`; the other three combinations
-write the selected value.
 
 All other `ddd` values in the `bbb = 000` row are reserved and undefined.
-`aaa` selects `Sa` for `RET` and `RETI`; `CLI`, `STI`, and `IFLUSH` require
-`aaa = 0`.
+`aaa` selects `Sa` for `RET` and `RETI`; `CLI` and `STI` require `aaa = 0`.
 
 The remaining `bbb` values have the following definitions:
 
@@ -463,31 +371,10 @@ The remaining `bbb` values have the following definitions:
 | `011` | `MTS Sd, ra` | `S[d] ← R[a]` |
 | `100..111` | reserved | undefined |
 
-`RET` transfers control through its S-register operand. It does not change
-`IE`.
+`RET S0` preserves `IE`; `RETI S0` enables interrupts on return.
 
-`RETI` transfers control through its S-register operand and sets `IE` to one.
-Consequently, `RET S0` preserves `IE`, while `RETI S0` sets it.
 
-`CLI` clears `IE`.
-
-`STI` sets `IE` to one.
-
-`IFLUSH` is an optional extension for RC16/RC32 Sys/Full cores with
-instruction caches or cached control-transfer targets. It invalidates that
-core's instruction cache and cached targets, including the BTB. Registers and
-`IE` are unchanged. It is not a data-memory fence; already-prefetched
-instructions need not be discarded. The encoding is reserved when the
-extension is absent.
-
-`JALR` transfers control to the byte address in `ra` and, unless `Sd` is `S0`,
-writes the byte address of the following instruction to `Sd`. Thus,
-`JALR S0, ra` is a register-indirect jump without a link write; assemblers
-accept its conventional spelling, `JMP ra`.
-
-`MFS` copies the selected S-register to `rd`.
-
-`MTS` copies `ra` to the selected S-register.
+`JMP ra` is an alias for `JALR S0, ra`.
 
 ## 7. Absolute Long Call
 
@@ -498,32 +385,24 @@ There are no instructions longer than two halfwords.
 The `sys` and `full` profiles define the following absolute long-call family:
 
 ```text
-first halfword:  00 ddd hhhhh 11 0100
+first halfword:  00 ddd 00000 11 0100
 second halfword: llllllllllllllll
 ```
 
-`ddd` selects the S-register link destination. RC16 requires `hhhhh=00000`
-and uses the second halfword as the complete absolute byte address `addr16`.
-RC32 instead forms the absolute byte address:
+`ddd` selects the S-register link destination. The second halfword holds
+the absolute byte address `addr16`, which must be two-byte aligned.
 
-```text
-addr21 = { hhhhh, llllllllllllllll }
-```
+| instruction | operation |
+|---|---|
+| `JALL Sd, addr16` | if `d != 0`, `S[d] ← pc_next`; `pc ← addr16` |
 
-| ISA | instruction | operation |
-|---|---|---|
-| RC16 | `JALL Sd, addr16` | if `d != 0`, `S[d] ← pc_next`; `pc ← addr16` |
-| RC32 | `JALL Sd, addr21` | if `d != 0`, `S[d] ← pc_next`; `pc ← zx21(addr21)` |
-
-The encoded absolute address must be two-byte aligned. `JALL S0, addr` does
-not write a link. The family is absent from `min`.
-
-In RC32, `addr21` selects the low 2 MiB of the byte address space.
+`JMPL addr16` is an alias for `JALL S0, addr16`. Neither form is available
+in `min`.
 
 ## 8. Interrupts
 
 The `sys` and `full` profiles define `IE` and the interrupt-entry mechanism
-specified below. The `min` profile and Nano do not define interrupt entry. A
+specified below. The `min` profile does not define interrupt entry. A
 platform may provide zero or more interrupt sources and may use an interrupt
 controller to select an interrupt vector.
 
@@ -558,10 +437,12 @@ responsibilities.
 
 ## 9. Profiles
 
-`min`, `sys`, and `full` are ordered RC16 ISA subsets: a program using only a
-smaller profile's defined instructions is valid on a larger profile.
+`sys` includes `min` and adds interrupts and `JALL`. `full` includes `sys`
+and adds `MUL` and the full set of compact immediate shifts.
 
 ### 9.1 Instruction Availability
+
+An `X` marks a mandatory instruction. Aliases share the listed encodings.
 
 | instruction | `min` | `sys` | `full` |
 |---|:---:|:---:|:---:|
@@ -583,6 +464,7 @@ smaller profile's defined instructions is valid on a larger profile.
 | `BLTZ rel8` | X | X | X |
 | `BGEZ rel8` | X | X | X |
 | `JMP8 rel8` | X | X | X |
+| `JALZ addr8` | X | X | X |
 | `JALL Sd, addr16` |  | X | X |
 | `ADD rd, ra, rb` | X | X | X |
 | `SUB rd, ra, rb` | X | X | X |
@@ -593,40 +475,54 @@ smaller profile's defined instructions is valid on a larger profile.
 | `XOR rd, ra, rb` | X | X | X |
 | `FSL1 rd, ra` | X | X | X |
 | `FSR1 rd, ra` | X | X | X |
-| `SLL rd, ra` § |  |  |  |
-| `SRL rd, ra` § |  |  |  |
-| `SRA rd, ra` § |  |  |  |
 | `SLLI rd, ra, 1..8` |  |  | X |
 | `SRLI rd, ra, 1` | X | X | X |
 | `SRLI rd, ra, 2..8` |  |  | X |
 | `SRAI rd, ra, 1` | X | X | X |
 | `SRAI rd, ra, 2..8` |  |  | X |
 | `MUL rd, ra, rb` |  |  | X |
-| `MULHU rl, rh, rb` § |  |  |  |
-| `DIVU rr, rq, rb` § |  |  |  |
 | `RET Sa` | X | X | X |
 | `JALR Sd, ra` | X | X | X |
 | `MFS rd, Sa` | X | X | X |
 | `MTS Sd, ra` | X | X | X |
-| `ADDS rd, Sa, rb` § |  |  |  |
 | `RETI Sa` |  | X | X |
 | `CLI` |  | X | X |
 | `STI` |  | X | X |
-| `IFLUSH` § |  |  |  |
-
-
-
-§ `SLL`, `SRL`, and `SRA` are optional Appendix E instructions. `MULHU` and
-`DIVU` are optional Appendix B instructions. `ADDS` is the optional Appendix F
-instruction. `IFLUSH` requires the optional `iflush` extension and a Sys/Full
-profile. None is required by any profile.
 
 # Appendices
 
+[Appendix A](#appendix-a-nano-profile) defines Nano, a separate RC16 variant.
+[Appendix C](#appendix-c-rc32-width-extension) defines the RC32 mainline
+profiles. [Appendix J](#appendix-j-rc64-width-extension) proposes RC64.
+[Appendix D](#appendix-d-rc32x-register-extension) proposes RC32X.
+
+The appendices define exceptions to the base rules, including uses of
+otherwise reserved encodings. [Appendix K](#appendix-k-complete-instruction-encoding-table)
+indexes all instruction encodings.
+
+## Optional Extensions
+
+No mainline profile requires the following extensions. The profile column
+shows combinations supported by the reference instruction-set simulator,
+not additional requirements on the profiles. The table covers RC16 and RC32
+mainline profiles, not Nano.
+
+| Extension | Instructions | Reference profiles | Definition |
+|---|---|---|---|
+| `mulhu` | `MULHU` | Full | Appendix B |
+| `mdu` | `MULHU`, `DIVU` | Full | Appendix B |
+| `iflush` | `IFLUSH` | Sys, Full | Appendix G |
+| `vsh` (experimental) | `SLL`, `SRL`, `SRA` | Full | Appendix E |
+| `adds` (experimental) | `ADDS` | Min, Sys, Full | Appendix F |
+| `fp` (proposed) | Native scalar floating point | Not implemented | Appendix I |
+
+An implementation need not provide every extension supported by the
+simulator. See the [Hardware manual](HARDWARE.md#core-families) for core
+configurations.
+
 ## Appendix A. Nano Profile
 
-Nano is a separate reduced RC16 variant rather than a mainline profile. It does
-not combine with the extensions in Appendices B through E.
+Nano is a standalone RC16 variant. It does not support mainline extensions.
 
 ### A.1 Architectural State
 
@@ -647,9 +543,10 @@ Nano defines only the following compact instructions:
 | register | `ADD`, `SUB`, `SLTU`, `AND`, `OR`, `XOR` |
 | shift | `SRLI rd, ra, 1`, `SRAI rd, ra, 1` |
 | indirect control | `JALR rd, ra` |
+| direct call | `JALZ addr8` (Appendix H) |
 
 These instructions use their base RC16 encodings and semantics except for
-`JALR`, which is specified below.
+`JALR`, specified below, and the `JALZ` link register.
 All other instruction encodings, including every long-instruction encoding,
 are undefined in Nano.
 
@@ -662,16 +559,14 @@ With `rd = r0`, no link is written; this is a plain register jump, spelled
 
 ## Appendix B. Multiply-Divide Instructions (MDU) Extension
 
-This optional extension may be combined with RC16 or RC32. It is required by
-no profile and has no Nano form.
+On either width, `mulhu` provides `MULHU` alone. The `mdu` extension
+includes `mulhu` and adds `DIVU`. Neither changes the profile's `MUL`
+instruction. Both operations use the register format in section 5:
 
-The following optional instructions occupy otherwise reserved three-register
-slots:
-
-```text
-MULHU  rl, rh, rb
-DIVU   rr, rq, rb
-```
+| `fffff` | instruction | result |
+|:---:|---|---|
+| `10100` | `MULHU rl, rh, rb` | low and high halves of the unsigned product |
+| `10000` | `DIVU rr, rq, rb` | unsigned remainder and quotient |
 
 `MULHU` is the paired unsigned multiply. It uses `ddd = rl`, `aaa = rh`, and
 `bbb = rb`; using the input register values:
@@ -684,8 +579,6 @@ R[rh] ← P[2*XLEN-1:XLEN]
 
 `rl` and `rh` must be different registers. `rb` may name either input/output
 register: both multiplier operands are read before either result is written.
-Thus the extension needs no separate low-half multiply instruction; regular
-`MUL` remains the non-destructive low-half operation supplied by `full`.
 
 `DIVU` uses `ddd = rr`, `aaa = rq`, and `bbb = rb`. It treats the register
 pair `rr:rq` as a two-XLEN-bit unsigned partial dividend. More precisely,
@@ -701,444 +594,234 @@ R[rr]   ← N % divisor
 `rr`, `rq`, and `rb` must name different registers. `divisor` must be
 nonzero, and `unsignedXLEN(R[rr]) < unsignedXLEN(divisor)` is required on
 entry; this guarantees that the quotient fits in XLEN bits. If any of these
-requirements is not met, the result is undefined. These operand restrictions
-are an exception to the general source-before-destination ordering rule.
+requirements is not met, the result is undefined.
+
+### B.1 RC32X Register Forms
+
+With RC32X, `mulhu` requires long `MULHU` and `mdu` requires both long
+forms. RC32X alone requires neither.
+
+| `ww` | `fffff` | instruction | required with |
+|:---:|:---:|---|---|
+| `00` | `10100` | `MULHU Xl, Xh, Xb` | `mulhu` or `mdu` |
+| `00` | `10000` | `DIVU Xr, Xq, Xb` | `mdu` |
+
+The operands use the `Xd`, `Xa` and `Xb` selectors of section D.1, in order.
+The compact forms' operations and operand restrictions apply to the selected
+registers.
 
 ## Appendix C. RC32 Width Extension
 
-RC32 is an optional target configuration that extends the compact RC16 base
-ISA. It sets `XLEN = 32`. RC16 and RC32 are separate architectural
-configurations.
-
-RC32 changes register and data width; it does not add registers or widen the
-three-bit register selectors in compact instructions. An RC32 compact
-instruction selects `r0..r7` or `S0..S7`, and each selected register holds a
-32-bit value.
-
-Unless this appendix specifies otherwise, RC32 retains the compact instruction
-encodings, semantics, and profile availability of RC16, with every
-`XLEN`-dependent register, address, result, and memory data word widened to 32
-bits.
+RC32 sets `XLEN = 32` without adding registers. It inherits the RC16
+mainline encodings, semantics and profile requirements except as specified
+below.
 
 ### C.1 Architectural Width and Addressing
 
-In RC32, `r0..r7`, `S0..S7`, and `pc` are 32 bits wide. Register and
-program-counter writes retain their low 32 bits, and arithmetic results and
-effective addresses wrap modulo `2^32`. Links, interrupt return addresses,
-and `interrupt_vector` are 32-bit byte addresses.
+Registers, byte addresses, links and interrupt vectors are 32 bits wide.
+The unified address space is 4 GiB. Compact immediates retain their field widths and extend to 32 bits.
+Compact branches retain the encoding and reach in section 4.2.
 
-A 32-bit address selects one of `2^32` bytes in the unified address space.
-Compact instructions retain their immediate widths and field positions. Their
-sign and zero extension is to 32 bits, and signed operations use bit 31 as the
-sign bit. RC32 replaces compact `LUI` with `LDPC` and widens compact branch
-displacements as specified below.
-
-The RC32 compact `LDPC` encoding is:
+RC32 replaces compact `LUI` with `LDPC rd, rel8`:
 
 ```text
 10 ddd 001 rrrrrrrr
-```
-
-It loads a 32-bit native word relative to the following instruction:
-
-```text
 R[d] ← M32[pc_next + sx9({ r[0], r[7:1], 0 })]
 ```
 
-The effective address must be four-byte aligned. RC32 compact branches use the
-same signed instruction-halfword displacement:
-
-```text
-encoded r[7:1] = rel8[6:0]
-encoded r[0]   = rel8[7]
-pc_target = pc_next + sx9({ r[0], r[7:1], 0 })
-```
-
-They have the same reach and encoding as RC16 compact branches.
+`LDPC` uses the same rotated displacement as a compact branch (−256 to +254
+bytes from `pc_next`). Its target must be four-byte aligned and readable
+as data, even when the literal is embedded in executable code.
 
 ### C.2 RC32 Memory Access
 
-In RC32, `MXLEN[a]` is the 32-bit word `M32[a]`. `LD`, `ST`, `LDX`,
-and `LDPC` transfer 32 bits. They require a four-byte-aligned
-effective address. An unaligned access has undefined behavior unless another
-architectural extension defines it. An aligned 32-bit word access has the
-atomicity specified in section 2.1.
-
-The compact `LD` and `ST` format is unchanged, but its displacement is:
+`MXLEN[a]` is `M32[a]`. Native words require four-byte alignment, including
+`LDPC` targets. Halfwords still require two-byte alignment. The compact `LD`
+and `ST` fields keep their positions, but the displacement is scaled for a
+four-byte word:
 
 ```text
 simm = sx9({ i[1], i[7:2], 0, 0 })
 ```
 
-RC32 defines the following direct typed instructions in the compact memory
-families from section 3.2:
+RC32 adds `ww=01` for halfwords to the direct typed accesses in section 3.2.
 
-| `fffff` | `bbb` | instruction | operation |
+| `fffff` | `wwE` | instruction | operation |
 |:---:|:---:|---|---|
 | `01010` | `010` | `LDH rd, [ra]` | `R[d] ← zx16(M16[R[a]])` |
+| `01010` | `011` | `LDHS rd, [ra]` | `R[d] ← sx16(M16[R[a]])` |
 | `01011` | `010` | `STH rs, [ra]` | `M16[R[a]] ← R[s][15:0]` |
-| `01110` | `010` | `LDHS rd, [ra]` | `R[d] ← sx16(M16[R[a]])` |
 
-`LDH`, `LDHS`, and `STH` require a two-byte-aligned address. Native
-32-bit access uses `LD` or `ST` with a zero displacement, so the other
-direct-width selectors remain reserved. RC32 byte and halfword loads extend
-their result to 32 bits as specified by the mnemonic.
+The alignment and atomicity rules in section 2 apply to all these accesses.
 
 ### C.3 RC32 Long Instructions
 
-The long-instruction length and interrupt rules in section 7 apply. RC32
-defines the shared `JALL` and `JMPL` encoding in its `sys` and `full`
-profiles; it remains absent from `min`. All other base-RC32 long
-encodings are reserved.
-
-A full-range absolute call or jump loads its byte target from a nearby literal
-and then uses the inherited compact `JALR`:
+RC32 extends the `JALL` target in section 7 to 21 bits. The five zero bits
+in the RC16 first halfword hold the high address bits:
 
 ```text
-LDPC rt, target_literal
-JALR Sd, rt
-.balign 4
-target_literal: .word target
+first halfword:  00 ddd hhhhh 11 0100
+second halfword: llllllllllllllll
+addr21 = { hhhhh, llllllllllllllll }
 ```
 
-`JALR S0, rt` suppresses the link write. In `sys` and `full`, `JALL` provides
-a one-instruction call to an aligned address in the low 2 MiB and
-`JMPL` is its `Sd=S0` alias.
+| instruction | operation |
+|---|---|
+| `JALL Sd, addr21` | if `d != 0`, `S[d] ← pc_next`; `pc ← zx21(addr21)` |
+
+`JMPL addr21` is an alias for `JALL S0, addr21`. The target must be two-byte
+aligned and in the low 2 MiB. All other base RC32 long encodings are reserved.
+
+For a full-range call, load the absolute byte address with `LDPC` and call
+through `JALR`. The return path must skip the literal, for example:
+
+```asm
+    LDPC r2, target_literal
+    JALR S7, r2
+    JMP8 resume
+    .balign 4
+target_literal:
+    .long target
+resume:
+```
 
 ### C.4 RC32 Profiles
 
-RC32 defines `min`, `sys`, and `full` profiles corresponding to the RC16
-mainline profiles. Each inherits the instruction availability of its RC16
-counterpart except that compact `LUI` is replaced by `LDPC`; `LDPC` and compact
-branches use the shared rotated `rel8` field. `JALL`/`JMPL` are available in
-`sys` and `full`. RC32 has no Nano profile.
+Relative to the RC16 table in section 9.1:
 
-The following typed halfword instructions are additionally mandatory in every
-RC32 mainline profile:
-
-| instruction | `min` | `sys` | `full` |
-|---|:---:|:---:|:---:|
-| `LDH rd, [ra]` | X | X | X |
-| `LDHS rd, [ra]` | X | X | X |
-| `STH rs, [ra]` | X | X | X |
-
-Compact shift-count availability remains unchanged: only the encodings from 1
-through 8 exist, subject to the selected profile.
+- All three profiles replace `LUI` with `LDPC` and add `LDH`, `LDHS` and `STH`.
+- `sys` and `full` use `JALL Sd, addr21` instead of `JALL Sd, addr16`.
+- All other instruction availability and compact shift-count limits are unchanged.
 
 ## Appendix D. RC32X Register Extension
 
-RC32X is not yet implemented. This appendix records an optional RC32-only
-register and long-instruction extension for future experiments; it is not part
-of any current core or toolchain.
+RC32X is a proposed extension to RC32 `min`, `sys` and `full`. It adds long
+register, immediate, literal and memory instructions. Comparisons write a register;
+compact conditional branches still test `r0`. RC32X adds no control transfers
+and does not change the availability or encoding of `JALL`.
 
-RC32X does not change `XLEN`: its registers are 32 bits wide because it
-requires RC32. RC32 itself retains only the compact `r0..r7` and `S0..S7`
-register names; RC32X adds the following architectural state:
+### D.1 Register Selectors and Formats
 
-| state | width | description |
-|---|---:|---|
-| `x0..x15` | XLEN | RC32X-extension registers |
+RC32X adds sixteen 32-bit registers `x0..x15` with unspecified reset values.
+Five-bit selectors address all 32 registers.
 
-RC32X supplies a 32-selector operand namespace: the existing eight `r`
-registers, the existing eight S-registers, and sixteen new `x` registers. It
-retains the existing `r` and S-register names and their architectural roles. A
-five-bit RC32X register selector has the following mapping:
-
-| selector | register |
-|---|---|
-| `00_000..00_111` | `r0..r7` |
-| `01_000..01_111` | `S0..S7` |
-| `10_000..11_111` | `x0..x15` |
-
-This appendix writes an RC32X-selected register as `X[x]`. The special treatment
-of `S0` as interrupt EPC and as a no-link destination is unchanged.
-
-### D.1 Long Instruction Encoding
-
-Every RC32X instruction occupies exactly two consecutive instruction halfwords
-and is one architectural instruction. Interrupts are not taken between its
-halfwords. There are no instructions longer than two halfwords.
-
-Except for the register format in section D.2, an RC32X long instruction has its
-principal operand fields and opcode in the first halfword:
-
-```text
-first halfword:  00 ddd aaa DD AA oooo
-```
-
-`DD` and `AA` normally extend `ddd` and `aaa` to five-bit register selectors
-when those operands are present. The I16 format in section D.3 instead uses
-`aaa` and `AA` to select its operation, uses `DD` as part of the RC32X indirect
-target selector for long `JALR`, or uses `{ aaa, DD }` as the high five address
-bits for `JALL`. `oooo` is the primary long opcode. The I16 and
-conditional-branch formats use secondary operation fields.
-
-| `oooo` | instruction or format |
+| selector | registers |
 |:---:|---|
-| `0000` | register format; section D.2 |
-| `0001..0011` | reserved |
-| `0100` | I16 format; section D.3 |
-| `0101` | integer load |
-| `0110` | integer store |
-| `0111` | sign-extending integer load |
-| `1000..1011` | reserved |
-| `1100` | conditional-branch format; section D.4 |
-| `1101..1111` | reserved |
+| `00_ddd` | `r0..r7` |
+| `01_ddd` | `S0..S7` |
+| `10_ddd` | `x0..x7` |
+| `11_ddd` | `x8..x15` |
 
-The second halfword is the complete `imm16` for ordinary I16 instructions,
-the low 16 bits of `addr21` for `JALL`, `{ ccc, rel13 }` for conditional
-branches, or the tagged displacement `t16` for memory instructions. Long
-register instructions instead use the layout in section D.2 so that their
-function and low register fields retain the compact register-format positions.
+The X16 subset omits `x0..x15` and reserves their register selectors.
+All other encodings are unchanged.
 
-The RC32X long `JALR` and shared `JALL` defined in section D.3 retain three-bit
-S-register link destinations. Other control-transfer and interrupt-control
-instructions retain their compact forms. RC32X does not widen the 21-bit
-absolute target or add `JALL` to `min`; its base Sys/Full availability
-is unchanged.
+`Xd`, `Xa` and `Xb` select `xd = { DD, ddd }`, `xa = { AA, aaa }` and
+`xb = { BB, bbb }`. `X[x]` denotes the selected register. Both `r0` and `S0`
+are ordinary operands. Writing `S0` also changes the interrupt return address.
 
-### D.2 Long Register Instructions
+Each instruction occupies two consecutive halfwords and executes as one
+instruction. The first halfword selects the format:
 
-A long register instruction has:
-
-```text
-first halfword:  00 ddd aaa 00000000
-second halfword: DD AA BB ww fffff bbb
-```
-
-It selects:
-
-```text
-xd = { DD, ddd }
-xa = { AA, aaa }
-xb = { BB, bbb }
-```
-
-The zero low byte of the first halfword selects the register format. In the
-second halfword, `fffff` and `bbb` occupy the same positions as in a compact
-register instruction. For typed indexed loads, `ww` selects the access width
-using the width codes from section 3.2. For shifts and the `10001` group,
-`ww` extends the operation as listed below. All other register instructions
-require `ww=00`. Stores use the long displacement format in section D.5.
-
-| `ww` | `fffff` | instruction | operation |
-|:---:|:---:|---|---|
-| `00` | `00000` | `ADD Xd, Xa, Xb` | `X[xd] ← X[xa] + X[xb]` |
-| `00` | `00001` | `SUB Xd, Xa, Xb` | `X[xd] ← X[xa] - X[xb]` |
-| `00` | `00010` | `SLT Xd, Xa, Xb` | `X[xd] ← (signedXLEN(X[xa]) < signedXLEN(X[xb])) ? 1 : 0` |
-| `00` | `00011` | `SLTU Xd, Xa, Xb` | `X[xd] ← (unsignedXLEN(X[xa]) < unsignedXLEN(X[xb])) ? 1 : 0` |
-| `00` | `00100` | `AND Xd, Xa, Xb` | `X[xd] ← X[xa] & X[xb]` |
-| `00` | `00101` | `OR Xd, Xa, Xb` | `X[xd] ← X[xa] \| X[xb]` |
-| `00` | `00110` | `XOR Xd, Xa, Xb` | `X[xd] ← X[xa] ^ X[xb]` |
-| `00` | `00111` | `MUL Xd, Xa, Xb` | `X[xd] ← (X[xa] * X[xb])[31:0]` |
-| `00` | `01000` | `LDX Xd, [Xa+Xb]` | `X[xd] ← M32[X[xa] + X[xb]]` |
-| `00` | `01010` | `LDB Xd, [Xa+Xb]` | `X[xd] ← zx8(M8[X[xa] + X[xb]])` |
-| `01` | `01010` | `LDH Xd, [Xa+Xb]` | `X[xd] ← zx16(M16[X[xa] + X[xb]])` |
-| `00` | `01100` | `SRLI Xd, Xa, 1..32` | `X[xd] ← X[xa] >> (xb + 1)` |
-| `01` | `01100` | `SRL Xd, Xa, Xb` § | `X[xd] ← X[xa] >> (X[xb] & 31)` |
-| `00` | `01101` | `SRAI Xd, Xa, 1..32` | `X[xd] ← signedXLEN(X[xa]) >>> (xb + 1)` |
-| `01` | `01101` | `SRA Xd, Xa, Xb` § | `X[xd] ← signedXLEN(X[xa]) >>> (X[xb] & 31)` |
-| `00` | `01110` | `LDBS Xd, [Xa+Xb]` | `X[xd] ← sx8(M8[X[xa] + X[xb]])` |
-| `01` | `01110` | `LDHS Xd, [Xa+Xb]` | `X[xd] ← sx16(M16[X[xa] + X[xb]])` |
-| `00` | `01111` | `SLLI Xd, Xa, 1..32` | `X[xd] ← X[xa] << (xb + 1)` |
-| `01` | `01111` | `SLL Xd, Xa, Xb` § | `X[xd] ← X[xa] << (X[xb] & 31)` |
-| `00` | `10000` | `DIVU Xr, Xq, Xb` § | paired unsigned divide/remainder; Appendix B |
-| `00` | `10001` | `FSL1 Xd, Xa, Xb` | `X[xd] ← (X[xa] << 1) \| X[xb][31]` |
-| `01` | `10001` | `FSR1 Xd, Xa, Xb` | `X[xd] ← (X[xa] >> 1) \| (X[xb][0] << 31)` |
-| `00` | `10100` | `MULHU Xl, Xh, Xb` § | paired unsigned product; Appendix B |
-
-All unlisted `ww` and `fffff` combinations are reserved and undefined. The
-indexed integer loads are available in every RC32X profile. `ww=11` is reserved
-for 64-bit memory operations in a future XLEN=64 extension; that extension may
-also define `ww=10` zero- and sign-extending 32-bit indexed loads. Floating-
-point memory operations are not defined by RC32X.
-
-The arithmetic and immediate-shift encodings use the same selected-profile
-availability as their compact counterparts. § The variable `SLL`, `SRL`, and
-`SRA` forms are defined only when Appendix E is implemented. The five-bit
-`MULHU` and `DIVU` forms are defined only when Appendix B is implemented and
-retain its operand restrictions.
-
-For `SLLI`, `SRLI`, and `SRAI`, `xb` is an unsigned five-bit shift-count
-encoding rather than a register selector; the shift count is `xb + 1`, from
-one through 32. Appendix E defines the register-count forms. RC32X `min` permits
-only the existing one-bit `SRLI` and `SRAI` forms, while RC32X `full` permits
-the full immediate-shift set. At a count of 32, `SLLI` and `SRLI`
-produce zero, while `SRAI` produces 32 copies of the original sign bit.
-
-The long `FSL1` and `FSR1` forms are full three-register operations. The
-compact forms in section 5.1 are equivalent to tying `Xa` to `Xd` and using
-the compact `ra` as `Xb`.
-
-### D.3 I16 Instructions
-
-The RC32X I16 format is:
-
-```text
-first halfword:  00 ddd aaa DD AA 0100
-second halfword: iiiiiiiiiiiiiiii
-```
-
-The second halfword is the complete 16-bit immediate for ordinary I16
-instructions or the low 16 address bits for `JALL`. `AA` selects one of four
-non-overlapping pages.
-
-For `AA=00`, the instruction selects `xd = { DD, ddd }`; `aaa` selects a
-destination-only or destructive read/modify/write operation. The literal,
-upper-literal, arithmetic, and logical operation values align with the compact
-immediate format; the two remaining values provide signed and unsigned
-comparisons.
-
-| `AA` | `aaa` | instruction | operation |
-|:---:|:---:|---|---|
-| `00` | `000` | `LDI Xd, uimm16` | `X[xd] ← zx16(uimm16)` |
-| `00` | `001` | `LUIL Xd, uimm16` | `X[xd] ← uimm16 << 16` |
-| `00` | `010` | `ADDI Xd, simm16` | `X[xd] ← X[xd] + sx16(simm16)` |
-| `00` | `011` | `SLTI Xd, simm16` | `X[xd] ← (signedXLEN(X[xd]) < signedXLEN(sx16(simm16))) ? 1 : 0` |
-| `00` | `100` | `ANDI Xd, uimm16` | `X[xd] ← X[xd] & zx16(uimm16)` |
-| `00` | `101` | `ORI Xd, uimm16` | `X[xd] ← X[xd] \| zx16(uimm16)` |
-| `00` | `110` | `XORI Xd, uimm16` | `X[xd] ← X[xd] ^ zx16(uimm16)` |
-| `00` | `111` | `SLTIU Xd, simm16` | `X[xd] ← (unsignedXLEN(X[xd]) < unsignedXLEN(sx16(simm16))) ? 1 : 0` |
-| `01` | `001` | `AUIPC Xd, imm16` | `X[xd] ← pc + (imm16 << 16)` |
-| `10` | any | `JALR Sd, [Xa+simm16]` | if `d != 0`, `S[d] ← pc_next`; `pc ← X[xa] + sx16(simm16)` |
-| `11` | any | `JALL Sd, addr21` | if `d != 0`, `S[d] ← pc_next`; `pc ← zx21(addr21)` |
-
-`LDI` and `LUIL` do not read the old value of `Xd`. The other six `AA=00`
-operations read and overwrite `Xd`. `ADDI`, `SLTI`, and `SLTIU` sign-extend
-their immediate; `SLTIU` then compares both operands as unsigned. The logical
-operations zero-extend their immediate.
-
-For `AUIPC`, `xd = { DD, ddd }`; shifting the raw 16-bit field places it in
-bits `[31:16]`, so its signedness does not affect the result modulo `2^32`.
-
-The `AA=10` page is the special long `JALR` encoding defined by RC32X. In that
-page, `ddd` selects the three-bit S-register link destination and
-`xa = { DD, aaa }`. Thus the two `DD` bits, which are not needed to extend the
-link destination, instead extend the indirect-target register. `JALR S0,
-[Xa+simm16]` suppresses the link write. All eight `aaa` values are operands,
-not operation selectors.
-
-The `AA=11` page contains the shared `JALL` encoding from section 7. `ddd`
-remains the S-register link destination, and the five contiguous bits
-`{ aaa, DD }` form `addr21[20:16]`; the second halfword supplies
-`addr21[15:0]`. These bits are an address field rather than an RC32X register
-selector.
-
-`AA=01` with `aaa != 001` is reserved and undefined. RC32X defines every
-non-reserved instruction in the `AA=00`, `AA=01`, and `AA=10` pages; these
-encodings are not part of base RC32. Section 7 defines the shared `JALL`
-encoding in `sys` and `full`; RC32X does not alter that `AA=11` page.
-
-### D.4 Conditional-Branch Instructions
-
-The RC32X conditional-branch format is:
-
-```text
-first halfword:  00 ddd aaa DD AA 1100
-second halfword: ccc rrrrrrrrrrrrr
-```
-
-It selects `xd = { DD, ddd }` and `xa = { AA, aaa }`. The three `c` bits
-select the condition, and the thirteen `r` bits form the signed
-instruction-halfword displacement `rel13`. In this format only, the first
-comparison operand is:
-
-```text
-D = 0       when xd selects r0 (00_000)
-D = X[xd]   otherwise
-```
-
-The second operand is always `X[xa]`. This rule does not alter `r0` for other
-RC32X or compact instructions.
-
-| `ccc` | instruction | operation |
-|:---:|---|---|
-| `000` | `BEQ Xd, Xa, rel13` | branch when `D == X[xa]` |
-| `001` | `BNE Xd, Xa, rel13` | branch when `D != X[xa]` |
-| `010` | `BLT Xd, Xa, rel13` | branch when `signedXLEN(D) < signedXLEN(X[xa])` |
-| `011` | `BGE Xd, Xa, rel13` | branch when `signedXLEN(D) >= signedXLEN(X[xa])` |
-| `100` | `BLTU Xd, Xa, rel13` | branch when `unsignedXLEN(D) < unsignedXLEN(X[xa])` |
-| `101` | `BGEU Xd, Xa, rel13` | branch when `unsignedXLEN(D) >= unsignedXLEN(X[xa])` |
-| `110..111` | reserved | undefined |
-
-All instructions in this format are supplied by RC32X; RC32 without RC32X does
-not define opcode `1100`.
-
-For a conditional branch:
-
-```text
-pc_target = pc_next + (sx13(rel13) << 1)
-```
-
-Because `rel13` is measured in instruction halfwords, it has a signed 14-bit
-effective byte reach. A taken conditional branch writes `pc_target` to
-`pc`; an untaken branch writes `pc_next` to `pc`.
-
-### D.5 Long Memory Instructions
-
-A long memory instruction has:
-
-```text
-first halfword:  00 ddd aaa DD AA oooo
-second halfword: tttttttttttttttt
-```
-
-It selects `xd = { DD, ddd }` and `xa = { AA, aaa }`. `oooo` directly selects
-zero-extending or native-width load, store, or sign-extending load. The second
-halfword is the tagged displacement field `t16`.
-
-The least-significant end of `t16` selects the access width and determines the
-signed effective displacement:
-
-| `t16` form | access width | effective displacement |
+| first halfword | second halfword | operation |
 |---|---|---|
-| `{ disp15, 0 }` | byte | `sx15(disp15)` |
-| `{ disp14, 01 }` | halfword | `sx15({ disp14, 0 })` |
-| `{ disp13, 011 }` | data word | `sx15({ disp13, 00 })` |
-| `{ disp12, 0111 }` | doubleword | `sx15({ disp12, 000 })` |
-| ending in `1111` | reserved | undefined |
+| `00 ddd aaa 00000000` | `DD AA BB ww fffff bbb` | register |
+| `00 ddd aaa DD AA 0001` | `ffff iiiiiiiiiiii` | I12 |
+| `00 ddd aaa DD AA 0100` | `iiiiiiiiiiiiiiii` | literal or direct call (section D.4) |
+| `00 ddd aaa DD AA 0101` | `tttttttttttttttt` | load |
+| `00 ddd aaa DD AA 0110` | `tttttttttttttttt` | store |
+| `00 ddd aaa DD AA 0111` | `tttttttttttttttt` | sign-extending load |
 
-`disp15`, `disp14`, `disp13`, and `disp12` are signed displacement fields of
-the indicated widths.
+Encodings not assigned here, by the selected RC32 profile or by an enabled
+extension are reserved.
 
-| `oooo` | `t16` ending | instruction | operation |
-|:---:|:---:|---|---|
-| `0101` | `0` | `LDB Xd, [Xa+simm]` | `X[xd] ← zx8(M8[X[xa] + simm])` |
-| `0111` | `0` | `LDBS Xd, [Xa+simm]` | `X[xd] ← sx8(M8[X[xa] + simm])` |
-| `0110` | `0` | `STB Xd, [Xa+simm]` | `M8[X[xa] + simm] ← X[xd][7:0]` |
-| `0101` | `01` | `LDH Xd, [Xa+simm]` | `X[xd] ← zx16(M16[X[xa] + simm])` |
-| `0111` | `01` | `LDHS Xd, [Xa+simm]` | `X[xd] ← sx16(M16[X[xa] + simm])` |
-| `0110` | `01` | `STH Xd, [Xa+simm]` | `M16[X[xa] + simm] ← X[xd][15:0]` |
-| `0101` | `011` | `LDW Xd, [Xa+simm]` | `X[xd] ← M32[X[xa] + simm]` |
-| `0110` | `011` | `STW Xd, [Xa+simm]` | `M32[X[xa] + simm] ← X[xd]` |
+### D.2 Register Instructions
 
-The doubleword forms are reserved in RC32. A future XLEN=64 extension may
-define native-width `LDD` and `STD`; it may also define a sign-extending word
-load. A sign-extending doubleword load is not allocated. The normal
-effective-address alignment requirements from Appendix C continue to apply.
+With `ww=00`, `fffff` selects the corresponding compact operation. The
+operands may name any available register.
 
-### D.6 Extension Composition
+| `fffff` | instruction | availability |
+|:---:|---|---|
+| `00000` | `ADD Xd, Xa, Xb` | all |
+| `00001` | `SUB Xd, Xa, Xb` | all |
+| `00010` | `SLT Xd, Xa, Xb` | all |
+| `00011` | `SLTU Xd, Xa, Xb` | all |
+| `00100` | `AND Xd, Xa, Xb` | all |
+| `00101` | `OR Xd, Xa, Xb` | all |
+| `00110` | `XOR Xd, Xa, Xb` | all |
+| `00111` | `MUL Xd, Xa, Xb` | `full` |
+| `01000` | `LDX Xd, [Xa+Xb]` | all |
+| `01100` | `SRLI Xd, Xa, n` | all for `n=1`; otherwise `full` |
+| `01101` | `SRAI Xd, Xa, n` | all for `n=1`; otherwise `full` |
+| `01111` | `SLLI Xd, Xa, n` | `full` |
 
-RC32X may be combined with any RC32 mainline profile. The selected profile
-continues to control availability of base operations in the long register
-format. RC32X defines the I16 operation set, `AUIPC`, long `JALR` with a five-bit
-target selector, and every conditional branch in section D.4 in every RC32X
-mainline profile. The long memory operations are also
-supplied by RC32X itself in every RC32X mainline profile. The extension has no Nano
-form and does not apply to RC16. The shared `JALL` availability follows the
-selected base profile and is not an RC32X addition.
+For immediate shifts, `{ BB, bbb }` encodes a count rather than a register
+selector: `n = { BB, bbb } + 1` ranges from 1 to 32.
+Section B.1 defines the `ww=00` forms for `mulhu` and `mdu`. Section E.2
+defines `ww=01` register-count shifts when VSH is present.
+
+### D.3 I12 Instructions
+
+```text
+first halfword:  00 ddd aaa DD AA 0001
+second halfword: ffff iiiiiiiiiiii
+```
+
+All profiles use `I = sx12(imm12)`, including for logical operations.
+The source `Xa` and destination `Xd` are independent.
+
+| `ffff` | instruction | operation |
+|:---:|---|---|
+| `0000` | `ADDI Xd, Xa, simm12` | `X[xd] ← X[xa] + I` |
+| `0010` | `SLTI Xd, Xa, simm12` | `X[xd] ← (signedXLEN(X[xa]) < signedXLEN(I)) ? 1 : 0` |
+| `0011` | `SLTIU Xd, Xa, simm12` | `X[xd] ← (unsignedXLEN(X[xa]) < unsignedXLEN(I)) ? 1 : 0` |
+| `0100` | `ANDI Xd, Xa, simm12` | `X[xd] ← X[xa] & I` |
+| `0101` | `ORI Xd, Xa, simm12` | `X[xd] ← X[xa] \| I` |
+| `0110` | `XORI Xd, Xa, simm12` | `X[xd] ← X[xa] ^ I` |
+
+### D.4 Long Literal and Direct Call Group
+
+All RC32X profiles add `LDI`, `LDPC`, `LUI` and `AUIPC` to the `0100` group.
+
+| first halfword | second halfword | instruction | operation |
+|---|---|---|---|
+| `00 ddd 000 DD 00 0100` | `iiiiiiiiiiiiiiii` | `LDI Xd, imm16` | `X[xd] ← zx16(imm16)` |
+| `00 ddd 001 DD 00 0100` | `rrrrrrrrrrrrrrrr` | `LDPC Xd, rel16` | `X[xd] ← M32[pc_next + (sx16(rel16) << 1)]` |
+| `00 ddd 010 DD 00 0100` | `iiiiiiiiiiiiiiii` | `LUI Xd, imm16` | `X[xd] ← { imm16, X[xd][15:0] }` |
+| `00 ddd 011 DD 00 0100` | `iiiiiiiiiiiiiiii` | `AUIPC Xd, imm16` | `X[xd] ← pc + { imm16, X[xd][15:0] }` |
+| `00 ddd hhhhh 11 0100` | `llllllllllllllll` | `JALL Sd, addr21` | RC32 `sys` and `full` only; section C.3 |
+
+Unlike compact RC16 `LUI`, RC32X `LUI` preserves the low half of the destination.
+`AUIPC` forms the same 32-bit value and adds it as a byte offset to the address
+of the `AUIPC` instruction itself.
+
+`rel16` is a signed displacement in halfwords from `pc_next` (`pc + 4`).
+The target must be four-byte aligned and readable as data. For `JALL`,
+`hhhhh` supplies address bits, not register selectors.
+
+### D.5 Memory Instructions
+
+All profiles use the signed byte displacement encoded in the second
+halfword. The low bits select the access width:
+
+| second halfword | displacement | load | signed load | store |
+|---|---|---|---|---|
+| `{ disp15, 0 }` | `sx15(disp15)` | `LDB` | `LDBS` | `STB` |
+| `{ disp14, 01 }` | `sx15({ disp14, 0 })` | `LDH` | `LDHS` | `STH` |
+| `{ disp13, 011 }` | `sx15({ disp13, 00 })` | `LD` | — | `ST` |
+
+The effective address is `X[xa] + simm`. Loads write `Xd`; stores read `Xd`.
+Data transfer, extension, alignment and atomicity follow sections 2, 3 and C.2.
 
 ## Appendix E. Variable-Shift (VSH) Instructions Extension
 
-This optional extension adds register-count logical-left, logical-right, and
-arithmetic-right shifts. It may be combined with RC16 or RC32, is required by
-no profile, and has no Nano form. The immediate-count `SLLI`, `SRLI`, and
-`SRAI` instructions are not part of VSH and retain their base profile
-availability.
+VSH is optional for RC16, RC32 and the RC64 proposal. It has no Nano form.
+Immediate shifts (`SLLI`, `SRLI`, `SRAI`) do not require VSH.
 
 ### E.1 Compact Variable Shifts
 
-VSH defines the following compact two-operand encodings from section 5.1:
+VSH extends the two-operand group in section 5.1 (`fffff=10001`). In
+`ooo = { A, V, R }`, `V=1` selects a variable shift, `R=1` selects right
+and `A=1` selects arithmetic shifting. Only these combinations are defined:
 
 | `ooo` | instruction | operation |
 |:---:|---|---|
@@ -1146,14 +829,13 @@ VSH defines the following compact two-operand encodings from section 5.1:
 | `011` | `SRL rd, ra` | `R[d] ← R[d] >> n` |
 | `111` | `SRA rd, ra` | `R[d] ← signedXLEN(R[d]) >>> n` |
 
-In RC16, `n = R[a][3:0]`, from zero through 15. In RC32,
-`n = R[a][4:0]`, from zero through 31. Both operands are read before `rd` is
-written, including when `rd` and `ra` name the same register.
+The shift count is `n = R[a] & (XLEN - 1)`: 0–15 on RC16, 0–31 on RC32
+and 0–63 on RC64.
 
 ### E.2 RC32X Variable Shifts
 
-When RC32X is also implemented, VSH defines the following long three-register
-forms from section D.2:
+VSH is optional for RC32X. When present, it adds the
+following three-register forms to the register format in section D.2:
 
 | `ww` | `fffff` | instruction | operation |
 |:---:|:---:|---|---|
@@ -1161,8 +843,8 @@ forms from section D.2:
 | `01` | `01100` | `SRL Xd, Xa, Xb` | `X[xd] ← X[xa] >> n` |
 | `01` | `01101` | `SRA Xd, Xa, Xb` | `X[xd] ← signedXLEN(X[xa]) >>> n` |
 
-Here `n = X[xb] & 31`, from zero through 31. All source operands are read
-before `Xd` is written.
+With `ww=01`, `{ BB, bbb }` selects `Xb` under the rules in section D.1.
+The shift count is `n = X[xb] & 31` (0–31).
 
 ## Appendix F. ADDS Extension
 
@@ -1185,14 +867,271 @@ ordinary source. No other architectural state changes. All eight ordinary
 registers and all eight S-registers are valid operands. The encoding is
 reserved when the extension is absent.
 
-## Appendix G. Complete Instruction Encoding Table
+## Appendix G. Instruction-Fetch Invalidation (IFLUSH) Extension
 
-This table indexes every defined instruction encoding in RC16, RC32, Nano, and
-the optional extensions. In the profile / extension column, `all` includes
-RC16, RC32, and Nano. `RC16` instructions are inherited by RC32 unless marked
-`RC16 only`; `RC32` identifies instructions added by the width extension. A
-profile qualifier includes that profile and every larger ordered profile. A
-displayed immediate-shift range constrains the corresponding encoded count;
+The optional `iflush` extension applies to RC16 and RC32 `sys` and `full`
+cores with instruction caches or cached control-transfer targets. It adds
+one instruction to the control group in section 6:
+
+```text
+11 011 000 11111 000    IFLUSH
+```
+
+`IFLUSH` invalidates the executing core's instruction cache, prefetched and
+decoded instructions, and cached control-flow information, including BTB
+entries and folded branches. Execution resumes at `pc_next` with a fresh
+fetch. Outstanding fetches must not reintroduce stale instructions or branch
+metadata. Registers and `IE` are unchanged.
+
+`IFLUSH` is not a data-memory fence. After modifying executable memory,
+software must first make the writes visible using the platform's ordering
+rules, then execute `IFLUSH` before entering the modified code.
+
+## Appendix H. Zero-Page Call (JALZ)
+
+Every profile implements this compact call (section 4.2). The condition
+field also names register 7 in the profile's link register bank.
+
+```text
+10 111 111 aaaaaaaa
+```
+
+`JALZ` uses the same bit mapping as compact branches and `LDPC`, but
+`addr8` is an unsigned absolute halfword address, not a signed displacement.
+
+```text
+encoded a[7:1] = addr8[6:0]
+encoded a[0]   = addr8[7]
+```
+
+| instruction | operation |
+|---|---|
+| `JALZ addr8` (mainline) | `S[7] ← pc_next`; `pc ← zx9({ a[0], a[7:1], 0 })` |
+| `JALZ addr8` (Nano) | `R[7] ← pc_next`; `pc ← zx9({ a[0], a[7:1], 0 })` |
+
+Assembly operands are absolute byte addresses from `0x0000` to `0x01fe`
+in steps of two. Encode `0xbf00 | (target & 0xfe) | (target >> 8)`.
+Return with `RET S7` on mainline or `JMP r7` on Nano.
+
+## Appendix I. Scalar Floating-Point (FP) Extension
+
+**Draft.** Scalar FP is optional for RC16, RC32 and the RC64 proposal.
+All instructions occupy one halfword. The opcode assignments and arithmetic
+rules below are proposed, not implemented.
+
+### I.1 Registers and precision
+
+`f0..f7` are eight independent floating-point registers, denoted `F[0]..F[7]`.
+Their reset values are unspecified. `FLEN` is fixed for a given configuration,
+independent of `XLEN`, and selects IEEE 754 binary16, binary32 or binary64
+for `FLEN=16`, `32` or `64`, respectively.
+
+Arithmetic uses the native format. Only memory operations specify a storage
+precision. There is no precision or rounding-mode field, floating-point status
+register, exception flag or floating-point trap. Sources are read before any
+destination is written.
+
+The reference behavior is native precision, round-to-nearest with ties to
+even, and gradual underflow. Arithmetic and format conversions producing NaN
+return a canonical quiet NaN (positive sign, only the quiet bit set in the
+fraction). Sections I.5 and I.6 specify other rounding rules where applicable.
+
+An implementation may use reduced significand precision for arithmetic,
+treat subnormal inputs as signed zero, or flush subnormal results to signed
+zero. These choices are fixed for the implementation and must be documented
+per affected operation, including where rounding occurs. They do not change
+register formats, native loads and stores, bit copies, sign operations or
+`FCLASS`.
+
+### I.2 Loads and stores
+
+```text
+11 ddd aaa 01110 wwS
+```
+
+`aaa` selects the integer address register `ra`. `ddd` selects the FP load
+destination `fd` or store source `fs`. Bit 0 selects load or store as in
+section 3.1. The effective address is `R[a]`.
+
+| `ww` | Storage format | `S=0` | `S=1` | Alignment |
+|:---:|---|---|---|---:|
+| `00` | Reserved | — | — | — |
+| `01` | binary16 | `FLH fd, [ra]` | `FSH fs, [ra]` | 2 bytes |
+| `10` | binary32 | `FLW fd, [ra]` | `FSW fs, [ra]` | 4 bytes |
+| `11` | binary64 | `FLD fd, [ra]` | `FSD fs, [ra]` | 8 bytes |
+
+The native storage pair is required. Other pairs are optional. A load converts
+from storage precision to FLEN; a store converts from FLEN to storage precision
+without changing the source. Native transfers are bit copies. Memory is
+little-endian. Unaligned accesses are undefined. Section 2.1 applies; transfers
+wider than XLEN have no additional atomicity guarantee.
+
+### I.3 Three-register arithmetic
+
+```text
+11 ddd aaa fffff bbb
+```
+
+| `fffff` | instruction | operation |
+|:---:|---|---|
+| `11001` | `FMAC fd, fa, fb` | `F[d] ← F[d] + F[a] × F[b]` |
+| `11010` | `FADD fd, fa, fb` | `F[d] ← F[a] + F[b]` |
+| `11011` | `FSUB fd, fa, fb` | `F[d] ← F[a] - F[b]` |
+| `11100` | `FMUL fd, fa, fb` | `F[d] ← F[a] × F[b]` |
+
+`FMAC` is optional. It reads `fd` as the accumulator and overwrites it with
+the result. The reference operation rounds once after addition, without
+rounding the intermediate product.
+
+`FMOV fd, fa` is the canonical floating-point register copy. Hardware may
+fuse it with a following `FMAC` or unary operation as described in section 1.4.
+
+### I.4 Two-register operations and comparisons
+
+```text
+11 ddd aaa 11101 ooo
+```
+
+| `ooo` | instruction | operation |
+|:---:|---|---|
+| `000` | `FMOV fd, fa` | `F[d] ← F[a]` (bit copy) |
+| `001` | `FDIV fd, fa` | `F[d] ← F[d] / F[a]` |
+| `010` | `FMIN fd, fa` | `F[d] ← minimumNumber(F[d], F[a])` |
+| `011` | `FMAX fd, fa` | `F[d] ← maximumNumber(F[d], F[a])` |
+| `100` | `FEQ fd, fa` | `R[0] ← (F[d] == F[a]) ? 1 : 0` |
+| `101` | `FLT fd, fa` | `R[0] ← (F[d] < F[a]) ? 1 : 0` |
+| `110` | `FLE fd, fa` | `R[0] ← (F[d] <= F[a]) ? 1 : 0` |
+| `111` | Unary subgroup | section I.5 |
+
+Comparisons leave both FP registers unchanged. They return zero if either
+operand is NaN and treat the two signed zeros as equal. `FMIN` and `FMAX`
+select the number if exactly one operand is NaN and return a canonical NaN
+if both are NaNs. For opposite signed zeros, `FMIN` selects −0 and `FMAX` +0.
+
+### I.5 Destructive unary operations
+
+```text
+11 ddd uuu 11101 111
+```
+
+`fd` is both source and destination. The `aaa` field is a subopcode, not a
+register selector.
+
+| `uuu` | instruction | operation |
+|:---:|---|---|
+| `000` | `FNEG fd` | Invert the sign bit |
+| `001` | `FABS fd` | Clear the sign bit |
+| `010` | `FSQRT fd` | `F[d] ← sqrt(F[d])` |
+| `011` | `FRCP fd` | `F[d] ← 1 / F[d]` |
+| `100` | `FRSQRT fd` | `F[d] ← 1 / sqrt(F[d])` |
+| `101` | `FFLOOR fd` | Round toward negative infinity |
+| `110` | `FCEIL fd` | Round toward positive infinity |
+| `111` | `FTRUNC fd` | Round toward zero |
+
+The last three operations return integral values in the native FP format.
+`FDIV`, `FSQRT`, `FRCP` and `FRSQRT` are individually optional. The reference
+result rounds the mathematical value once to the native format.
+
+### I.6 Integer transfers and conversions
+
+```text
+11 ddd aaa 11110 ooo
+```
+
+| `ooo` | instruction | operation |
+|:---:|---|---|
+| `000` | `FMV.X.F rd, fa` | Copy FP bits to an integer register |
+| `001` | `FMV.F.X fd, ra` | Copy integer bits to an FP register |
+| `010` | `FCVT.F.I fd, ra` | Signed XLEN integer to native FP |
+| `011` | `FCVT.F.U fd, ra` | Unsigned XLEN integer to native FP |
+| `100` | `FCVT.I.F rd, fa` | Native FP to signed XLEN integer |
+| `101` | `FCVT.U.F rd, fa` | Native FP to unsigned XLEN integer |
+| `110` | `FCLASS rd, fa` | Classify `F[a]` into a one-hot mask in `R[d]` |
+| `111` | Reserved | Undefined |
+
+The two bit-copy instructions require `FLEN = XLEN`; otherwise their encodings
+are reserved. Numeric conversions do not require equal widths. FP-to-integer
+conversions truncate toward zero, clamp out-of-range results to the destination
+range and return the destination maximum for NaN.
+
+`FCLASS` sets exactly one bit. Bits 0 through 9 denote, in order: negative
+infinity, negative normal, negative subnormal, negative zero, positive zero,
+positive subnormal, positive normal, positive infinity, signaling NaN and
+quiet NaN. All higher bits are zero.
+
+## Appendix J. RC64 Width Extension
+
+RC64 is a proposal, not an implemented target. It sets `XLEN = 64` and
+inherits the RC32 `min`, `sys` and `full` profiles with the changes below.
+It adds no registers and does not include RC32X.
+
+### J.1 Architectural Width and Addressing
+
+Registers, byte addresses, links and interrupt return addresses are 64 bits
+wide. Compact immediates extend to 64 bits. Instruction lengths, compact
+branch reach and immediate shift counts are unchanged. Optional variable
+shifts follow section E.1.
+
+`JALL` and `JMPL` retain the absolute 21-bit target in section C.3. `JALR`
+accepts a full 64-bit byte address. `LDPC` loads a 64-bit literal using the
+same displacement as in RC32:
+
+```text
+R[d] ← M64[pc_next + sx9({ r[0], r[7:1], 0 })]
+```
+
+### J.2 Memory Access
+
+`M64[a]` denotes the 64-bit native word at byte address `a`. `LD`, `ST`,
+`LDX` and `LDPC` require eight-byte alignment. Compact `LD` and `ST` retain
+seven displacement bits, now in units of eight bytes (−512 to +504 bytes):
+
+```text
+simm = sx10({ i[2:1], i[7:3], 0, 0, 0 })
+```
+
+All three profiles add `ww=10` for 32-bit accesses in section 3.2:
+
+| `fffff` | `wwE` | instruction | operation |
+|:---:|:---:|---|---|
+| `01010` | `100` | `LDW rd, [ra]` | `R[d] ← zx32(M32[R[a]])` |
+| `01010` | `101` | `LDWS rd, [ra]` | `R[d] ← sx32(M32[R[a]])` |
+| `01011` | `100` | `STW rs, [ra]` | `M32[R[a]] ← R[s][31:0]` |
+
+These accesses require four-byte alignment and are indivisible in ordinary
+memory. Section 2 applies otherwise. `ww=11` remains reserved.
+
+### J.3 Sign and Zero Extension
+
+All three RC64 profiles add the following in-place operations to the group
+in section 5.1. With `ooo=100`, the `aaa` field holds `wwE` as in section 3.2,
+not a register selector.
+
+```text
+11 ddd wwE 10001 100
+```
+
+| `wwE` | instruction | operation |
+|:---:|---|---|
+| `001` | `SEXTB rd` | `R[d] ← sx8(R[d][7:0])` |
+| `010` | `ZEXTH rd` | `R[d] ← zx16(R[d][15:0])` |
+| `011` | `SEXTH rd` | `R[d] ← sx16(R[d][15:0])` |
+| `100` | `ZEXTW rd` | `R[d] ← zx32(R[d][31:0])` |
+| `101` | `SEXTW rd` | `R[d] ← sx32(R[d][31:0])` |
+
+`ZEXTB rd` is an alias for `ANDI rd, 255`. The `wwE` values `000`, `110`
+and `111` are reserved in this group.
+
+## Appendix K. Complete Instruction Encoding Table
+
+This table includes the proposed encodings in Appendices D, I and J. FP rows
+are subject to the format and operation requirements in Appendix I.
+In the profile / extension column, `all` includes RC16, RC32, RC64 and Nano.
+RC32 inherits RC16 instructions unless marked `RC16 only`. RC64 inherits
+RC32 mainline instructions, not RC32X. `RC32` and `RC64` identify the width
+that introduces an instruction. A profile qualifier includes that profile
+and every larger ordered profile. A displayed immediate-shift range
+constrains the corresponding encoded count;
 the `2..8` and `2..32` rows therefore exclude the separately listed one-bit
 encoding.
 
@@ -1213,6 +1152,7 @@ encoding.
 | `10010111rrrrrrrr` | — | `BLTZ rel8` | all |
 | `10011111rrrrrrrr` | — | `BGEZ rel8` | all |
 | `10100111rrrrrrrr` | — | `JMP8 rel8` | all |
+| `10111111aaaaaaaa` | — | `JALZ addr8` | all |
 | `11dddaaa00000bbb` | — | `ADD rd, ra, rb` | all |
 | `11dddaaa00001bbb` | — | `SUB rd, ra, rb` | all |
 | `11dddaaa00010bbb` | — | `SLT rd, ra, rb` | RC16 |
@@ -1223,24 +1163,64 @@ encoding.
 | `11dddaaa00111bbb` | — | `MUL rd, ra, rb` | RC16 full |
 | `11dddaaa01000bbb` | — | `LDX rd, [ra+rb]` | all |
 | `11dddaaa01010000` | — | `LDB rd, [ra]` | all |
+| `11dddaaa01010001` | — | `LDBS rd, [ra]` | RC16 |
 | `11dddaaa01010010` | — | `LDH rd, [ra]` | RC32 |
+| `11dddaaa01010011` | — | `LDHS rd, [ra]` | RC32 |
+| `11dddaaa01010100` | — | `LDW rd, [ra]` | RC64 |
+| `11dddaaa01010101` | — | `LDWS rd, [ra]` | RC64 |
 | `11dddaaa01011000` | — | `STB rs, [ra]` | all |
 | `11dddaaa01011010` | — | `STH rs, [ra]` | RC32 |
+| `11dddaaa01011100` | — | `STW rs, [ra]` | RC64 |
 | `11dddaaa01100000` | — | `SRLI rd, ra, 1` | all |
 | `11dddaaa01100bbb` | — | `SRLI rd, ra, 2..8` | RC16 full |
 | `11dddaaa01101000` | — | `SRAI rd, ra, 1` | all |
 | `11dddaaa01101bbb` | — | `SRAI rd, ra, 2..8` | RC16 full |
-| `11dddaaa01110000` | — | `LDBS rd, [ra]` | RC16 |
-| `11dddaaa01110010` | — | `LDHS rd, [ra]` | RC32 |
+| `11dddaaa01110010` | — | `FLH fd, [ra]` | FP binary16 storage |
+| `11dddaaa01110011` | — | `FSH fs, [ra]` | FP binary16 storage |
+| `11dddaaa01110100` | — | `FLW fd, [ra]` | FP binary32 storage |
+| `11dddaaa01110101` | — | `FSW fs, [ra]` | FP binary32 storage |
+| `11dddaaa01110110` | — | `FLD fd, [ra]` | FP binary64 storage |
+| `11dddaaa01110111` | — | `FSD fs, [ra]` | FP binary64 storage |
 | `11dddaaa01111bbb` | — | `SLLI rd, ra, 1..8` | RC16 full |
 | `11dddaaa10000bbb` | — | `DIVU rr, rq, rb` | RC16 MDU |
 | `11dddaaa10001000` | — | `FSL1 rd, ra` | RC16 |
 | `11dddaaa10001001` | — | `FSR1 rd, ra` | RC16 |
 | `11dddaaa10001010` | — | `SLL rd, ra` | RC16 VSH |
 | `11dddaaa10001011` | — | `SRL rd, ra` | RC16 VSH |
+| `11ddd00110001100` | — | `SEXTB rd` | RC64 |
+| `11ddd01010001100` | — | `ZEXTH rd` | RC64 |
+| `11ddd01110001100` | — | `SEXTH rd` | RC64 |
+| `11ddd10010001100` | — | `ZEXTW rd` | RC64 |
+| `11ddd10110001100` | — | `SEXTW rd` | RC64 |
 | `11dddaaa10001111` | — | `SRA rd, ra` | RC16 VSH |
-| `11dddaaa10100bbb` | — | `MULHU rl, rh, rb` | RC16 MDU |
+| `11dddaaa10100bbb` | — | `MULHU rl, rh, rb` | RC16 MULHU or MDU |
 | `11dddaaa11000bbb` | — | `ADDS rd, Sa, rb` | RC16/RC32 ADDS |
+| `11dddaaa11001bbb` | — | `FMAC fd, fa, fb` | FP optional |
+| `11dddaaa11010bbb` | — | `FADD fd, fa, fb` | FP |
+| `11dddaaa11011bbb` | — | `FSUB fd, fa, fb` | FP |
+| `11dddaaa11100bbb` | — | `FMUL fd, fa, fb` | FP |
+| `11dddaaa11101000` | — | `FMOV fd, fa` | FP |
+| `11dddaaa11101001` | — | `FDIV fd, fa` | FP optional |
+| `11dddaaa11101010` | — | `FMIN fd, fa` | FP |
+| `11dddaaa11101011` | — | `FMAX fd, fa` | FP |
+| `11dddaaa11101100` | — | `FEQ fd, fa` | FP |
+| `11dddaaa11101101` | — | `FLT fd, fa` | FP |
+| `11dddaaa11101110` | — | `FLE fd, fa` | FP |
+| `11ddd00011101111` | — | `FNEG fd` | FP |
+| `11ddd00111101111` | — | `FABS fd` | FP |
+| `11ddd01011101111` | — | `FSQRT fd` | FP optional |
+| `11ddd01111101111` | — | `FRCP fd` | FP optional |
+| `11ddd10011101111` | — | `FRSQRT fd` | FP optional |
+| `11ddd10111101111` | — | `FFLOOR fd` | FP |
+| `11ddd11011101111` | — | `FCEIL fd` | FP |
+| `11ddd11111101111` | — | `FTRUNC fd` | FP |
+| `11dddaaa11110000` | — | `FMV.X.F rd, fa` | FP, FLEN=XLEN |
+| `11dddaaa11110001` | — | `FMV.F.X fd, ra` | FP, FLEN=XLEN |
+| `11dddaaa11110010` | — | `FCVT.F.I fd, ra` | FP |
+| `11dddaaa11110011` | — | `FCVT.F.U fd, ra` | FP |
+| `11dddaaa11110100` | — | `FCVT.I.F rd, fa` | FP |
+| `11dddaaa11110101` | — | `FCVT.U.F rd, fa` | FP |
+| `11dddaaa11110110` | — | `FCLASS rd, fa` | FP |
 | `11000aaa11111000` | — | `RET Sa` | RC16 |
 | `11101aaa11111000` | — | `RETI Sa` | RC16 sys |
 | `11dddaaa11111001` | — | `JALR Sd, ra` | RC16 |
@@ -1250,8 +1230,8 @@ encoding.
 | `1101000011111000` | — | `CLI` | RC16 sys |
 | `1111100011111000` | — | `STI` | RC16 sys |
 | `1101100011111000` | — | `IFLUSH` | RC16/RC32 sys + iflush |
-| `00ddd00000110100` | `llllllllllllllll` | `JALL Sd, addr16` | RC16 Sys/Full |
-| `0000000000110100` | `llllllllllllllll` | `JMPL addr16` | RC16 Sys/Full |
+| `00ddd00000110100` | `llllllllllllllll` | `JALL Sd, addr16` | RC16 only, Sys/Full |
+| `0000000000110100` | `llllllllllllllll` | `JMPL addr16` | RC16 only, Sys/Full |
 | `00dddhhhhh110100` | `llllllllllllllll` | `JALL Sd, addr21` | RC32 Sys/Full |
 | `00000hhhhh110100` | `llllllllllllllll` | `JMPL addr21` | RC32 Sys/Full |
 | `00dddaaa00000000` | `DDAABB0000000bbb` | `ADD Xd, Xa, Xb` | RC32X |
@@ -1263,46 +1243,31 @@ encoding.
 | `00dddaaa00000000` | `DDAABB0000110bbb` | `XOR Xd, Xa, Xb` | RC32X |
 | `00dddaaa00000000` | `DDAABB0000111bbb` | `MUL Xd, Xa, Xb` | RC32X full |
 | `00dddaaa00000000` | `DDAABB0001000bbb` | `LDX Xd, [Xa+Xb]` | RC32X |
-| `00dddaaa00000000` | `DDAABB0001010bbb` | `LDB Xd, [Xa+Xb]` | RC32X |
-| `00dddaaa00000000` | `DDAABB0101010bbb` | `LDH Xd, [Xa+Xb]` | RC32X |
 | `00dddaaa00000000` | `DDAA000001100000` | `SRLI Xd, Xa, 1` | RC32X |
 | `00dddaaa00000000` | `DDAABB0001100bbb` | `SRLI Xd, Xa, 2..32` | RC32X full |
 | `00dddaaa00000000` | `DDAABB0101100bbb` | `SRL Xd, Xa, Xb` | RC32X VSH |
 | `00dddaaa00000000` | `DDAA000001101000` | `SRAI Xd, Xa, 1` | RC32X |
 | `00dddaaa00000000` | `DDAABB0001101bbb` | `SRAI Xd, Xa, 2..32` | RC32X full |
 | `00dddaaa00000000` | `DDAABB0101101bbb` | `SRA Xd, Xa, Xb` | RC32X VSH |
-| `00dddaaa00000000` | `DDAABB0001110bbb` | `LDBS Xd, [Xa+Xb]` | RC32X |
-| `00dddaaa00000000` | `DDAABB0101110bbb` | `LDHS Xd, [Xa+Xb]` | RC32X |
 | `00dddaaa00000000` | `DDAABB0001111bbb` | `SLLI Xd, Xa, 1..32` | RC32X full |
 | `00dddaaa00000000` | `DDAABB0101111bbb` | `SLL Xd, Xa, Xb` | RC32X VSH |
 | `00dddaaa00000000` | `DDAABB0010000bbb` | `DIVU Xr, Xq, Xb` | RC32X MDU |
-| `00dddaaa00000000` | `DDAABB0010001bbb` | `FSL1 Xd, Xa, Xb` | RC32X |
-| `00dddaaa00000000` | `DDAABB0110001bbb` | `FSR1 Xd, Xa, Xb` | RC32X |
-| `00dddaaa00000000` | `DDAABB0010100bbb` | `MULHU Xl, Xh, Xb` | RC32X MDU |
-| `00ddd000DD000100` | `iiiiiiiiiiiiiiii` | `LDI Xd, uimm16` | RC32X |
-| `00ddd001DD000100` | `iiiiiiiiiiiiiiii` | `LUIL Xd, uimm16` | RC32X |
-| `00ddd010DD000100` | `iiiiiiiiiiiiiiii` | `ADDI Xd, simm16` | RC32X |
-| `00ddd011DD000100` | `iiiiiiiiiiiiiiii` | `SLTI Xd, simm16` | RC32X |
-| `00ddd100DD000100` | `iiiiiiiiiiiiiiii` | `ANDI Xd, uimm16` | RC32X |
-| `00ddd101DD000100` | `iiiiiiiiiiiiiiii` | `ORI Xd, uimm16` | RC32X |
-| `00ddd110DD000100` | `iiiiiiiiiiiiiiii` | `XORI Xd, uimm16` | RC32X |
-| `00ddd111DD000100` | `iiiiiiiiiiiiiiii` | `SLTIU Xd, simm16` | RC32X |
-| `00ddd001DD010100` | `iiiiiiiiiiiiiiii` | `AUIPC Xd, imm16` | RC32X |
-| `00dddaaaDD100100` | `iiiiiiiiiiiiiiii` | `JALR Sd, [Xa+simm16]` | RC32X |
+| `00dddaaa00000000` | `DDAABB0010100bbb` | `MULHU Xl, Xh, Xb` | RC32X MULHU or MDU |
+| `00dddaaaDDAA0001` | `0000iiiiiiiiiiii` | `ADDI Xd, Xa, simm12` | RC32X |
+| `00dddaaaDDAA0001` | `0010iiiiiiiiiiii` | `SLTI Xd, Xa, simm12` | RC32X |
+| `00dddaaaDDAA0001` | `0011iiiiiiiiiiii` | `SLTIU Xd, Xa, simm12` | RC32X |
+| `00dddaaaDDAA0001` | `0100iiiiiiiiiiii` | `ANDI Xd, Xa, simm12` | RC32X |
+| `00dddaaaDDAA0001` | `0101iiiiiiiiiiii` | `ORI Xd, Xa, simm12` | RC32X |
+| `00dddaaaDDAA0001` | `0110iiiiiiiiiiii` | `XORI Xd, Xa, simm12` | RC32X |
+| `00ddd000DD000100` | `iiiiiiiiiiiiiiii` | `LDI Xd, imm16` | RC32X |
+| `00ddd001DD000100` | `rrrrrrrrrrrrrrrr` | `LDPC Xd, rel16` | RC32X |
+| `00ddd010DD000100` | `iiiiiiiiiiiiiiii` | `LUI Xd, imm16` | RC32X |
+| `00ddd011DD000100` | `iiiiiiiiiiiiiiii` | `AUIPC Xd, imm16` | RC32X |
 | `00dddaaaDDAA0101` | `iiiiiiiiiiiiiii0` | `LDB Xd, [Xa+simm]` | RC32X |
 | `00dddaaaDDAA0101` | `iiiiiiiiiiiiii01` | `LDH Xd, [Xa+simm]` | RC32X |
-| `00dddaaaDDAA0101` | `iiiiiiiiiiiii011` | `LDW Xd, [Xa+simm]` | RC32X |
+| `00dddaaaDDAA0101` | `iiiiiiiiiiiii011` | `LD Xd, [Xa+simm]` | RC32X |
 | `00dddaaaDDAA0110` | `iiiiiiiiiiiiiii0` | `STB Xd, [Xa+simm]` | RC32X |
 | `00dddaaaDDAA0110` | `iiiiiiiiiiiiii01` | `STH Xd, [Xa+simm]` | RC32X |
-| `00dddaaaDDAA0110` | `iiiiiiiiiiiii011` | `STW Xd, [Xa+simm]` | RC32X |
+| `00dddaaaDDAA0110` | `iiiiiiiiiiiii011` | `ST Xd, [Xa+simm]` | RC32X |
 | `00dddaaaDDAA0111` | `iiiiiiiiiiiiiii0` | `LDBS Xd, [Xa+simm]` | RC32X |
 | `00dddaaaDDAA0111` | `iiiiiiiiiiiiii01` | `LDHS Xd, [Xa+simm]` | RC32X |
-| `00dddaaaDDAA1100` | `000rrrrrrrrrrrrr` | `BEQ Xd, Xa, rel13` § | RC32X |
-| `00dddaaaDDAA1100` | `001rrrrrrrrrrrrr` | `BNE Xd, Xa, rel13` § | RC32X |
-| `00dddaaaDDAA1100` | `010rrrrrrrrrrrrr` | `BLT Xd, Xa, rel13` § | RC32X |
-| `00dddaaaDDAA1100` | `011rrrrrrrrrrrrr` | `BGE Xd, Xa, rel13` § | RC32X |
-| `00dddaaaDDAA1100` | `100rrrrrrrrrrrrr` | `BLTU Xd, Xa, rel13` § | RC32X |
-| `00dddaaaDDAA1100` | `101rrrrrrrrrrrrr` | `BGEU Xd, Xa, rel13` § | RC32X |
-
-§ In an RC32X conditional branch, `Xd=r0` supplies a literal zero comparison
-operand as specified in section D.4.

@@ -3,10 +3,11 @@
         .weak __riscc_heap_limit
         .type __riscc_heap_limit,@function
 __riscc_heap_limit:
-        MOV r1, r7
 #ifdef __RISCC_NANO__
-        JMP r6
+        MOV r1, r6
+        JMP r7
 #else
+        MOV r1, r7
         RET     S3
 #endif
         .size __riscc_heap_limit, .-__riscc_heap_limit
