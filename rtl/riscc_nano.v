@@ -37,7 +37,7 @@ module riscc_nano #(
     localparam [2:0] ST_FETCH_CAPTURE = 3'd0;  // capture fetched instruction
     localparam [2:0] ST_DECODE        = 3'd2;
     localparam [2:0] ST_MEM_WAIT      = 3'd1;  // memory read latency
-    localparam [2:0] ST_READ_RB       = 3'd6;  // stream rb into operand_b_q
+    localparam [2:0] ST_READ_RA       = 3'd6;  // stage ra for all register operations
     localparam [2:0] ST_PREP          = 3'd7;  // address/SLTU prepass
     localparam [2:0] ST_MEM_XFER      = 3'd4;  // load/store data stream
     localparam [2:0] ST_EXECUTE       = 3'd5;
@@ -46,9 +46,10 @@ module riscc_nano #(
     reg [15:0] instr_q;
     reg [15:0] pc_q;
     reg [15:0] addr_q;
-    reg [15:0] operand_b_q;
+    reg [15:0] staged_q;
     reg [3:0]  bit_idx_q;
     reg        first_bit_q;
+    reg        previous_half_q;
     reg        alu_carry_q;
     reg        pc_carry_q;
     reg        r0_zero_q;
@@ -84,25 +85,15 @@ module riscc_nano #(
     wire branch_plane = immediate_group & (aaa == 3'b111);
     wire branch_group = branch_plane & ~(&ddd);
 
-    // Undefined Nano encodings intentionally alias implemented operations;
-    // software must not depend on the aliases. No separate reserved-opcode
-    // decode is implemented.
-
-    wire alu_function_group = ~f5[4] & ~f5[3];
-    wire memory_shift_function_group = ~f5[4] &  f5[3];
-
-    wire register_alu_op = register_group & alu_function_group;
-    wire register_memory_shift_group = register_group & memory_shift_function_group;
-
-    // SLT is undefined in Nano; its slot shares the comparison prepass.
-    wire sltu_op = register_alu_op & ~f5[2] & f5[1];
-    // Nano keeps only the right-shift arm. Full-only 01_110/111 may alias it.
-    wire right_shift_op = register_group & memory_shift_function_group & f5[2];
+    // JALR aliases the right-shift decode, but jump writeback wins.
+    // Undefined Nano encodings may alias implemented instructions.
+    wire sltu_op = register_group & ~f5[3] & f5[1] & ~f5[2];
+    wire right_shift_op = register_group & f5[3] & f5[2];
     wire arithmetic_shift = f5[0];
     // Keep the serial memory plane deliberately loose. LDX uses 01_000;
     // direct loads use 01_010 and stores use 01_011. Reserved width, signed,
     // and program-memory encodings may alias these paths in Nano.
-    wire register_memory_op = register_memory_shift_group & ~right_shift_op;
+    wire register_memory_op = register_group & f5[3] & ~f5[2];
     // JALR rd, ra lives in the register-indirect group (11_111, bbb=001);
     // Nano has no S-bank, so ddd names a general register and rd == r0
     // writes no link (plain jump).
@@ -118,30 +109,46 @@ module riscc_nano #(
     wire store_op = mem_op & mem_store_decode;
     wire load_op = mem_op & ~mem_store_decode;
     wire byte_access = register_memory_op & f5[1];
-    // The memory stream is ignored on stores, so the byte decode need not
-    // distinguish loads here.
+
     // The held memory word is the instruction until a data read replaces it.
     // Share its bit selector between immediates/branches and load writeback.
-    // LUI consumes the instruction's low byte during the upper serial half;
-    // other immediates obtain that half from their sign-extension logic.
+    // Repeat the low byte for immediates: LUI uses it in the upper half,
+    // and JALZ needs instruction bit 0 again at target bit 8.
     wire lui_op = immediate_group & (aaa == 3'b001);
-    wire mem_bit_index_hi = byte_access ? addr_q[0] :
-                           (bit_idx_q[3] & ~lui_op);
+    wire mem_bit_index_hi = byte_access ? addr_q[0] : (bit_idx_q[3] & ~immediate_group);
+`ifdef RISCC_ECP5
+    // Explicit hard muxes keep this 16:1 selector at eight LUT4 sites.
+    wire [3:0] quads;
+    wire [1:0] octets;
+    wire mem_data_bit;
+    genvar i;
+    generate
+        for (i = 0; i < 4; i = i+1) begin : quad
+            wire [3:0] data = mem_rdata[4*i +: 4];
+            PFUMX m(.BLUT(bit_idx_q[0] ? data[1] : data[0]),
+                    .ALUT(bit_idx_q[0] ? data[3] : data[2]),
+                    .C0(bit_idx_q[1]), .Z(quads[i]));
+        end
+        for (i = 0; i < 2; i = i+1) begin : octet
+            L6MUX21 m(.D0(quads[2*i]), .D1(quads[2*i+1]),
+                      .SD(bit_idx_q[2]), .Z(octets[i]));
+        end
+    endgenerate
+    L6MUX21 lane(.D0(octets[0]), .D1(octets[1]),
+                 .SD(mem_bit_index_hi), .Z(mem_data_bit));
+`else
     wire mem_data_bit = mem_rdata[{mem_bit_index_hi, bit_idx_q[2:0]}];
+`endif
     // Nano byte loads are unsigned, so the streamed upper byte is zero.
     wire mem_stream_bit = mem_data_bit &
                           ~(byte_access & bit_idx_q[3]);
-    wire needs_rb_pass = register_alu_op | register_memory_op;
-
-    wire [2:0] dest_reg_idx = ddd;
 
     // ------------------------------------------------------------------
     // Synchronous register-file schedule
     // ------------------------------------------------------------------
-    // With this state encoding, ~state_q[0] selects DECODE/READ_RB plus two
-    // harmless don't-care phases. select_ddd wins in MEM_XFER, so stores
-    // still read their data register.
-    wire select_bbb = needs_rb_pass & ~state_q[0] & ~last_bit;
+    // Stage ra first. Request rb on the last READ_RA cycle so that its
+    // first bit arrives in PREP or EXECUTE. Shifts and JALR ignore rb.
+    wire select_bbb = register_group & (state_q[0] | last_bit);
     // Start reading store data on the last PREP bit. The same selection
     // on the last EXECUTE bit is harmless: FETCH ignores the RF output.
     wire select_ddd = immediate_group | (state_q[0] & last_bit) | in_mem_xfer;
@@ -149,11 +156,7 @@ module riscc_nano #(
                              select_bbb ? bbb : aaa;
     // Byte stores repeat the low byte in both lanes; mem_wmask selects
     // the destination. PREP already requests bit zero on its final cycle.
-    // In PREP/MEM_XFER, instr_q[15] distinguishes register-memory operations
-    // from compact immediate memory operations. The SLTU alias is harmless
-    // because it never observes the address or byte-lane controls.
-    wire loose_byte_decode = instr_q[15] & f5[1];
-    wire repeat_byte = in_mem_xfer & loose_byte_decode;
+    wire repeat_byte = in_mem_xfer & byte_access;
     wire [3:0] rf_read_bit_idx =
         {bit_idx_next[3] & ~repeat_byte, bit_idx_next[2:0]};
     wire [6:0] rf_raddr = {rf_read_reg, rf_read_bit_idx};
@@ -161,7 +164,7 @@ module riscc_nano #(
     wire rf_read_bit;
     wire rf_we;
     wire rf_wdata;
-    wire [6:0] rf_waddr = {dest_reg_idx, bit_idx_q};
+    wire [6:0] rf_waddr = {ddd, bit_idx_q};
 
     riscc_rf #(
         .WIDTH(1),
@@ -189,18 +192,13 @@ module riscc_nano #(
     // ------------------------------------------------------------------
     // Bit-serial ALU
     // ------------------------------------------------------------------
-    wire lhs_enable = ~(immediate_group & ~aaa[2] & ~aaa[1]);
-    // SUB and SLTU both set f5[0]. Only defined register ALU operations
-    // use subtraction; the jump path discards the ALU result.
+    // Register operations add staged ra to streamed rb. Invert rb for
+    // SUB/SLTU, or suppress it for direct byte addresses (ra + 0).
+    wire use_rf = ~((immediate_group & ~aaa[2] & ~aaa[1]) | byte_access);
     wire subtract = register_group & ~f5[2] & ~f5[3] & f5[0];
-
-    wire lhs_bit = rf_read_bit & lhs_enable;
-    // Shift/jump ALU results are discarded, so every register-class opcode
-    // may select the parked register operand here.
-    wire rhs_bit = register_group ? operand_b_q[0] : imm_stream_bit;
-    wire adder_rhs_bit = rhs_bit ^ subtract;
-    wire [1:0] alu_sum = {1'b0, lhs_bit} + {1'b0, adder_rhs_bit} +
-                         {1'b0, alu_carry_q};
+    wire rf_bit = (rf_read_bit & use_rf) ^ subtract;
+    wire addend = register_group ? staged_q[0] : imm_stream_bit;
+    wire [1:0] alu_sum = {1'b0, rf_bit} + {1'b0, addend} + {1'b0, alu_carry_q};
     wire sum_bit = alu_sum[0];
     // SLTU subtracts during PREP; only result bit zero emits the parked borrow.
     wire sltu_result = ~alu_carry_q;
@@ -231,16 +229,16 @@ module riscc_nano #(
                         {1'b0, pc_carry_q};
     wire pc_sum_bit = pc_sum[0];
 
-    // Keep only bits 8:1 of the displacement stream for the absolute target.
-    // The PC adder simultaneously supplies PC+2 to the JALR writeback path.
-    wire page_bit = branch_offset_bit & ((bit_idx_q != 0) && (bit_idx_q <= 8));
-    wire jump_bit = register_group ? operand_b_q[0] : page_bit;
+    // Delaying the half selector by one serial clock enables bits 1..8.
+    // Hold it across fetch so bit 0 stays clear even on consecutive calls.
+    wire page_bit = mem_data_bit & ~previous_half_q;
+    wire jump_bit = register_group ? staged_q[0] : page_bit;
     wire next_pc_bit = jump_op ? jump_bit : pc_sum_bit;
     wire link_pc_bit = pc_sum_bit;
 
-    // The final SRAI fill is the source/result sign still in operand_b_q[0].
+    // The final SRAI fill is the source/result sign still in staged_q[0].
     wire shift_result_bit = last_bit ?
-                            (arithmetic_shift & operand_b_q[0]) : operand_b_q[1];
+                            (arithmetic_shift & staged_q[0]) : staged_q[1];
 
     wire writes_rd = ~(branch_group | mem_op | (jump_op & ~(|ddd)));
     // Loads write only during MEM_XFER. In EXECUTE the remaining
@@ -250,7 +248,7 @@ module riscc_nano #(
                       right_shift_op ? shift_result_bit :
                       sltu_op ? (first_bit_q & sltu_result) : alu_result_bit;
     assign rf_we = (in_execute & writes_rd) | (in_mem_xfer & load_op);
-    wire writes_r0 = rf_we & (dest_reg_idx == 3'd0);
+    wire writes_r0 = rf_we & (ddd == 3'd0);
 
     // ------------------------------------------------------------------
     // Datapath state updates
@@ -266,12 +264,13 @@ module riscc_nano #(
             pc_q <= {next_pc_bit, pc_q[15:1]};
             addr_q <= {next_pc_bit, addr_q[15:1]};
         end else if (in_prep) begin
-            addr_q <= {loose_byte_decode ? rf_read_bit : sum_bit,
-                       addr_q[15:1]};
+            addr_q <= {sum_bit, addr_q[15:1]};
         end
 
-        if (serial_active)
-            operand_b_q <= {rf_read_bit, operand_b_q[15:1]};
+        if (serial_active) begin
+            staged_q <= {rf_read_bit, staged_q[15:1]};
+        end
+        if (in_execute) previous_half_q <= bit_idx_q[3];
 
         // Branches observe only completed writes. The last bit streamed
         // into r0 leaves its sign in r0_negative_q without a separate enable.
@@ -283,6 +282,7 @@ module riscc_nano #(
         // Reset assignments are last intentionally: reset has priority.
         // Other datapath registers are overwritten before they are observed.
         if (rst) begin
+            previous_half_q <= 1'b1;
             pc_q <= RESET_PC;
             addr_q <= RESET_PC;
             r0_zero_q <= 1'b1;
@@ -297,9 +297,9 @@ module riscc_nano #(
         case (state_q)
             ST_FETCH_WAIT:    state_q <= ST_FETCH_CAPTURE;
             ST_FETCH_CAPTURE: state_q <= ST_DECODE;
-            ST_DECODE:        state_q <= register_group ? ST_READ_RB :
+            ST_DECODE:        state_q <= register_group ? ST_READ_RA :
                                           imm_mem_group ? ST_PREP : ST_EXECUTE;
-            ST_READ_RB:       if (last_bit)
+            ST_READ_RA:       if (last_bit)
                                   state_q <= (register_memory_op | sltu_op) ?
                                              ST_PREP : ST_EXECUTE;
             ST_PREP:          if (last_bit)
@@ -337,7 +337,7 @@ module riscc_nano #(
     assign mem_addr  = addr_q[15:1];
     assign mem_we    = in_execute & first_bit_q & store_op;
     assign mem_oe_n  = state_q[2];
-    assign mem_wdata = operand_b_q;
+    assign mem_wdata = staged_q;
     assign mem_wmask = byte_access ? {addr_q[0], ~addr_q[0]} : 2'b11;
 
     // ------------------------------------------------------------------

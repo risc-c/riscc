@@ -416,7 +416,7 @@ build/fmax/ecp5/nano.mhz: $(FMAX_RTL)
 	@$(call compact_synth,$(RF_DEFINES_ecp5-block) -DRISCC_FMAX_NANO rtl/riscc_nano.v $(FMAX_TOP),riscc_fmax_top,write_json $(@:.mhz=.json))
 	@$(NEXTPNR_ECP5) --25k --package CABGA256 --speed 6 \
 	  --lpf-allow-unconstrained --freq 40 --seed $(PNR_SEED) \
-	  --placer-heap-alpha 0.2 --placer-heap-timingweight 600 --tmg-ripup \
+	  --placer sa --starttemp 2 --tmg-ripup \
 	  --json $(@:.mhz=.json) --textcfg $(@:.mhz=.config) >$(@:.mhz=.log) 2>&1
 	@awk $(FMAX_AWK) $(@:.mhz=.log) > $@
 

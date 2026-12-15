@@ -92,21 +92,30 @@ repeat an access while the address is held.
 
 Nano executes one instruction at a time using a one-bit ALU and register
 file. It fetches and decodes the instruction, then makes 16-clock passes
-over its operands, least-significant bit first. For two-register operations,
-one pass saves an operand in a staging register; the execution pass combines
-it with the other register's bit stream and writes the result back.
+over its operands, least-significant bit first. Every register-format
+instruction stages `ra` first. Arithmetic operations then stream `rb` from
+the register file. Shifts and `JALR` use the staged value directly.
 
-Memory instructions first calculate and retain an address, then transfer
-data between the 16-bit memory port and the bit-serial register file.
+The same adder computes `ra + offset` for `LD` and `ST`, `ra + rb` for
+`LDX`, and `ra + 0` for `LDB` and `STB`. Nano holds the address while it
+transfers data between the 16-bit memory port and the serial register file.
 Stores assemble a complete halfword before writing it. Byte stores repeat
 the low byte in both lanes and enable only the addressed lane. Nano requires
 fixed-latency synchronous memory and has no interrupts or wait-state support.
 
 Nano [zero-page calls](PROGRAMMING.md#zero-page-calls) use the same
 `0xbf00 | (target & 0xfe) | (target >> 8)` encoding as mainline. The PC
-adder writes `PC+2` to R7 through the `JALR` link path while the branch
-stream supplies target bits 8:1. Return with `JMP R7`. R6 is the stack
-pointer and is not modified by the call.
+adder writes `PC+2` to R7 through the `JALR` link path. The immediate
+stream repeats the low instruction byte, so target bits 1–7 come from the
+same instruction bits and target bit 8 comes from bit 0. Return with
+`JMP R7`. The call leaves the stack pointer R6 unchanged.
+
+#### ECP5 memory options
+
+With a separate 2 KiB program/data EBR, a single read/write port needs
+one LUT4 for `!mem_oe_n | mem_we` and leaves the other port free. Using
+both ports instead, connect `mem_oe_n` to read port A's `CSA0` (chip select
+`000`) and `mem_we` to write port B's `CEB`. Neither signal needs a LUT.
 
 ### Serial cores
 
@@ -482,7 +491,7 @@ target-specific BTB sizes above.
 
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
 |---|---:|---:|---:|---:|
-| Nano | 85 | 106 | 85 | 71.8 |
+| Nano | 79 | 100 | 79 | 72.3 |
 | RC16 Fast DSP | 469 | 515 | 515 | 230.1 |
 | RC16 Fast soft | 504 | 555 | 560 | 236.9 |
 | RC32 Fast DSP | 778 | 876 | 879 | 402.0 |
@@ -491,9 +500,11 @@ target-specific BTB sizes above.
 | RC32 Cached DSP | — | 1864 | 1868 | 749.1 |
 
 Nano uses the same ABC mapping in `mk/measure.mk` for area and timing.
-The block-RF implementation uses 85 sites and one EBR. Timing-driven
-placement uses heap alpha 0.2 and timing weight 600. Seed 1 reaches
-81.21 MHz; the median across seeds 1–128 is 76.84 MHz.
+The standalone block-RF implementation uses 79 LUT4 sites, 77 flip-flops
+and one EBR. With simulated annealing placement, seed 1 reaches 93.91 MHz
+and the median across seeds 1–128 is 87.95 MHz. See
+[ECP5 memory options](#ecp5-memory-options)
+for connecting program/data memory.
 
 ECP5 Fast DSP uses one DSP block at XLEN=16 and
 three at XLEN=32; Agilex uses one and two. Default Cached uses the same DSP counts.
@@ -539,7 +550,7 @@ arithmetic configurations, including MULHU.
 
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
 |---|---:|---:|
-| Nano | 76.84 | 278.40 |
+| Nano | 87.95 | 293.69 |
 | RC16 Fast DSP | 114.38 | 250.63 |
 | RC16 Fast soft | 107.61 | 268.74 |
 | RC32 Fast DSP | 101.10 | 229.31 |
@@ -575,7 +586,7 @@ other cores use the same timing model on both targets.
 | RC16 Full /16 | 24.47 | 83.08 | 81.0 | 190.4 |
 | RC16 Full + MulH /16 | 24.80 | 83.88 | 79.7 | 198.7 |
 | RC16 Full + MulDiv /16 | 24.20 | 81.25 | 70.4 | 146.8 |
-| Nano | 2.47 | 8.96 | 29.1 | 42.3 |
+| Nano | 2.83 | 9.46 | 35.8 | 44.3 |
 | RC16 Fast DSP | 85.55 | 187.47 | 166.1 | 276.2 |
 | RC16 Fast soft | 72.94 | 182.16 | 130.3 | 260.7 |
 | RC16 Cached DSP | 58.17 | 174.41 | 47.5 | 121.1 |
@@ -875,7 +886,8 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 
 | Core | Configuration | FPGA | Logic area | Fmax (MHz) | Source |
 |---|---|---|---:|---:|---|
-| RISC-C RC16 Nano (with RF) | 16-bit architecture, one-bit serial datapath, MLAB RF | Agilex 3 | 71.8 ALMs | 278.40 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano (with RF) | One-bit serial datapath, 1 EBR for RF | ECP5 | 79 LUT4s | 87.95 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1` | Agilex 3 | 760.5 ALMs | 209.82 | [RISC-C measurement conditions](#measurement-conditions) |
@@ -888,14 +900,14 @@ An [Agilex 3 ALM](https://docs.altera.com/r/docs/817231/current/agilextm-3-fpgas
 has an eight-input fracturable LUT structure; a
 [7-series LUT](https://docs.amd.com/r/en-US/ug474_7Series_CLB/Look-Up-Table)
 has six inputs and can split into two five-input functions with shared inputs.
-There is no workload-independent conversion between their counts. ECP5 and
-iCE40 LUT4 counts would be useful for a same-family comparison, but changing
-the unit alone does not normalize different memory, carry and packing resources.
+There is no workload-independent conversion between their counts. Memory,
+carry and packing resources also differ across FPGA families.
 
-All RISC-C area figures include their MLAB register files (RF). The RISC-C
-rows use Quartus Pro 26.1, device `A3CZ135BB18AE7S`, seed 1 and the
-post-fit restricted-Fmax estimate. Nano, Min `/1` and Full `/32` include their
-MLAB register files, with no block RAM or DSP blocks. Cached's ALM count includes the MLAB register
+The ECP5 Nano row uses the median Fmax over seeds 1–128 and one EBR for
+the register file. The Agilex 3 rows include MLAB register files and use
+Quartus Pro 26.1, device `A3CZ135BB18AE7S`, seed 1 and the post-fit
+restricted-Fmax estimate. On Agilex 3, Nano, Min `/1` and Full `/32` use
+no block RAM or DSP blocks. Cached's ALM count includes the MLAB register
 file and cache metadata; Cached also uses two M20Ks, with Quartus estimating
 two DSP blocks needed after dense packing.
 The source snapshot for this fit matches the current RTL. VexRiscv reports
