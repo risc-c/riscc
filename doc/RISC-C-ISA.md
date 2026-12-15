@@ -10,7 +10,7 @@ The RISC-C specification and reference implementations are released under
 the ISC License and may be used, copied, modified, and distributed for any
 purpose, with or without fee.
 
-Version: `v0.23.0`.
+Version: `v0.23.1`.
 
 Author: Arto Vuori <avuori@iki.fi>
 
@@ -18,8 +18,10 @@ Author: Arto Vuori <avuori@iki.fi>
 
 RC16 has `XLEN = 16`. The `min` profile defines the base instruction set;
 `sys` and `full` add instructions as listed in [section 9](#9-profiles).
-The [appendices](#appendices) cover variants and extensions.
-[Appendix K](#appendix-k-complete-instruction-encoding-table) lists all encodings.
+
+
+The [appendices](#appendices) cover variants, extensions and encoding details.
+[Appendix J](#appendix-j-complete-instruction-encoding-table) lists all encodings.
 
 Unless specified otherwise, registers, addresses and native data words are
 XLEN bits wide. Instructions are aligned to two bytes.
@@ -252,8 +254,9 @@ The branch-group format is:
 10 ccc 111 rrrrrrrr
 ```
 
-The eight encoded bits hold a rotated signed instruction-halfword
-displacement `rel8`, relative to the next instruction:
+For relative branches (`ccc` = `000` through `100`), the eight encoded bits
+hold a rotated signed instruction-halfword displacement `rel8`, relative to
+the next instruction:
 
 ```text
 encoded r[7:1] = rel8[6:0]
@@ -272,10 +275,39 @@ two bytes.
 | `011` | `BGEZ rel8` | branch if `R[0][XLEN-1] == 0` |
 | `100` | `JMP8 rel8` | unconditional branch |
 | `101..110` | reserved | undefined |
-| `111` | `JALZ addr8` | absolute call, link in `S7` (`r7` on Nano); see Appendix H |
+| `111` | `JALZ addr8` | zero-page call, link in `S7`; see [section 4.3](#43-zero-page-call-jalz) |
 
 For a taken relative branch, `pc ← pc_target`; otherwise `pc ← pc_next`.
-`JALZ` uses an absolute target instead.
+
+### 4.3 Zero-Page Call (JALZ)
+
+`JALZ` calls an absolute address in the zero page and saves the address of
+the next instruction.
+
+```text
+10 111 111 aaaaaaaa
+```
+
+The zero-page base `ZBASE` is zero in every profile.
+
+`JALZ` uses the same bit mapping as compact branches and `LDPC`, but
+`addr8` is an unsigned absolute halfword address, not a signed displacement.
+
+```text
+encoded a[7:1] = addr8[6:0]
+encoded a[0]   = addr8[7]
+pc_target = zx9({ a[0], a[7:1], 0 })
+```
+
+| instruction | operation |
+|---|---|
+| `JALZ addr8` | `S[7] ← pc_next`¹; `pc ← pc_target` |
+
+Assembly operands are absolute byte addresses from `0x0000` to `0x01fe`
+in steps of two. Encode `0xbf00 | (target & 0xfe) | (target >> 8)`.
+Return with `RET S7`.
+
+¹ Nano uses `r7` for the link. See [§A.4](#a4-zero-page-call).
 
 ## 5. Register-Format Instructions
 
@@ -366,7 +398,7 @@ The remaining `bbb` values have the following definitions:
 
 | `bbb` | instruction | operation |
 |---|---|---|
-| `001` | `JALR Sd, ra` | if `d != 0`, `S[d] ← pc_next`; `pc ← R[a]` |
+| `001` | `JALR Sd, ra` | if `d != 0`, `S[d] ← pc_next`²; `pc ← R[a]` |
 | `010` | `MFS rd, Sa` | `R[d] ← S[a]` |
 | `011` | `MTS Sd, ra` | `S[d] ← R[a]` |
 | `100..111` | reserved | undefined |
@@ -375,6 +407,8 @@ The remaining `bbb` values have the following definitions:
 
 
 `JMP ra` is an alias for `JALR S0, ra`.
+
+² Nano uses a general register for the link. See [§A.3](#a3-register-indirect-control-transfer).
 
 ## 7. Absolute Long Call
 
@@ -493,11 +527,11 @@ An `X` marks a mandatory instruction. Aliases share the listed encodings.
 
 [Appendix A](#appendix-a-nano-profile) defines Nano, a separate RC16 variant.
 [Appendix C](#appendix-c-rc32-width-extension) defines the RC32 mainline
-profiles. [Appendix J](#appendix-j-rc64-width-extension) proposes RC64.
+profiles. [Appendix I](#appendix-i-rc64-width-extension) proposes RC64.
 [Appendix D](#appendix-d-rc32x-register-extension) proposes RC32X.
 
 The appendices define exceptions to the base rules, including uses of
-otherwise reserved encodings. [Appendix K](#appendix-k-complete-instruction-encoding-table)
+otherwise reserved encodings. [Appendix J](#appendix-j-complete-instruction-encoding-table)
 indexes all instruction encodings.
 
 ## Optional Extensions
@@ -514,7 +548,7 @@ mainline profiles, not Nano.
 | `iflush` | `IFLUSH` | Sys, Full | Appendix G |
 | `vsh` (experimental) | `SLL`, `SRL`, `SRA` | Full | Appendix E |
 | `adds` (experimental) | `ADDS` | Min, Sys, Full | Appendix F |
-| `fp` (proposed) | Native scalar floating point | Not implemented | Appendix I |
+| `fp` (proposed) | Native scalar floating point | Not implemented | Appendix H |
 
 An implementation need not provide every extension supported by the
 simulator. See the [Hardware manual](HARDWARE.md#core-families) for core
@@ -543,10 +577,10 @@ Nano defines only the following compact instructions:
 | register | `ADD`, `SUB`, `SLTU`, `AND`, `OR`, `XOR` |
 | shift | `SRLI rd, ra, 1`, `SRAI rd, ra, 1` |
 | indirect control | `JALR rd, ra` |
-| direct call | `JALZ addr8` (Appendix H) |
+| direct call | `JALZ addr8` ([section 4.3](#43-zero-page-call-jalz)) |
 
 These instructions use their base RC16 encodings and semantics except for
-`JALR`, specified below, and the `JALZ` link register.
+`JALR` and the `JALZ` link register, specified below.
 All other instruction encodings, including every long-instruction encoding,
 are undefined in Nano.
 
@@ -556,6 +590,10 @@ Nano redefines the base register-indirect `JALR` encoding as `JALR rd, ra`. It
 writes `pc_next` to general register `rd` and transfers control through `R[a]`.
 With `rd = r0`, no link is written; this is a plain register jump, spelled
 `JMP ra`. A call spells its link destination explicitly as `JALR rd, ra`.
+
+### A.4 Zero-Page Call
+
+`JALZ addr8` writes `pc_next` to `r7` instead of `S7`. Return with `JMP r7`.
 
 ## Appendix B. Multiply-Divide Instructions (MDU) Extension
 
@@ -887,39 +925,13 @@ metadata. Registers and `IE` are unchanged.
 software must first make the writes visible using the platform's ordering
 rules, then execute `IFLUSH` before entering the modified code.
 
-## Appendix H. Zero-Page Call (JALZ)
-
-Every profile implements this compact call (section 4.2). The condition
-field also names register 7 in the profile's link register bank.
-
-```text
-10 111 111 aaaaaaaa
-```
-
-`JALZ` uses the same bit mapping as compact branches and `LDPC`, but
-`addr8` is an unsigned absolute halfword address, not a signed displacement.
-
-```text
-encoded a[7:1] = addr8[6:0]
-encoded a[0]   = addr8[7]
-```
-
-| instruction | operation |
-|---|---|
-| `JALZ addr8` (mainline) | `S[7] ← pc_next`; `pc ← zx9({ a[0], a[7:1], 0 })` |
-| `JALZ addr8` (Nano) | `R[7] ← pc_next`; `pc ← zx9({ a[0], a[7:1], 0 })` |
-
-Assembly operands are absolute byte addresses from `0x0000` to `0x01fe`
-in steps of two. Encode `0xbf00 | (target & 0xfe) | (target >> 8)`.
-Return with `RET S7` on mainline or `JMP r7` on Nano.
-
-## Appendix I. Scalar Floating-Point (FP) Extension
+## Appendix H. Scalar Floating-Point (FP) Extension
 
 **Draft.** Scalar FP is optional for RC16, RC32 and the RC64 proposal.
 All instructions occupy one halfword. The opcode assignments and arithmetic
 rules below are proposed, not implemented.
 
-### I.1 Registers and precision
+### H.1 Registers and precision
 
 `f0..f7` are eight independent floating-point registers, denoted `F[0]..F[7]`.
 Their reset values are unspecified. `FLEN` is fixed for a given configuration,
@@ -934,7 +946,7 @@ destination is written.
 The reference behavior is native precision, round-to-nearest with ties to
 even, and gradual underflow. Arithmetic and format conversions producing NaN
 return a canonical quiet NaN (positive sign, only the quiet bit set in the
-fraction). Sections I.5 and I.6 specify other rounding rules where applicable.
+fraction). Sections H.5 and H.6 specify other rounding rules where applicable.
 
 An implementation may use reduced significand precision for arithmetic,
 treat subnormal inputs as signed zero, or flush subnormal results to signed
@@ -943,7 +955,7 @@ per affected operation, including where rounding occurs. They do not change
 register formats, native loads and stores, bit copies, sign operations or
 `FCLASS`.
 
-### I.2 Loads and stores
+### H.2 Loads and stores
 
 ```text
 11 ddd aaa 01110 wwS
@@ -966,7 +978,7 @@ without changing the source. Native transfers are bit copies. Memory is
 little-endian. Unaligned accesses are undefined. Section 2.1 applies; transfers
 wider than XLEN have no additional atomicity guarantee.
 
-### I.3 Three-register arithmetic
+### H.3 Three-register arithmetic
 
 ```text
 11 ddd aaa fffff bbb
@@ -986,7 +998,7 @@ rounding the intermediate product.
 `FMOV fd, fa` is the canonical floating-point register copy. Hardware may
 fuse it with a following `FMAC` or unary operation as described in section 1.4.
 
-### I.4 Two-register operations and comparisons
+### H.4 Two-register operations and comparisons
 
 ```text
 11 ddd aaa 11101 ooo
@@ -1001,14 +1013,14 @@ fuse it with a following `FMAC` or unary operation as described in section 1.4.
 | `100` | `FEQ fd, fa` | `R[0] ← (F[d] == F[a]) ? 1 : 0` |
 | `101` | `FLT fd, fa` | `R[0] ← (F[d] < F[a]) ? 1 : 0` |
 | `110` | `FLE fd, fa` | `R[0] ← (F[d] <= F[a]) ? 1 : 0` |
-| `111` | Unary subgroup | section I.5 |
+| `111` | Unary subgroup | section H.5 |
 
 Comparisons leave both FP registers unchanged. They return zero if either
 operand is NaN and treat the two signed zeros as equal. `FMIN` and `FMAX`
 select the number if exactly one operand is NaN and return a canonical NaN
 if both are NaNs. For opposite signed zeros, `FMIN` selects −0 and `FMAX` +0.
 
-### I.5 Destructive unary operations
+### H.5 Destructive unary operations
 
 ```text
 11 ddd uuu 11101 111
@@ -1032,7 +1044,7 @@ The last three operations return integral values in the native FP format.
 `FDIV`, `FSQRT`, `FRCP` and `FRSQRT` are individually optional. The reference
 result rounds the mathematical value once to the native format.
 
-### I.6 Integer transfers and conversions
+### H.6 Integer transfers and conversions
 
 ```text
 11 ddd aaa 11110 ooo
@@ -1059,13 +1071,13 @@ infinity, negative normal, negative subnormal, negative zero, positive zero,
 positive subnormal, positive normal, positive infinity, signaling NaN and
 quiet NaN. All higher bits are zero.
 
-## Appendix J. RC64 Width Extension
+## Appendix I. RC64 Width Extension
 
 RC64 is a proposal, not an implemented target. It sets `XLEN = 64` and
 inherits the RC32 `min`, `sys` and `full` profiles with the changes below.
 It adds no registers and does not include RC32X.
 
-### J.1 Architectural Width and Addressing
+### I.1 Architectural Width and Addressing
 
 Registers, byte addresses, links and interrupt return addresses are 64 bits
 wide. Compact immediates extend to 64 bits. Instruction lengths, compact
@@ -1080,7 +1092,7 @@ same displacement as in RC32:
 R[d] ← M64[pc_next + sx9({ r[0], r[7:1], 0 })]
 ```
 
-### J.2 Memory Access
+### I.2 Memory Access
 
 `M64[a]` denotes the 64-bit native word at byte address `a`. `LD`, `ST`,
 `LDX` and `LDPC` require eight-byte alignment. Compact `LD` and `ST` retain
@@ -1101,7 +1113,7 @@ All three profiles add `ww=10` for 32-bit accesses in section 3.2:
 These accesses require four-byte alignment and are indivisible in ordinary
 memory. Section 2 applies otherwise. `ww=11` remains reserved.
 
-### J.3 Sign and Zero Extension
+### I.3 Sign and Zero Extension
 
 All three RC64 profiles add the following in-place operations to the group
 in section 5.1. With `ooo=100`, the `aaa` field holds `wwE` as in section 3.2,
@@ -1122,10 +1134,10 @@ not a register selector.
 `ZEXTB rd` is an alias for `ANDI rd, 255`. The `wwE` values `000`, `110`
 and `111` are reserved in this group.
 
-## Appendix K. Complete Instruction Encoding Table
+## Appendix J. Complete Instruction Encoding Table
 
-This table includes the proposed encodings in Appendices D, I and J. FP rows
-are subject to the format and operation requirements in Appendix I.
+This table includes the proposed encodings in Appendices D, H and I. FP rows
+are subject to the format and operation requirements in Appendix H.
 In the profile / extension column, `all` includes RC16, RC32, RC64 and Nano.
 RC32 inherits RC16 instructions unless marked `RC16 only`. RC64 inherits
 RC32 mainline instructions, not RC32X. `RC32` and `RC64` identify the width

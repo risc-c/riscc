@@ -155,16 +155,16 @@ module riscc_cached_btb_tb #(
                     2:     read_instr = 16'hfffe;
                     32767: read_instr = jall(3'd1, 32'h0001_0004);
                     32768: read_instr = 16'h0004;
-                    32770: read_instr = regop(3'd1, 3'd1, 5'b11000, 3'd1);
+                    32770: read_instr = regop(3'd1, 3'd1, 5'h1f, 3'd1);
                     default: read_instr = 16'hffff;
                 endcase
             end else if (CASE == 16) begin
                 case (address)
                     0: read_instr = movi(0, 0);
                     1: read_instr = load(1, 0, 0);
-                    2: read_instr = regop(1, 1, 5'b11000, 1); // JALR S1,r1
+                    2: read_instr = regop(1, 1, 5'h1f, 1); // JALR S1,r1
                     3: read_instr = jump(-2);
-                    HIGH_PC: read_instr = regop(0, 1, 5'b11000, 0); // RET S1
+                    HIGH_PC: read_instr = regop(0, 1, 5'h1f, 0); // RET S1
                     default: read_instr = 16'hffff;
                 endcase
             end else if (CASE >= 6) begin
@@ -174,7 +174,7 @@ module riscc_cached_btb_tb #(
                     0: read_instr = jall(3'd1, 32'h0000_0008);
                     1: read_instr = 16'h0008;
                     2: read_instr = jump(-3);
-                    4: read_instr = regop(3'd0, 3'd1, 5'b11000, 3'd0);
+                    4: read_instr = regop(3'd0, 3'd1, 5'h1f, 3'd0);
                     default: read_instr = 16'hffff;
                 endcase
             end
@@ -206,9 +206,9 @@ module riscc_cached_btb_tb #(
         end else if (CASE == 1) begin
             // Exercise an indirect call and RET through the same target.
             mem[0] = movi(3'd1, 8'd8); // r1 = byte target 8
-            mem[1] = regop(1, 1, 5'b11000, 1); // JALR S1,r1
+            mem[1] = regop(1, 1, 5'h1f, 1); // JALR S1,r1
             mem[2] = jump(-2);
-            mem[4] = regop(0, 1, 5'b11000, 0); // RET S1
+            mem[4] = regop(0, 1, 5'h1f, 0); // RET S1
         end else if (CASE == 2) begin
             // An 8 KiB-separated JALL target and branch share the low
             // PC+1 XOR index.  Full tags must reject the stale row at PC0.

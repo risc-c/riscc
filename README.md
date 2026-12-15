@@ -8,12 +8,12 @@ C++, and the family includes both 16- and 32-bit architectures. Implementations
 range from tiny bit-serial cores to a four-stage pipelined core.
 
 RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU,
-using 83 ECP5 LUT4 sites plus one memory block.
+using 85 ECP5 LUT4 sites plus one memory block.
 The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
-in 160 LUT4 sites with a block-RAM register file.
+in 166 LUT4 sites with a block-RAM register file.
 
 The single-issue, in-order RC32 Cached core with MULHU has a core-only
-post-fit restricted Fmax of 217.06 MHz on Agilex 3. It measures 1.4104
+post-fit restricted Fmax of 209.82 MHz on Agilex 3. It measures 1.4104
 DMIPS/MHz with direct SRAM. Branch mispredictions in either direction cost
 one extra clock, with or without local SRAM.
 
@@ -88,11 +88,11 @@ across families.
 
 | Core | FPGA | Logic area | Fmax (MHz) |
 |---|---|---:|---:|
-| RISC-C RC16 Nano (with RF) | Agilex 3 | 71.7 ALMs | 274.95 |
-| RISC-C RC32 Min /1 (with RF) | Agilex 3 | 115.5 ALMs | 287.52 |
-| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 279.4 ALMs | 221.93 |
-| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 857.2 ALMs | 217.06 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 895.0 ALMs | 216.40 |
+| RISC-C RC16 Nano (with RF) | Agilex 3 | 71.8 ALMs | 278.40 |
+| RISC-C RC32 Min /1 (with RF) | Agilex 3 | 106.4 ALMs | 310.85 |
+| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 226.5 ALMs | 219.44 |
+| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 760.5 ALMs | 209.82 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 839.3 ALMs | 206.27 |
 | RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
 | RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |

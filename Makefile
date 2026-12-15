@@ -131,6 +131,7 @@ include mk/toolchain.mk
 include mk/firmware.mk
 include mk/rtl.mk
 include mk/serial.mk
+include mk/jalz.mk
 include mk/wide.mk
 include mk/boards.mk
 include mk/vblank-test.mk
@@ -166,12 +167,14 @@ help:
 	  '  test-cores                  test all RC16 profiles and widths' \
 	  '  test-serial                 test parameterized XLEN, W, PROFILE, MODE' \
 	  '  test-serial-all             test all parameterized serial configurations' \
+	  '  test-serial-jalz            test zero-page calls on all serial cores' \
 	  '  test-wide                   test full-width XLEN, PROFILE, MDU, MODE' \
 	  '  test-wide-all               test all ten full-width configurations' \
 	  '  test-wide-irq-all           sweep interrupts across full-width instructions' \
 	  '  test-extension              test EXTENSION and MODE' \
 	  '  test-extensions             test all arithmetic extensions' \
-	  '  test-nano                   test Nano' \
+	  '  test-nano                   test Nano, including JALZ' \
+	  '  test-nano-jalz              test Nano zero-page calls and returns' \
 	  '  test-fast                   test XLEN, MEMORY and MULTIPLIER' \
 	  '  test-fast-all               test all fast-core variants' \
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
@@ -254,6 +257,7 @@ help:
 	  '  fmax-lattice                Lattice Fmax tables' \
 	  '  fmax-agilex                 Agilex Fmax table' \
 	  '  fmax-all                    all Fmax tables' \
+	  '  test-jalz-cores             test Wide, Fast and Cached zero-page calls' \
 	  '  measure-cached-extensions   ECP5 area/timing for Cached MULH/VSH options' \
 	  '  characterize-agilex         characterize AGILEX_FAMILY' \
 	  '  tables-lattice              tuned Lattice area, Fmax, and benchmarks' \

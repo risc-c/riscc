@@ -96,7 +96,9 @@ module riscc_fast #(
     wire d_reg_alu_group = d_register & (d_f5[4:3] == 2'b00);
     wire d_reg_mem = d_register & (d_f5[4:3] == 2'b01);
     wire d_system = d_register & d_f5[4] & d_f5[3];
-    wire d_reg_store = d_reg_mem & ~d_f5[2] & d_f5[1] & d_f5[0];
+    // 0101S wwE: S selects a store, ww the width and E sign extension.
+    wire d_typed = d_reg_mem & ~d_f5[2] & d_f5[1];
+    wire d_reg_store = d_typed & d_f5[0];
     wire d_multiply = d_reg_alu_group & (&d_f5[2:0]);
     // FSL1/FSR1 use f5=10_001 with ooo[0] selecting right versus left.
     // Reserved functions in the group-10 plane may alias the same paths.
@@ -107,9 +109,8 @@ module riscc_fast #(
     // LDX uses ra+rb. Direct typed accesses use ra.
     wire d_native_load = d_reg_mem & ~d_f5[2] &
                          ~d_f5[1] & ~d_f5[0];
-    wire d_direct_load = d_reg_mem & d_f5[1] & ~d_f5[0];
     wire d_indexed_memory = d_native_load;
-    wire d_reg_memory = d_native_load | d_direct_load | d_reg_store;
+    wire d_reg_memory = d_native_load | d_typed;
     wire d_memory = d_imm_memory | d_reg_memory | d_ldpc;
     wire d_store = d_imm_store | d_reg_store;
     wire d_load = d_memory & ~d_store;
@@ -118,7 +119,10 @@ module riscc_fast #(
     // JALL is the only defined quadrant-00 instruction at either width.
     // Other encodings in this quadrant are undefined in the base ISA.
     wire d_jall = ~|d_class;
-    wire d_link_jump = d_jal | d_jall;
+    // JALZ encodes its S7 destination in ddd. Only JALL adds a literal.
+    wire d_jalz = d_branch & (&d_ddd);
+    wire d_direct = d_jall | d_jalz;
+    wire d_link_jump = d_jal | d_direct;
     // RET/RETI and CLI/STI share bbb=000. ddd[1] selects a return versus a
     // direct IE operation; ddd[2] and ddd[0] duplicate the selected IE value.
     wire d_return = d_control_plane & ~d_ddd[1];
@@ -130,26 +134,23 @@ module riscc_fast #(
                       (d_ddd[1] | d_control_ie_value);
     // Defined byte and halfword selectors differ in bbb[1]. The remaining
     // selectors are reserved and need not enter the width-control cone.
-    wire d_load_byte = (d_direct_load | d_reg_store) & ~d_bbb[1];
-    wire d_signed_byte = d_load_byte & d_f5[2];
+    wire d_load_byte = d_typed & ~d_bbb[1];
     wire d_cmpi = d_imm_alu & (d_aaa == 3'b011);
 
     // Compact funnels read old rd on A and ra on B before writing rd.
     wire [3:0] d_src_a = {d_system & ~d_bbb[0],
         (d_immediate | d_funnel) ? d_ddd : d_aaa};
-    wire d_src_b_is_ddd = d_class[0] &
-        (~d_class[1] | (d_f5[3] & d_f5[0]));
-    wire d_src_b_is_aaa = (d_class[1] & d_f5[4]) |
-        (d_class[0] & ~d_f5[4] & d_f5[3] & d_f5[1]);
+    // B is consumed only by stores (ddd), funnels (aaa), and register
+    // arithmetic/LDX (bbb). LDX shares the memory plane with typed stores.
+    wire d_src_b_is_ddd = ~d_class[1] | (d_f5[3] & d_f5[0]);
     wire [3:0] d_src_b = {1'b0,
-        d_src_b_is_ddd ? d_ddd :
-        d_src_b_is_aaa ? d_aaa : d_bbb};
+        d_src_b_is_ddd ? d_ddd : d_f5[4] ? d_aaa : d_bbb};
 
     wire d_result_we = d_imm_alu | d_shift | d_funnel |
                        d_reg_alu_group |
                        d_move | (d_link_jump & (|d_ddd));
     wire d_we = d_load | d_result_we;
-    wire d_result_system = (d_system & d_bbb[0]) | d_jall;
+    wire d_result_system = (d_system & d_bbb[0]) | d_direct;
     wire [3:0] d_dst = {
         d_result_system,
         d_ddd & {3{~d_cmpi}}
@@ -189,7 +190,7 @@ module riscc_fast #(
     reg x_load_byte_q;
     reg x_signed_byte_q;
     reg x_indirect_q;
-    reg x_jall_q;
+    reg x_direct_q;
     reg [1:0] x_logic_op_q;
     reg x_logic_upper_q;
     reg x_ie_write_q;
@@ -222,7 +223,7 @@ module riscc_fast #(
     wire x_load_byte = x_load_byte_q;
     wire x_signed_byte = x_signed_byte_q;
     wire x_indirect = x_indirect_q;
-    wire x_jall = x_jall_q;
+    wire x_direct = x_direct_q;
     wire x_ie_write = x_ie_write_q;
 
     wire [XLEN-1:0] rf_a;
@@ -242,7 +243,7 @@ module riscc_fast #(
     // six bits come straight from the instruction register.
     wire d_relative = d_branch | d_ldpc;
     wire d_word_offset = (XLEN == 32) && d_imm_memory;
-    wire d_use_offset = d_immediate | d_imm_memory;
+    wire d_use_offset = (d_immediate & ~d_jalz) | d_imm_memory;
     wire d_offset_sign = d_relative ? d_instr[0] :
                          d_word_offset ? d_instr[1] : d_instr[7];
     wire [XLEN-1:0] x_imm_z = {{(XLEN-8){1'b0}}, x_instr_q[7:0]};
@@ -360,7 +361,7 @@ module riscc_fast #(
 
     // Calls and IRQ entry have no ordinary ALU work. They use the same
     // PC operand path as branches and LDPC, with no separate PC adder.
-    wire pc_write = take_irq || x_indirect || x_jall;
+    wire pc_write = take_irq || x_indirect || x_direct;
     wire alu_a_is_pc = x_pc_operand_q || take_irq;
     // Non-arithmetic instructions do not consume the ALU result. Keeping
     // ra as the default removes a full-width zeroing gate on the input.
@@ -435,8 +436,12 @@ module riscc_fast #(
     // Control transfers are RUN instructions with no side state or data
     // transaction. Their redirect does not depend on memory completion logic.
     wire x_redirect = normal_x &&
-        ((x_branch && x_branch_taken) || x_indirect || x_jall);
-    wire [31:0] x_long_target = {11'b0, x_instr_q[10:6], d_instr};
+        ((x_branch && x_branch_taken) || x_indirect || x_direct);
+    // For direct calls the registered link increment is zero for JALZ
+    // and two bytes for JALL. It also holds the target select across stalls.
+    wire [31:0] x_direct_target = x_offset_low_q[1] ?
+        {11'b0, x_instr_q[10:6], d_instr} :
+        {23'b0, x_instr_q[0], x_instr_q[7:1], 1'b0};
     wire redirect = take_irq | x_redirect;
     wire frontend_flush = core_advance && !mem_stall && redirect;
 
@@ -484,9 +489,12 @@ module riscc_fast #(
 
     // ACK controls state enables, not the operand/result selectors. Their
     // values are immaterial while the pipeline and RF write port are held.
+    // Shifts write every step, multiplies only the last. Only calls both
+    // redirect and write, so branch flags need not gate the RF bypass.
+    wire run_write = normal_x && x_we_q && !x_multiply &&
+        (!x_memory || final_data_complete) && (!(x_indirect || x_direct) || !mem_stall);
     wire rf_we = !rst && core_advance &&
-                 ((take_irq && !mem_stall) || (x_finish && x_we_q) ||
-                  x_shift_start || in_shift);
+                 ((take_irq && !mem_stall) || run_write || mul_commit || in_shift);
     wire [3:0] rf_waddr = take_irq ? 4'h8 : x_dst_q;
     // Calls and interrupts share the PC writeback path. IRQ saves PC;
     // short and long calls save PC+1 and PC+2 halfwords respectively.
@@ -548,7 +556,9 @@ module riscc_fast #(
     assign mem_cyc = !rst && (bus_pending_q || mem_stb);
     wire command_accept = mem_stb && !mem_stall;
     wire fetch_accept = command_accept && !data_request;
-    assign data_accept = command_accept && data_request;
+    // A data request always asserts STB on an advancing cycle. Keep the
+    // fetch-space/side-counter path out of immediate load writeback.
+    assign data_accept = !rst && core_advance && data_request && !mem_stall;
     wire early_fetch_reply = !bus_pending_q && fetch_accept && mem_ack;
     wire fetch_reply = fetch_pending && mem_ack;
     wire data_high = memory_second_q || first_word_beat;
@@ -559,11 +569,11 @@ module riscc_fast #(
         {alu_result[XLEN-1:2], data_high} : alu_result[XLEN-1:1];
     wire [XLEN-2:0] next_pc = f_pc_q + 1'b1;
     wire jump_reg = normal_x && x_indirect;
-    wire jump_long = normal_x && x_jall;
+    wire jump_direct = normal_x && x_direct;
     wire [XLEN-2:0] other_address =
-        (next_pc & {XLEN-1{!(take_irq || jump_reg || jump_long)}}) |
+        (next_pc & {XLEN-1{!(take_irq || jump_reg || jump_direct)}}) |
         (rf_a[XLEN-1:1] & {XLEN-1{jump_reg}}) |
-        (x_long_target[XLEN-1:1] & {XLEN-1{jump_long}}) |
+        (x_direct_target[XLEN-1:1] & {XLEN-1{jump_direct}}) |
         {{(XLEN-3){1'b0}}, take_irq, 1'b0};
     assign mem_addr = (data_request || (x_redirect && x_branch)) ?
                       alu_address : other_address;
@@ -615,7 +625,7 @@ module riscc_fast #(
                 x_instr_q <= d_instr[13:0];
                 x_dst_q <= d_dst;
                 x_we_q <= d_we;
-                x_branch_q <= d_branch;
+                x_branch_q <= d_branch & ~d_jalz;
                 x_imm_alu_q <= d_imm_alu;
                 x_multiply_q <= d_multiply;
                 x_bitop_q <= d_shift | d_funnel;
@@ -626,9 +636,10 @@ module riscc_fast #(
                 x_memory_q <= d_memory;
                 x_store_q <= d_store;
                 x_load_byte_q <= d_load_byte;
-                x_signed_byte_q <= (XLEN == 32) ? d_f5[2] : d_signed_byte;
+                x_signed_byte_q <= d_bbb[0];
                 x_indirect_q <= d_return | d_jal;
-                x_jall_q <= d_jall;
+                x_direct_q <= d_direct;
+
                 x_logic_op_q <= d_move ? 2'b11 :
                                 d_imm_alu ? d_aaa[1:0] : d_f5[1:0];
                 x_logic_upper_q <= !d_imm_alu || (|d_aaa[1:0]);

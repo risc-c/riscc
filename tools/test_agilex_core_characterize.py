@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agilex_core_characterize import CACHED_RECIPES, characterize, write_project
+from agilex_core_characterize import CACHED_RECIPES, characterize, main, project_specs, write_project
 from check_agilex_demo import check_timing
 
 
 class ProjectConstraintsTests(unittest.TestCase):
-    def check_project(self, profile, period, optimization, macros=()):
+    def check_project(self, profile, period, optimization, macros=(), wide_area=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             directory = root / profile
@@ -18,34 +18,69 @@ class ProjectConstraintsTests(unittest.TestCase):
                           macros, root / "top.v", 2)
             self.assertIn(f"-period {period}",
                           (directory / f"{profile}.sdc").read_text())
-            self.assertIn(f'OPTIMIZATION_MODE "{optimization}"',
-                          (directory / f"{profile}.qsf").read_text())
+            qsf = (directory / f"{profile}.qsf").read_text()
+            self.assertIn(f'OPTIMIZATION_MODE "{optimization}"', qsf)
+            self.assertEqual("OPTIMIZATION_TECHNIQUE AREA" in qsf,
+                             wide_area or profile.startswith(("fast", "cached")))
 
     def test_cached_uses_selected_efficiency_recipe(self):
-        for profile, (optimization, period) in CACHED_RECIPES.items():
+        periods = {
+            "": (3.75, 3.75), "_mulh": (3.75, 4.1), "_vsh": (3.65, 4.0),
+            "_mulh-vsh": (3.5, 3.65), "_adds": (4.0, 3.75),
+            "_mulh-adds": (3.8, 3.65), "_mulh-vsh-adds": (4.0, 3.75),
+        }
+        expected = {base + suffix: period
+                    for suffix, pair in periods.items()
+                    for base, period in zip(("cached_dsp", "cached32_dsp"), pair)}
+        specs = project_specs(Path.cwd(), "cached")
+        self.assertEqual(set(expected), {spec[1] for spec in specs})
+        self.assertEqual(set(expected), set(CACHED_RECIPES))
+        for _, profile, _, _, macros, _ in specs:
             with self.subTest(profile=profile):
-                self.check_project(profile, f"{period:.3f}", optimization)
+                mode = "HIGH PERFORMANCE EFFORT"
+                if profile in ("cached_dsp_mulh", "cached_dsp_vsh", "cached_dsp_mulh-vsh",
+                               "cached_dsp_mulh-vsh-adds", "cached32_dsp_vsh",
+                               "cached32_dsp_mulh-vsh", "cached32_dsp_mulh-adds"):
+                    mode += " WITH MAXIMUM PLACEMENT EFFORT"
+                self.check_project(profile, f"{expected[profile]:.3f}", mode, macros)
 
     def test_fast_multiplier_recipes(self):
-        self.check_project("fast_soft", "4.000", "AGGRESSIVE AREA")
-        self.check_project("fast32_soft", "4.000", "HIGH PERFORMANCE EFFORT")
-        self.check_project("fast_dsp", "4.000", "HIGH PERFORMANCE EFFORT")
+        for profile in ("fast_dsp", "fast_soft", "fast32_soft"):
+            self.check_project(profile, "3.650",
+                               "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT")
+        self.check_project("fast32_dsp", "4.250", "HIGH PERFORMANCE EFFORT")
 
     def test_nano_recipe(self):
         self.check_project("nano", "4.000", "AGGRESSIVE AREA")
 
-    def test_serial_min_recipes(self):
-        self.check_project("min", "4.000", "AGGRESSIVE AREA")
-        self.check_project("rc32min", "4.000", "HIGH PERFORMANCE EFFORT")
+    def test_serial_recipes(self):
+        specs = {s[0]: s[4] for s in project_specs(Path.cwd(), "all")
+                 if "RISCC_FMAX_SERIAL" in s[4]}
+        self.assertEqual(len(specs), 27)
+        self.check_project("min4", "3.650", "AGGRESSIVE AREA", specs["min4"])
+        self.check_project("rc32min16", "4.000", "AGGRESSIVE AREA",
+                           specs["rc32min16"])
 
     def test_wide_recipes(self):
-        for xlen, area in ((16, {"min", "full"}), (32, {"muldiv"})):
-            for profile in ("min", "sys", "full", "mulh", "muldiv"):
-                with self.subTest(xlen=xlen, profile=profile):
-                    mode = ("AGGRESSIVE AREA" if profile in area
-                            else "HIGH PERFORMANCE EFFORT")
-                    self.check_project(profile, "4.000", mode,
-                                       (f"RISCC_FMAX_WIDE_XLEN={xlen}",))
+        for family in ("wide", "all"):
+            specs = [s for s in project_specs(Path.cwd(), family) if "RISCC_FMAX_WIDE" in s[4]]
+            self.assertEqual(len(specs), 10)
+            for name, profile, width, _, macros, _ in specs:
+                with self.subTest(family=family, name=name):
+                    area = width == 32 or profile in ("min", "sys", "mulh")
+                    self.check_project(profile, "4.000", "HIGH PERFORMANCE EFFORT", macros, area)
+
+    def test_job_budget_does_not_start_concurrent_fitters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for tool in ("quartus_syn", "quartus_fit", "quartus_sta"):
+                (Path(temp) / tool).touch()
+            for flags in ([], ["--parallel-configs", "0"]):
+                args = ["characterize", "--quartus", str(Path(temp) / "quartus_sh"),
+                        "--out", temp, "--prepare-only", "--jobs", "16", *flags]
+                with self.subTest(flags=flags), patch("sys.argv", args), patch("builtins.print") as log:
+                    main()
+                    log.assert_called_once_with(
+                        "Quartus concurrency: 1 projects, 16 threads/project (16 total jobs)", flush=True)
 
     def test_pipelines_reject_result_below_200_mhz(self):
         with tempfile.TemporaryDirectory() as temp:

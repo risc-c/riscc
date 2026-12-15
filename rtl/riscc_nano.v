@@ -80,7 +80,9 @@ module riscc_nano #(
     wire immediate_group = instr_q[15] & ~instr_q[14];
     wire register_group  = instr_q[15] & instr_q[14];
 
-    wire branch_group = immediate_group & (aaa == 3'b111);
+    // JALZ occupies condition 111 so ddd selects the Nano ABI link R7.
+    wire branch_plane = immediate_group & (aaa == 3'b111);
+    wire branch_group = branch_plane & ~(&ddd);
 
     // Undefined Nano encodings intentionally alias implemented operations;
     // software must not depend on the aliases. No separate reserved-opcode
@@ -104,7 +106,7 @@ module riscc_nano #(
     // JALR rd, ra lives in the register-indirect group (11_111, bbb=001);
     // Nano has no S-bank, so ddd names a general register and rd == r0
     // writes no link (plain jump).
-    wire register_jump_op = register_group & f5[4];
+    wire jump_op = (register_group & f5[4]) | (branch_plane & ~branch_group);
 
     // ------------------------------------------------------------------
     // Memory decode and serial read stream
@@ -176,8 +178,9 @@ module riscc_nano #(
     // ------------------------------------------------------------------
     // Immediate stream
     // ------------------------------------------------------------------
-    wire sign_extend_imm = imm_mem_group |
-                           (immediate_group & (aaa == 3'b010)) | branch_group;
+    // Only ADDI needs a signed ALU immediate. Nano has no CMPI (011),
+    // and the branch stream supplies its own sign from instruction bit 0.
+    wire sign_extend_imm = imm_mem_group | (~aaa[2] & aaa[1]);
     wire imm_stream_bit =
         lui_op ? (bit_idx_q[3] ? mem_data_bit : 1'b0) :
         bit_idx_q[3] ? (sign_extend_imm & instr_q[7]) :
@@ -228,18 +231,21 @@ module riscc_nano #(
                         {1'b0, pc_carry_q};
     wire pc_sum_bit = pc_sum[0];
 
-    wire pc_from_operand = register_jump_op;
-    wire next_pc_bit = pc_from_operand ? operand_b_q[0] : pc_sum_bit;
+    // Keep only bits 8:1 of the displacement stream for the absolute target.
+    // The PC adder simultaneously supplies PC+2 to the JALR writeback path.
+    wire page_bit = branch_offset_bit & ((bit_idx_q != 0) && (bit_idx_q <= 8));
+    wire jump_bit = register_group ? operand_b_q[0] : page_bit;
+    wire next_pc_bit = jump_op ? jump_bit : pc_sum_bit;
     wire link_pc_bit = pc_sum_bit;
 
     // The final SRAI fill is the source/result sign still in operand_b_q[0].
     wire shift_result_bit = last_bit ?
                             (arithmetic_shift & operand_b_q[0]) : operand_b_q[1];
 
-    wire writes_rd = ~(branch_group | mem_op | (register_jump_op & ~(|ddd)));
+    wire writes_rd = ~(branch_group | mem_op | (jump_op & ~(|ddd)));
     // Loads write only during MEM_XFER. In EXECUTE the remaining
     // write classes are mutually exclusive, with ALU data as the default.
-    assign rf_wdata = register_jump_op ? link_pc_bit :
+    assign rf_wdata = jump_op ? link_pc_bit :
                       load_op ? mem_stream_bit :
                       right_shift_op ? shift_result_bit :
                       sltu_op ? (first_bit_q & sltu_result) : alu_result_bit;

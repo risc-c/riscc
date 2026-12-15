@@ -14,7 +14,7 @@ check-version:
 	@test "$$(sed -n 's/^Version: `\([^`]*\)`\.$$/\1/p' doc/RISC-C-ISA.md)" = "$(RISCC_VERSION)"
 
 test: test-core
-test-rtl: test-cores test-extensions test-nano test-rc32 \
+test-rtl: test-jalz-cores test-cores test-extensions test-nano test-rc32 \
 	test-applications \
 	test-fast-all test-cached-all test-cached-irq-all \
 	test-peripherals test-funnel test-high-address
@@ -454,7 +454,14 @@ build/test/nano.ok: build/test/nano/tb build/bin/nano.bin FORCE
 	$< build/bin/nano.bin --max-cycles 200000
 	@touch $@
 
-test-nano: build/test/nano.ok
+.PHONY: test-nano-jalz
+test-nano: build/test/nano.ok test-nano-jalz
+
+test-nano-jalz: test/riscc_nano_jalz_tb.v rtl/riscc_nano.v $(RISCC_RF_RTL) $(TRACE_RTL)
+	@mkdir -p build/test/nano
+	iverilog -g2012 -Irtl/test -DRISCC_TRACE -s riscc_nano_jalz_tb \
+	  -o build/test/nano/jalz.vvp $< rtl/riscc_nano.v
+	vvp build/test/nano/jalz.vvp
 
 FAST_DEFINES_dsp :=
 FAST_DEFINES_soft := -DRISCC_FAST_SOFT_MUL

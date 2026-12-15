@@ -13,11 +13,17 @@ MATRIX_ROWS = (
     ("full", "full"),
     ("RC32 min", "rc32min"),
     ("RC32 sys", "rc32sys"),
+    ("RC32 full", "rc32full"),
 )
 OTHER_ROWS = (
     ("nano", "nano", 1),
     ("full paired MulH /16", "mulh", 16),
     ("full paired MulDiv /16", "muldiv", 16),
+    ("RC32 min /32", "min", 32),
+    ("RC32 sys /32", "sys", 32),
+    ("RC32 full /32", "full", 32),
+    ("RC32 full MulH /32", "mulh", 32),
+    ("RC32 full MulDiv /32", "muldiv", 32),
     ("fast DSP (default)", "fast_dsp", 16),
     ("fast soft", "fast_soft", 16),
     ("fast32 DSP", "fast32_dsp", 32),

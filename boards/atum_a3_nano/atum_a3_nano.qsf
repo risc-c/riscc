@@ -3,6 +3,7 @@ set_global_assignment -name FAMILY "Agilex 3"
 set_global_assignment -name DEVICE A3CZ135BB18AE7S
 set_global_assignment -name TOP_LEVEL_ENTITY top
 source ../../../boards/shared/agilex3.qsf
+set_global_assignment -name GLOBAL_PLACEMENT_EFFORT "MAXIMUM EFFORT"
 set_global_assignment -name VERILOG_FILE ../../../boards/atum_a3_nano/rtl/top.v
 set_global_assignment -name VERILOG_FILE ../../../boards/atum_a3_nano/rtl/atum_tfp410_init.v
 set_global_assignment -name SDC_FILE ../../../boards/atum_a3_nano/atum_a3_nano.sdc

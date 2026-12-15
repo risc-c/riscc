@@ -40,6 +40,23 @@ test-serial-all: $(foreach xlen,16 32,$(foreach profile,$(RC16_PROFILES), \
   $(foreach width,$(SERIAL_WIDTHS_$(xlen)),$(foreach mode,$(TEST_MODES), \
     build/test/serial/$(xlen)/$(profile)/$(width)/$(mode).ok))))
 
+.PHONY: test-serial-jalz
+test-serial-all: test-serial-jalz
+
+define SERIAL_JALZ_TEST
+test-serial-jalz: build/test/serial/$(1)/$(2)/$(3)/jalz.ok
+build/test/serial/$(1)/$(2)/$(3)/jalz.ok: test/riscc_serial_jalz_tb.v rtl/riscc_serial.v $(RISCC_RF_RTL) FORCE
+	@mkdir -p $$(@D)
+	iverilog -g2012 -DRISCC_TRACE -s riscc_serial_jalz_tb \
+	  -Priscc_serial_jalz_tb.XLEN=$(1) -Priscc_serial_jalz_tb.W=$(3) \
+	  -Priscc_serial_jalz_tb.PROFILE=$(SERIAL_PROFILE_$(2)) \
+	  -o $$(@D)/jalz.vvp $$< rtl/riscc_serial.v
+	vvp $$(@D)/jalz.vvp
+	@touch $$@
+endef
+$(foreach xlen,16 32,$(foreach profile,$(RC16_PROFILES),$(foreach width,$(SERIAL_WIDTHS_$(xlen)), \
+  $(eval $(call SERIAL_JALZ_TEST,$(xlen),$(profile),$(width))))))
+
 define SERIAL_FUZZ
 fuzz-serial$(if $(filter 32,$(1)),32): $(RISCC_SIM) llvm-riscc
 	@for profile in $(RC16_PROFILES); do \

@@ -227,7 +227,7 @@ module riscc_cached_pipeline_tb #(
                 expected_gap[address] = 3;
 `endif
             end else if (func == 5'h08) expected_gap[address] = 1;
-            else if (func == 5'h0a || func == 5'h0b || func == 5'h0e)
+            else if (func == 5'h0a || func == 5'h0b)
                 expected_gap[address] = 1;
         end
     endtask
@@ -328,11 +328,11 @@ module riscc_cached_pipeline_tb #(
                 mem[2] = 16'h0034 | (5 << 11) |
                          ((CALL_TARGET >> 16) << 6); // JALL S5
                 mem[3] = CALL_TARGET[15:0];
-                put_r(4, 3'd1, 3'd5, 5'h18, 3'd2); // MOV r1, S5
+                put_r(4, 3'd1, 3'd5, 5'h1f, 3'd2); // MFS r1, S5
                 put_mem(5, 1'b1, 3'd1, 3'd7, RESULT_BYTE-DATA_BYTE);
                 put_i(6, 3'd6, 3'd0, DONE_VALUE[7:0]);
                 put_mem(7, 1'b1, 3'd6, 3'd7, DONE_BYTE-DATA_BYTE);
-                put_r(CALL_TARGET >> 1, 3'd0, 3'd5, 5'h18, 3'd0); // RET S5
+                put_r(CALL_TARGET >> 1, 3'd0, 3'd5, 5'h1f, 3'd0); // RET S5
                 // If the return's younger fetch escapes its flush, this
                 // uncounted write makes the exactly-once assertion fail.
                 mem[(CALL_TARGET >> 1) + 1] =
@@ -736,13 +736,13 @@ module riscc_cached_pipeline_tb #(
                 put_r(pc, 3'd1, 3'd7, 5'h0a, 3'd0); pc = pc + 1; // LDB
                 put_mem_after_load(pc, 1'b1, 3'd1, 3'd7, RESULT_BYTE-DATA_BYTE);
                 pc = pc + 1;
-                put_r(pc, 3'd2, 3'd7, 5'h0e, 3'd0); pc = pc + 1; // LDBS
+                put_r(pc, 3'd2, 3'd7, 5'h0a, 3'd1); pc = pc + 1; // LDBS
                 put_mem_after_load(pc, 1'b1, 3'd2, 3'd7, RESULT_BYTE-DATA_BYTE+4);
                 pc = pc + 1;
                 put_r(pc, 3'd3, 3'd6, 5'h0a, 3'd0); pc = pc + 1; // odd LDB
                 put_mem_after_load(pc, 1'b1, 3'd3, 3'd7, RESULT_BYTE-DATA_BYTE+8);
                 pc = pc + 1;
-                put_r(pc, 3'd4, 3'd6, 5'h0e, 3'd0); pc = pc + 1; // odd LDBS
+                put_r(pc, 3'd4, 3'd6, 5'h0a, 3'd1); pc = pc + 1; // odd LDBS
                 put_mem_after_load(pc, 1'b1, 3'd4, 3'd7, RESULT_BYTE-DATA_BYTE+12);
                 pc = pc + 1;
                 put_r(pc, 3'd1, 3'd6, 5'h0b, 3'd0); pc = pc + 1; // STB odd
@@ -754,7 +754,7 @@ module riscc_cached_pipeline_tb #(
                     put_r(pc, 3'd5, 3'd7, 5'h0a, 3'd2); pc = pc + 1; // LDH
                     put_mem_after_load(pc, 1'b1, 3'd5, 3'd7, RESULT_BYTE-DATA_BYTE+24);
                     pc = pc + 1;
-                    put_r(pc, 3'd5, 3'd7, 5'h0e, 3'd2); pc = pc + 1; // LDHS
+                    put_r(pc, 3'd5, 3'd7, 5'h0a, 3'd3); pc = pc + 1; // LDHS
                     put_mem_after_load(pc, 1'b1, 3'd5, 3'd7, RESULT_BYTE-DATA_BYTE+28);
                     pc = pc + 1;
                     put_r(pc, 3'd5, 3'd7, 5'h0b, 3'd2); pc = pc + 1; // STH

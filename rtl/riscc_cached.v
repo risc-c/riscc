@@ -521,7 +521,7 @@ module riscc_cached_pipe #(
     reg x_native_immediate_q, x_native_word_q;
     reg x_load_q, x_store_q;
     reg x_load_byte_q, x_signed_byte_q;
-    reg x_indirect_q, x_jall_q;
+    reg x_indirect_q, x_jall_q, x_jalz_q;
     reg [2:0] x_logic_table_q;
     reg x_ie_write_q;
     reg x_iflush_q;
@@ -581,7 +581,9 @@ module riscc_cached_pipe #(
     wire d_reg_mem = d_register & (d_f5[4:3] == 2'b01);
     wire d_system = d_register & d_f5[4] & d_f5[3] &
         ((ADDS == 0) || d_f5[0]);
-    wire d_reg_store = d_reg_mem & ~d_f5[2] & d_f5[1] & d_f5[0];
+    // 0101S wwE: S selects a store, ww the width and E sign extension.
+    wire d_typed = d_reg_mem & ~d_f5[2] & d_f5[1];
+    wire d_reg_store = d_typed & d_f5[0];
     wire d_mulh = HAS_MULH && d_register && d_f5[4] && !d_f5[3] &&
         d_f5[2] && !d_f5[0];
     wire d_multiply = (d_reg_alu_group & (&d_f5[2:0])) | d_mulh | d_vshift;
@@ -599,8 +601,7 @@ module riscc_cached_pipe #(
     // LDX uses ra+rb. Direct typed accesses use ra.
     wire d_native_load = d_reg_mem & ~d_f5[2] &
                          ~d_f5[1] & ~d_f5[0];
-    wire d_direct_load = d_reg_mem & d_f5[1] & ~d_f5[0];
-    wire d_reg_memory = d_native_load | d_direct_load | d_reg_store;
+    wire d_reg_memory = d_native_load | d_typed;
     wire d_memory = d_imm_memory | d_reg_memory | d_ldpc;
     wire d_store = d_imm_store | d_reg_store;
     wire d_load = d_memory & ~d_store;
@@ -609,7 +610,10 @@ module riscc_cached_pipe #(
     // JALL is the only defined quadrant-00 instruction at either width.
     // Other encodings in this quadrant are undefined in the base ISA.
     wire d_jall = ~|d_class;
-    wire d_link_jump = d_jal | d_jall;
+    // JALZ predicts like JMP8, but ddd encodes S7 and the ALU forms PC+2.
+    wire d_jalz = d_branch & (&d_ddd);
+    wire d_direct = d_jall | d_jalz;
+    wire d_link_jump = d_jal | d_direct;
     // RET/RETI and CLI/STI share bbb=000. ddd[1] selects a return versus a
     // direct IE operation; ddd[2] and ddd[0] duplicate the selected IE value.
     wire d_return = d_control_plane & ~d_ddd[1];
@@ -621,7 +625,7 @@ module riscc_cached_pipe #(
                       (d_ddd[1] | d_control_ie_value) & ~d_iflush;
     // Defined byte and halfword selectors differ in bbb[1]. The remaining
     // selectors are reserved and need not enter the width-control cone.
-    wire d_load_byte = (d_direct_load | d_reg_store) & ~d_bbb[1];
+    wire d_load_byte = d_typed & ~d_bbb[1];
     wire d_cmpi = d_imm_alu & (d_aaa == 3'b011);
 
     // Compact funnels read old rd on A and ra on B before writing rd.
@@ -641,7 +645,7 @@ module riscc_cached_pipe #(
                        d_reg_alu | d_multiply |
                        d_move | (d_link_jump & (|d_ddd));
     wire d_we = d_load | d_result_we;
-    wire d_result_system = (d_system & d_bbb[0]) | d_jall;
+    wire d_result_system = (d_system & d_bbb[0]) | d_direct;
     wire [3:0] d_dst = {
         d_result_system,
         d_ddd & {3{~d_cmpi}}
@@ -658,7 +662,7 @@ module riscc_cached_pipe #(
         d_logic_move || (!d_short_imm && (|d_logic_op)),
         !d_logic_move && (d_short_imm || (^d_logic_op))};
     wire d_alu_pc = d_branch | d_ldpc | d_return | d_link_jump;
-    wire d_alu_immediate = (d_branch && !btb_taken) | d_ldpc | d_imm_memory |
+    wire d_alu_immediate = (d_branch && !d_jalz && !btb_taken) | d_ldpc | d_imm_memory |
         (d_imm_alu & ~d_aaa[2] & d_aaa[1]);
     wire d_alu_rf_b = (d_reg_alu_group & ~d_f5[2]) | d_native_load;
     // An immediate load consumer issues normally, then waits in Execute
@@ -723,9 +727,10 @@ module riscc_cached_pipe #(
             x_load_q <= d_load;
             x_store_q <= d_store;
             x_load_byte_q <= d_load_byte;
-            x_signed_byte_q <= d_f5[2] && (XLEN == 32 || d_load_byte);
+            x_signed_byte_q <= d_bbb[0];
             x_indirect_q <= d_return | d_jal;
             x_jall_q <= d_jall;
+            x_jalz_q <= d_jalz;
             x_logic_table_q <= d_logic_table;
             x_ie_write_q <= d_ie_write;
             x_iflush_q <= d_iflush;
@@ -764,7 +769,9 @@ module riscc_cached_pipe #(
         if (rst)
             x_load_wait_q <= 0;
         else if (core_advance)
-            x_load_wait_q <= d_issue && load_use;
+            // A finishing load cannot redirect. Avoid putting the successor
+            // comparison and BTB recovery on the load-use path.
+            x_load_wait_q <= x_finish && d_valid && load_use;
 
         if (rst)
             x_valid_q <= 0;
@@ -869,7 +876,7 @@ module riscc_cached_pipe #(
     // The cache-only core shares PC-relative operations with the data ALU.
     // Local SRAM needs a direct PC path: this removes operand selection and
     // a separate index adder from its single-clock address path.
-    wire pc_write = x_indirect_q || x_jall_q;
+    wire pc_write = x_indirect_q || x_jall_q || x_jalz_q;
     // Preselect the shared ALU while an IRQ waits for a memory response.
     // The direct local-SRAM PC path switches when that response completes.
     wire irq_alu = irq_waiting && (LOCAL_ADDR_BITS == 0 || !data_pending_q);
@@ -949,7 +956,9 @@ module riscc_cached_pipe #(
     wire x_ready = run_ready || (in_mul && !mul_high_cycle) || in_mul_high || iflush_done;
     // On a prediction miss, JALL consumes its second halfword.
     // A full-tag BTB hit supplies its authoritative cached target until IFLUSH.
-    wire [31:0] x_long_target = {11'b0, x_instr_q[10:6], d_instr};
+    wire [31:0] x_direct_target = x_jalz_q ?
+        {23'b0, x_instr_q[0], x_instr_q[7:1], 1'b0} :
+        {11'b0, x_instr_q[10:6], d_instr};
     wire younger_present = d_valid_q || i_pending_q;
     // Fixed targets are valid until IFLUSH. Only indirect jumps need a
     // full successor comparison; branches check their predicted direction.
@@ -1223,8 +1232,8 @@ module riscc_cached_pipe #(
         {(XLEN-1){1'b1}} >> (XLEN-1-FETCH_INDEX_BITS);
     wire [XLEN-2:0] branch_target = (pc_sum & ~FETCH_INDEX_MASK) |
         {{(XLEN-1-FETCH_INDEX_BITS){1'b0}}, branch_index};
-    // Recovery and cold JALL targets share the BTB write-data selector.
-    wire [XLEN-2:0] resolved_target = x_jall_q ? x_long_target[XLEN-1:1] :
+    // Recovery and cold direct calls share the BTB write-data selector.
+    wire [XLEN-2:0] resolved_target = (x_jall_q || x_jalz_q) ? x_direct_target[XLEN-1:1] :
         x_indirect_q ? rf_a[XLEN-1:1] : branch_target;
     // The mutually exclusive selects serve both address and region selection.
     wire fetch_predicted = !take_irq && !resolved_redirect && predict_btb;
@@ -1247,7 +1256,7 @@ module riscc_cached_pipe #(
     // Classify candidates before selection to keep the wide region decode
     // off the selected fetch-address path.
     wire target_local =
-        x_jall_q ? (({x_long_target[XLEN-1:1], 1'b0} >> LOCAL_ADDR_BITS) == 0) :
+        (x_jall_q || x_jalz_q) ? (({x_direct_target[XLEN-1:1], 1'b0} >> LOCAL_ADDR_BITS) == 0) :
         x_indirect_q ? ((rf_a >> LOCAL_ADDR_BITS) == 0) :
         (({pc_sum, 1'b0} >> LOCAL_ADDR_BITS) == 0);
     assign imem_local = LOCAL_ADDR_BITS != 0 &&
@@ -1477,7 +1486,7 @@ module riscc_cached_cache #(
     wire cpu_request = c_cyc && c_stb && !c_stall;
     wire tag_matches = lookup_valid_q && (tag_word[TAG_BITS-1:0] == req_tag);
     wire lookup_hit = !req_local_q && req_cacheable_q &&
-        (REGISTER_LOOKUP ? tag_hit_q : tag_matches) &&
+        ((REGISTER_LOOKUP || (read_only && refill_relook_q)) ? tag_hit_q : tag_matches) &&
         !(inv_valid && (inv_index == req_index));
     wire lookup_read_hit = lookup_hit && !req_we_q;
 
@@ -1521,8 +1530,10 @@ module riscc_cached_cache #(
     wire [3:0] ram_write_mask = backing_read_reply ? 4'b1111 :
         (req_sel_q & {4{store_hit}});
 
+    // Read-only caches never replay a store collision. Forward the refill
+    // hit instead of muxing the retained index onto the fetch-to-tag path.
     wire [INDEX_BITS-1:0] tag_read_addr =
-        (!REGISTER_LOOKUP && relook) ? req_index : c_index;
+        (!REGISTER_LOOKUP && !read_only && relook) ? req_index : c_index;
     wire clearing = state_q == ST_CLEAR;
     wire clear_reply_tag = state_q == ST_UNCACHED;
     wire tag_write_en = clearing || inv_valid || clear_reply_tag ||
@@ -1672,7 +1683,8 @@ module riscc_cached_cache #(
             refill_relook_q <= 1;
             tag_hit_q <= !refill_invalidated_q && !inv_valid;
         end else if (relook) begin
-            refill_relook_q <= 0;
+            if (REGISTER_LOOKUP || !read_only)
+                refill_relook_q <= 0;
             if (!refill_relook_q)
                 tag_hit_q <= tag_matches;
         end

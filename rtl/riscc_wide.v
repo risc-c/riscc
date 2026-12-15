@@ -93,7 +93,9 @@ module riscc_wide #(
     wire native_immediate = !instr_q[15] && (instr_q[14] || !HAS_SYSTEM);
     wire register_op = instr_q[15] && instr_q[14];
     wire long_jump = HAS_SYSTEM && !instr_q[15] && !instr_q[14];
-    wire branch = immediate && (&ra);
+    wire branch_group = immediate && (&ra);
+    wire jalz = branch_group && (&rd);
+    wire branch = branch_group && !jalz;
     wire load_constant = immediate && !ra[2] && !ra[1];
     wire ldi = load_constant && !ra[0];
     wire lui = (XLEN == 16) && load_constant && ra[0];
@@ -118,7 +120,7 @@ module riscc_wide #(
     wire product = multiply || mulhu;
 
     wire indexed_load = memory_group && !op[2] && !op[1];
-    wire direct_load = memory_group && op[1] && !op[0];
+    wire direct_load = memory_group && !op[2] && op[1] && !op[0];
     wire direct_store = memory_group && !op[2] && op[1] && op[0];
     wire right_shift = memory_group && op[2] && !op[1];
     wire left_shift = HAS_FULL && memory_group && (&op);
@@ -133,7 +135,8 @@ module riscc_wide #(
     wire control = system_group && !rb[1] && !rb[0];
     wire return_op = control && (!HAS_SYSTEM || !rd[1]);
     wire set_ie = HAS_SYSTEM && control && rd[1];
-    wire register_call = system_group && !rb[1] && rb[0];
+    // Both compact calls write PC+2 in DECODE, then redirect in JUMP.
+    wire compact_call = jalz || (system_group && !rb[1] && rb[0]);
     wire system_move = system_group && rb[1];
     wire mts = system_move && rb[0];
     wire has_link = |rd;
@@ -183,12 +186,13 @@ module riscc_wide #(
     wire [2:0] read_reg = read_rd ? rd : read_rb ? rb : ra;
     wire read_system = decoding && system_group && !rb[0];
     wire write_aux = quotient_step || mulhu_high;
-    wire write_system = mts || trapping || linking || (decoding && register_call);
+    wire link_write = linking || (decoding && compact_call);
+    wire write_system = mts || trapping || link_write;
     wire [2:0] write_reg = write_aux ? ra :
                           (trapping || compare_immediate) ? 3'b0 : rd;
     wire rf_we = execute_done || writeback_done || comparing || trapping ||
         shift_step || divide_shift || divide_commit || mulhu_high ||
-        ((linking || (decoding && register_call)) && has_link);
+        (link_write && has_link);
     wire [XLEN-1:0] rf_rdata, result;
     riscc_rf #(.WIDTH(XLEN), .ADDR_WIDTH(4)) regs (
         .clk(clk), .raddr({read_system, read_reg}), .rdata(rf_rdata),
@@ -219,7 +223,7 @@ module riscc_wide #(
     // shift put their result on B and clear A, so RF writeback has one source.
     wire a_pc = decoding || linking || trapping || (executing && ldpc);
     wire a_zero = (executing && (ldi || lui || logic_step || right_step || mulhu_low)) ||
-        (writing && !divide && !two_pass_funnel) || comparing || (jumping && long_jump) ||
+        (writing && !divide && !two_pass_funnel) || comparing || (jumping && !register_op) ||
         (product_step && !data_q[0]) || (shift_step && !left_shift);
     wire [XLEN-1:0] shifted_a = {rf_rdata[XLEN-2:0],
         (remainder_step || divide_commit) && dividend_bit_q};
@@ -236,6 +240,7 @@ module riscc_wide #(
         b_upper = 1'b0;
         case (state_q)
             DECODE: b_immediate = branch_taken;
+            JUMP: b_immediate = immediate;
             EXECUTE: begin
                 b_data = alu_group || indexed_load || mulhu;
                 b_immediate = native_immediate || (immediate && !lui);
@@ -261,7 +266,10 @@ module riscc_wide #(
     wire [XLEN-1:8] scratch_mask = {{(XLEN-16){scratch_high_q}}, {8{scratch_mid_q}}};
     wire [XLEN-1:8] b_high = b_upper ? {{(XLEN-16){1'b0}}, instr_q[7:0]} :
         (scratch_q[XLEN-1:8] & scratch_mask) | (data_q[XLEN-1:8] & {(XLEN-8){b_data}});
-    wire [XLEN-1:0] normal_b = {b_high, b_low};
+    // JALZ is the only immediate in JUMP. Its low bit supplies target bit 8;
+    // the halfword PC discards the duplicate at bit 0.
+    wire [XLEN-1:0] normal_b = {b_high[XLEN-1:9],
+        b_high[8] || (jumping && immediate && instr_q[0]), b_low};
 
     // Both encodings supply the Boolean function directly, one cycle
     // before EXECUTE. The unused 11 code passes B through on other cycles.
@@ -313,7 +321,7 @@ module riscc_wide #(
     assign mem_valid = fetch_request || accessing || linking;
     assign mem_we = accessing && store;
     wire [7:0] load_byte = (byte_access && data_q[0]) ? mem_rdata[15:8] : mem_rdata[7:0];
-    wire load_sign = op[2] && (byte_access ? load_byte[7] : mem_rdata[15]);
+    wire load_sign = rb[0] && (byte_access ? load_byte[7] : mem_rdata[15]);
     // Assemble the memory response in scratch_q. MEMORY_HIGH preserves the
     // first halfword; JALL supplies the five high bits of its target address.
     wire [15:0] response_low = memory_high ? scratch_q[15:0] :
@@ -332,7 +340,7 @@ module riscc_wide #(
             DECODE: begin
                 if (branch || set_ie) state_d = FETCH;
                 else if (long_jump) state_d = LINK;
-                else if (return_op || register_call) state_d = JUMP;
+                else if (return_op || compact_call) state_d = JUMP;
                 else if (needs_operand) state_d = OPERAND;
                 else state_d = EXECUTE;
             end

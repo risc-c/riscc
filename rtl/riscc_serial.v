@@ -41,6 +41,10 @@ module riscc_serial #(
     // Sharing the ALU saves area at W >= 8 but adds a PC pass.
     // RC16 Full keeps its separate PC adder to avoid that cycle cost.
     localparam SHARE_PC_ADDER = W >= 8 && !(XLEN == 16 && HAS_FULL);
+    // A wide target mux costs roughly one LUT per address bit. Instead
+    // Sys/Full stage the target like JALL; Min reuses its shared adder.
+    localparam STAGE_JALZ = HAS_SYSTEM && W >= 8;
+    localparam ALU_JALZ = !HAS_SYSTEM && SHARE_PC_ADDER;
     localparam integer SLICES = XLEN / W;
     localparam integer SLICE_BITS = $clog2(SLICES);
     localparam integer BIT_INDEX_BITS = $clog2(XLEN);
@@ -116,14 +120,18 @@ module riscc_serial #(
     wire long_jump = HAS_SYSTEM && (instr_q[15:14] == 2'b00);
 
     wire branch = immediate && (&aaa);
+    wire jalz = branch && (&ddd);
+    wire staged_call = STAGE_JALZ && jalz;
+    wire alu_call = ALU_JALZ && jalz;
+    wire direct_call = jalz && (W < 8);
     wire ldpc = (XLEN == 32) && immediate && aaa == 1;
-    // LDPC uses PC to form the load address, then subtracts the offset afterward.
-    wire prepare_ldpc = preparing && ldpc;
+    // LDPC forms a load address; Min JALZ rotates PC+2 into S7 before
+    // the final pass. Neither early update retires the instruction.
+    wire early_pc = (preparing && ldpc) || (result_pass && alu_call);
     wire restore_ldpc = executing && ldpc && !trap;
     wire lui = (XLEN == 16) && immediate && aaa == 1;
     wire immediate_alu = immediate && !branch && !ldpc;
-    // Branches share CMPI's decode but do not write a result.
-    wire compare_immediate = immediate && aaa[1] && aaa[0];
+    wire compare_immediate = immediate && (aaa == 3'b011);
 
     // Arithmetic and funnel operations share the buffered ALU operand.
     wire alu_group = register_op && !fn[3];
@@ -135,30 +143,31 @@ module riscc_serial #(
     wire signed_compare = !fn[0];
 
     wire memory_plane = register_op && (fn[4:3] == 2'b01);
-    wire indexed_load = memory_plane && (fn[2:1] == 2'b00);
-    wire direct_load = memory_plane && fn[1] && !fn[0];
-    wire direct_store = memory_plane && (fn[2:0] == 3'b011);
-    wire right_shift = memory_plane && (fn[2:1] == 2'b10);
-    wire left_shift = HAS_FULL && memory_plane && (fn[2:0] == 3'b111);
-    wire shift = right_shift || left_shift;
+    // Typed loads now encode signedness in bbb[0]. Function bit 2
+    // separates all memory operations from the shift group.
+    wire reg_memory = memory_plane && !fn[2];
+    wire indexed_load = reg_memory && !fn[1];
+    wire direct = reg_memory && fn[1];
+    wire direct_load = direct && !fn[0];
+    wire direct_store = direct && fn[0];
+    wire shift = memory_plane && fn[2];
     wire funnel_right = funnel && bbb[0];
 
     wire system_op = register_op && (fn[4:3] == 2'b11);
     wire control = system_op && (bbb[1:0] == 2'b00);
     wire register_jump = system_op && !bbb[1] &&
                          (bbb[0] || !HAS_SYSTEM || !ddd[1]);
-    wire register_link = system_op && !bbb[1] && bbb[0];
+    wire register_link = register_jump && bbb[0];
     wire system_move = system_op && bbb[1];
-    wire link = register_link || literal;
+    wire link = register_link || literal || staged_call || direct_call;
 
-    wire direct = direct_load || direct_store;
-    wire memory_op = memory_immediate || indexed_load || direct || ldpc;
-    wire store_op = (memory_immediate && instr_q[0]) || direct_store;
+    wire memory_op = memory_immediate || reg_memory || ldpc;
+    wire store_op = memory_immediate ? instr_q[0] : direct_store;
     wire byte_access = direct && ((XLEN == 16) || !bbb[1]);
-    wire signed_load = fn[2];
+    wire signed_load = bbb[0];
 
     wire data_operand = alu_group || indexed_load;
-    wire needs_stage = data_operand || shift || register_jump;
+    wire needs_stage = data_operand || shift || register_jump || staged_call;
     wire needs_prepare = memory_op || compare || funnel || multiply;
 
     // Repeated shifts and MUL (Full only).
@@ -199,7 +208,8 @@ module riscc_serial #(
     // MFS and RET/RETI read the system bank; ALU operands use GPRs.
     wire [3:0] read_reg = {system_op && !bbb[0], read_index};
     // Trap entry writes S0; CMPI writes R0. Other writes use ddd.
-    wire write_system = trap || (system_op && bbb[0]) || literal;
+    // Only JALZ writes in the branch group; bank selection need not decode ddd.
+    wire write_system = trap || (system_op && bbb[0]) || literal || branch;
     wire write_zero = trap || compare_immediate;
     wire [3:0] write_reg = {write_system, write_zero ? 3'b000 : ddd};
     wire [SLICE_BITS-1:0] read_slice =
@@ -215,13 +225,13 @@ module riscc_serial #(
     wire [SLICE_BITS-1:0] write_slice = slice_q ^
         ({SLICE_BITS{rotate_load}} & BYTE_SLICES[SLICE_BITS-1:0]);
     wire [BIT_INDEX_BITS-1:0] write_bit = {write_slice, {$clog2(W){1'b0}}};
-    wire writes_result = immediate_alu || arithmetic || funnel || shift || system_move;
+    wire writes_result = alu_call || immediate_alu || alu_group || shift || system_move;
     // With a shared adder only data writers enter the result pass.
-    // Traps and links always enter the PC pass directly.
+    // ALU_JALZ writes its link in the result pass instead of the PC pass.
     wire write_alu = result_pass && (SHARE_PC_ADDER || writes_result);
-    wire write_link = executing && (trap || ((|ddd) && link));
+    wire write_link = executing && (trap || (link && (|ddd)));
     // Only stores and the second word of JALL transfer without RF writes.
-    wire write_load = transferring && !store_op && !literal;
+    wire write_load = transferring && !(store_op || literal);
     wire rf_we = write_alu || write_link || write_load;
     wire [W-1:0] rf_rdata, rf_wdata;
     riscc_rf #(.WIDTH(W), .ADDR_WIDTH(RF_ADDR_BITS)) regs (
@@ -241,9 +251,9 @@ module riscc_serial #(
     wire arithmetic_sign = !memory_immediate && !aaa[2] && aaa[1] && instr_q[7];
     wire immediate_sign = memory_sign || relative_sign || arithmetic_sign;
     wire [7:0] immediate_byte = {instr_q[7:2],
-        instr_q[1] && !((XLEN == 32) && memory_immediate), instr_q[0]};
+        instr_q[1] && !((XLEN == 32) && memory_immediate), instr_q[0] && !alu_call};
     wire [XLEN-1:0] immediate_word =
-        {{(XLEN-8){immediate_sign}}, immediate_byte};
+        {{(XLEN-9){immediate_sign && !alu_call}}, immediate_sign, immediate_byte};
     // LUI swaps bytes by changing the slice index.
     wire [BIT_INDEX_BITS-1:0] immediate_bit = bit_offset ^
         {{(BIT_INDEX_BITS-4){1'b0}}, lui, 3'b0};
@@ -254,11 +264,13 @@ module riscc_serial #(
     // it with both operands zero. LDI/LUI and the first MUL pass also clear A.
     wire subtract = (ordinary_alu && (fn[1] || fn[0])) || compare_immediate;
     wire compare_result = compare && result_pass;
-    wire zero_a = (immediate && !aaa[2] && !aaa[1]) ||
+    wire zero_a = alu_call || (immediate && !aaa[2] && !aaa[1]) ||
                   compare_result || clear_product;
     wire zero_b = system_op || (memory_plane && fn[1]) || compare_result ||
                   (multiply && !(executing && multiplier_bit_q));
-    wire use_pc_adder = SHARE_PC_ADDER && (pc_pass || prepare_ldpc);
+    // Min JALZ reverses the shared adder passes: PC+2, then zero + addr8.
+    wire use_pc_adder = SHARE_PC_ADDER &&
+                        (alu_call ? result_pass : (pc_pass || early_pc));
     wire b_from_data = data_operand && !use_pc_adder;
     wire enable_b = use_pc_adder ? ((branch_taken || ldpc) && !trap) : !zero_b;
     wire [W-1:0] alu_a = rf_rdata & {W{!zero_a}};
@@ -285,8 +297,8 @@ module riscc_serial #(
             else
                 alu_carry_q <= less_than;
         end else if (preparing || result_pass) begin
-            // Each repeated shift/MUL pass starts with carry zero.
-            if (HAS_FULL && last_slice)
+            // No carry into a repeated shift/MUL pass or the JALZ target.
+            if ((HAS_FULL || ALU_JALZ) && last_slice)
                 alu_carry_q <= 1'b0;
             else
                 alu_carry_q <= sum[W];
@@ -297,7 +309,7 @@ module riscc_serial #(
     end
 
     // Branches also have aaa[2] set, but never write an ALU result.
-    wire logic_op = (immediate && aaa[2]) || (ordinary_alu && fn[2]);
+    wire logic_op = (immediate && aaa[2] && !alu_call) || (ordinary_alu && fn[2]);
     wire [1:0] logic_select = immediate ? aaa[1:0] : fn[1:0];
     reg [W-1:0] logic_result;
     always @* begin
@@ -321,7 +333,7 @@ module riscc_serial #(
     wire [W-1:0] left_result = left_bits[W-1:0];
     // SLLI and MUL use low function bits 11; right shifts use 00/01.
     wire [W-1:0] shift_result =
-        (HAS_FULL && fn[1] && fn[0]) ? left_result : right_result;
+        (HAS_FULL && fn[1]) ? left_result : right_result;
 
     // Load result: select the memory lane, then zero- or sign-extend it.
     wire [7:0] addressed_byte = low_bit_q ? response_q[15:8] : response_q[7:0];
@@ -351,9 +363,15 @@ module riscc_serial #(
 
     // Operand and memory buffers
     wire [31:0] literal_address = {11'b0, instr_q[10:6], response_q};
-    wire [XLEN-1:0] literal_word = literal_address[XLEN-1:0];
+    // FETCH already captured the instruction in response_q. JALZ and
+    // aligned JALL share bits 7:1; only JALL needs the upper address.
+    wire [XLEN-1:0] literal_word = STAGE_JALZ ?
+        {literal_address[XLEN-1:9] & {(XLEN-9){literal}},
+         literal ? response_q[8] : response_q[0], response_q[7:1], 1'b0} :
+        literal_address[XLEN-1:0];
+    wire use_literal = STAGE_JALZ ? (literal || jalz) : (transferring && literal);
     wire [W-1:0] data_input =
-        (transferring && literal) ? literal_word[bit_offset +: W] :
+        use_literal ? literal_word[bit_offset +: W] :
         (HAS_FULL && result_pass && (shift || multiply)) ? shift_result : rf_rdata;
     always @(posedge clk) begin
         if (mem_valid)
@@ -379,7 +397,7 @@ module riscc_serial #(
 
     // Update branch flags as R0 is written, without a separate RF read.
     reg zero_q, negative_q;
-    wire write_r0 = rf_we && (write_reg == 0);
+    wire write_r0 = rf_we && !write_system && (compare_immediate || !(|ddd));
     always @(posedge clk)
         if (write_r0) begin
             zero_q <= !(|rf_wdata) && (first_slice || zero_q);
@@ -389,8 +407,9 @@ module riscc_serial #(
     // BEQZ/BNEZ test zero; BLTZ/BGEZ test the sign. Bit 0 inverts the test.
     wire branch_flag = ddd[1] ? negative_q : zero_q;
     wire branch_condition = branch_flag != ddd[0];
-    // Bit 2 selects the unconditional JMP8 family.
-    wire branch_taken = branch && (ddd[2] || branch_condition);
+    // Of the unconditional encodings, only JMP8 (100) wants a displacement.
+    // JALZ (111) needs the unmodified PC+2 as its link; 101/110 are reserved.
+    wire branch_taken = branch && (ddd[2] ? !ddd[0] : branch_condition);
 
     // PC and address registers
     // Aligned PC + (offset | 1) + carry=1 gives PC+2+offset.
@@ -403,9 +422,14 @@ module riscc_serial #(
                                 {{W{1'b0}}, pc_carry_q};
     wire [W:0] pc_sum = SHARE_PC_ADDER ? sum : separate_pc_sum;
     wire [XLEN-1:0] vector_word = {{(XLEN-3){1'b0}}, 3'b100};
+    // Narrow slices already replicate immediate bit 0 into bit 8. Keep just
+    // bits 8:1 for the absolute target, discarding the sign extension.
+    wire [XLEN-1:0] page_mask = {{(XLEN-9){1'b0}}, 8'hff, 1'b0};
+    wire [W-1:0] page_slice = immediate_slice & page_mask[bit_offset +: W];
     wire [W-1:0] next_pc =
         trap ? vector_word[bit_offset +: W] :
-        (register_jump || literal) ? data_q[W-1:0] : pc_sum[W-1:0];
+        (register_jump || literal || staged_call) ? data_q[W-1:0] :
+        direct_call ? page_slice : pc_sum[W-1:0];
     wire advance_pc = pc_pass && !repeat_execute;
     // Discard consumed multiplier slices instead of feeding them back.
     // MUL finishes before any replacement bit can affect the product.
@@ -415,11 +439,11 @@ module riscc_serial #(
     wire [W-1:0] address_input =
         (preparing && !SHARE_PC_ADDER && !ldpc) ? sum[W-1:0] : next_pc;
     always @(posedge clk) begin
-        pc_carry_q <= (advance_pc || prepare_ldpc) ? pc_sum[W] :
+        pc_carry_q <= (advance_pc || early_pc) ? pc_sum[W] :
                                                   !(decoding && take_irq);
         if (rst)
             pc_q <= RESET_PC;
-        else if (advance_pc || prepare_ldpc)
+        else if (advance_pc || early_pc)
             pc_q <= {next_pc, pc_q[XLEN-1:W]};
 
         if (rst)

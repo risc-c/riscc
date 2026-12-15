@@ -21,35 +21,42 @@ TARGET_NS = 4.0
 PIPELINE_TARGET_MHZ = 200.0
 AREA_OPTIMIZATION = "AGGRESSIVE AREA"
 PERFORMANCE_OPTIMIZATION = "HIGH PERFORMANCE EFFORT"
-AREA_PROFILES = {"nano", "min", "full", "rc32full", "fast_soft"}
-# Wide shares profile names across XLENs. RC32 Full and MulH need
-# performance mode to reach 200 MHz; MulDiv fits in area mode.
-WIDE32_AREA_PROFILES = {"muldiv"}
+MAX_PLACEMENT = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
+
 # Selected for highest measured MHz/ALM subject to the 200 MHz requirement.
 # The fitter constraint is a recipe parameter, not the acceptance threshold.
+FAST_RECIPES = {
+    "fast_dsp": (MAX_PLACEMENT, 3.65),
+    "fast_soft": (MAX_PLACEMENT, 3.65),
+    "fast32_dsp": (PERFORMANCE_OPTIMIZATION, 4.25),
+    "fast32_soft": (MAX_PLACEMENT, 3.65),
+}
 CACHED_RECIPES = {
     "cached_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached_dsp_mulh": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached_dsp_vsh": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached_dsp_adds": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached_dsp_adds": (PERFORMANCE_OPTIMIZATION, 4.0),
+    "cached_dsp_mulh": (MAX_PLACEMENT, 3.75),
+    "cached_dsp_mulh-adds": (PERFORMANCE_OPTIMIZATION, 3.8),
+    "cached_dsp_mulh-vsh": (MAX_PLACEMENT, 3.5),
+    "cached_dsp_mulh-vsh-adds": (MAX_PLACEMENT, 4.0),
+    "cached_dsp_vsh": (MAX_PLACEMENT, 3.65),
     "cached32_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached32_dsp_vsh": (PERFORMANCE_OPTIMIZATION, 3.5),
-    "cached32_dsp_mulh-vsh": (PERFORMANCE_OPTIMIZATION, 3.75),
     "cached32_dsp_adds": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached32_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.9),
+    "cached32_dsp_mulh": (PERFORMANCE_OPTIMIZATION, 4.1),
+    "cached32_dsp_mulh-adds": (MAX_PLACEMENT, 3.65),
+    "cached32_dsp_mulh-vsh": (MAX_PLACEMENT, 3.65),
+    "cached32_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp_vsh": (MAX_PLACEMENT, 4.0),
 }
-AUTO_CONFIG_MEMORY_KIB = 3 * 1024 * 1024
+# Serial uses Aggressive Area. Unlisted periods use TARGET_NS.
+SERIAL_PERIODS = {
+    "min4": 3.65, "sys1": 3.55, "sys2": 3.6, "sys4": 3.4, "sys8": 3.85,
+    "full1": 3.9, "full2": 3.95, "full4": 4.25, "full8": 4.25,
+    "rc32min1": 3.5, "rc32min2": 3.6, "rc32min8": 3.95,
+    "rc32sys1": 3.5, "rc32sys2": 3.7, "rc32sys4": 3.7,
+    "rc32sys8": 4.5, "rc32sys16": 3.65,
+    "rc32full1": 3.9, "rc32full2": 4.1, "rc32full4": 3.8, "rc32full16": 3.8,
+}
 
-
-def available_memory_kib():
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1])
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
 
 
 def project_specs(root: Path, family: str):
@@ -96,11 +103,13 @@ def project_specs(root: Path, family: str):
                 specs.append((
                     f"{profile}{width}", profile, width, rtl, macros, top,
                 ))
-    if family == "wide":
+    if family in ("wide", "rc32", "all"):
         rtl = root / "rtl/riscc_wide.v"
         profiles = (("min", 0, 0), ("sys", 1, 0), ("full", 2, 0),
                     ("mulh", 2, 1), ("muldiv", 2, 2))
-        for xlen in (16, 32):
+        # The RC16 matrix and arithmetic aliases already include Wide /16.
+        widths = (16, 32) if family == "wide" else (32,)
+        for xlen in widths:
             for profile, profile_value, mdu in profiles:
                 macros = [
                     "RISCC_FMAX_WIDE",
@@ -156,11 +165,20 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{name}.qpf").write_text(
         f'QUARTUS_VERSION = "26.1"\nPROJECT_REVISION = "{name}"\n')
-    area_profiles = (WIDE32_AREA_PROFILES if "RISCC_FMAX_WIDE_XLEN=32" in macros
-                     else AREA_PROFILES)
-    optimization = (AREA_OPTIMIZATION if profile in area_profiles
-                    else PERFORMANCE_OPTIMIZATION)
-    optimization, period_ns = CACHED_RECIPES.get(profile, (optimization, TARGET_NS))
+    area_synthesis = profile in FAST_RECIPES or profile in CACHED_RECIPES
+    if "RISCC_FMAX_SERIAL" in macros:
+        optimization, period_ns = AREA_OPTIMIZATION, SERIAL_PERIODS.get(name, TARGET_NS)
+    elif "RISCC_FMAX_WIDE" in macros:
+        optimization, period_ns = PERFORMANCE_OPTIMIZATION, TARGET_NS
+        area_synthesis = ("RISCC_FMAX_WIDE_XLEN=32" in macros or
+                          profile not in ("full", "muldiv"))
+    elif profile in FAST_RECIPES:
+        optimization, period_ns = FAST_RECIPES[profile]
+    elif profile in CACHED_RECIPES:
+        optimization, period_ns = CACHED_RECIPES[profile]
+    else:
+        optimization = AREA_OPTIMIZATION if profile == "nano" else PERFORMANCE_OPTIMIZATION
+        period_ns = TARGET_NS
     qsf = [
         'set_global_assignment -name FAMILY "Agilex 3"',
         f"set_global_assignment -name DEVICE {DEVICE}",
@@ -180,6 +198,9 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         qsf.append(f"set_global_assignment -name VERILOG_FILE {root / 'rtl/riscc_pipeline_shared.v'}")
     qsf.extend(f"set_global_assignment -name VERILOG_MACRO {macro}"
                for macro in macros)
+    if area_synthesis:
+        # Compact synthesis without disabling timing-driven placement and retiming.
+        qsf.append("set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA")
     (directory / f"{name}.qsf").write_text("\n".join(qsf) + "\n")
     (directory / f"{name}.sdc").write_text(
         f"create_clock -name clk -period {period_ns:.3f} [get_ports {{clk}}]\n")
@@ -255,10 +276,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument(
-        "--parallel-configs", type=int, default=0,
-        help=("independent Quartus projects to compile concurrently; "
-              "0 selects one project per two --jobs threads, capped by "
-              "available memory"))
+        "--parallel-configs", type=int, default=1,
+        help="concurrent Quartus projects (default: 1; legacy 0 also runs sequentially)")
     parser.add_argument("--family",
                         choices=("rc16", "rc32", "wide", "cached", "other", "all"),
                         default="rc16")
@@ -297,16 +316,8 @@ def main():
         if args.only or args.family != "all"
         else {}
     )
-    if args.parallel_configs:
-        parallel_configs = args.parallel_configs
-    else:
-        parallel_configs = max(1, (args.jobs + 1) // 2)
-        memory_kib = available_memory_kib()
-        if memory_kib is not None:
-            parallel_configs = min(
-                parallel_configs,
-                max(1, memory_kib // AUTO_CONFIG_MEMORY_KIB))
-    parallel_configs = min(parallel_configs, len(specs))
+    # Available memory at startup cannot predict simultaneous fitter peaks.
+    parallel_configs = min(args.parallel_configs or 1, args.jobs, len(specs))
     project_jobs = max(1, args.jobs // parallel_configs)
     print(f"Quartus concurrency: {parallel_configs} projects, "
           f"{project_jobs} threads/project ({args.jobs} total jobs)", flush=True)

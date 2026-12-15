@@ -20,10 +20,22 @@ REGRESSION_PPA := \
 	$(foreach pipeline,$(CACHED_PIPELINES),build/fmax/ecp5/$(pipeline)/dsp.mhz)
 
 
-EXTENSION_RECIPE_mulh := abc2
-EXTENSION_RECIPE_muldiv := abc2-dff
-extension_area_options = $(AREA_RECIPE_OPTIONS_$(EXTENSION_RECIPE_$(1)))
+# Wide uses the same mapping for both RFs and timing.
+WIDE32_PROFILES := $(RC32_PROFILES) $(EXTENSIONS)
+WIDE32_RECIPE_min := compact-dch
+WIDE32_RECIPE_sys := compact-dc2
+WIDE32_RECIPE_full := compact-balanced
+WIDE32_RECIPE_mulh := compact-dc2x2
+WIDE32_RECIPE_muldiv := compact-dch
+wide32_profile = $(if $(filter $(EXTENSIONS),$(1)),full,$(1))
+wide32_mdu = $(or $(EXTENSION_MDU_$(1)),0)
+wide32_params = $(call wide_yosys_params,32,$(call wide32_profile,$(1)),$(call wide32_mdu,$(1)))
+# The compact recipes share the same ECP5 techmap and equivalence check.
 AREA_RECIPE_OPTIONS_compact := compact
+AREA_RECIPE_OPTIONS_refactor := compact-refactor
+AREA_RECIPE_OPTIONS_rewrite := compact-rewrite
+AREA_RECIPE_OPTIONS_dc2 := compact-dc2
+AREA_RECIPE_OPTIONS_balance := compact-balance
 AREA_RECIPE_OPTIONS_default :=
 AREA_RECIPE_OPTIONS_dff := -dff
 AREA_RECIPE_OPTIONS_abc2 := -abc2
@@ -33,126 +45,100 @@ AREA_RECIPE_OPTIONS_noccu2 := -noccu2
 AREA_RECIPE_OPTIONS_noccu2-dff := -noccu2 -dff
 AREA_RECIPE_OPTIONS_abc2-noccu2 := -abc2 -noccu2
 AREA_RECIPE_OPTIONS_abc2-noccu2-dff := -abc2 -noccu2 -dff
-# Minimum area, with block-RF ties resolved by median Fmax over seeds 1–32.
+AREA_RECIPE_OPTIONS_timed := compact-timed
+AREA_RECIPE_OPTIONS_timed2 := compact-timed2
+AREA_RECIPE_OPTIONS_dc2x2 := compact-dc2x2
+AREA_RECIPE_OPTIONS_balanced := compact-balanced
+AREA_RECIPE_OPTIONS_dch := compact-dch
+
+# Compact area/timing recipes selected using fixed seeds 1–32.
 # Columns are W=1, 2, 4, 8, 16. RC16 /16 uses the Wide implementation.
-# RC32 Wide Sys has separate /32 targets below.
+# RC32 Wide has separate /32 targets below.
 SERIAL_WIDTH_INDEX_1 := 1
 SERIAL_WIDTH_INDEX_2 := 2
 SERIAL_WIDTH_INDEX_4 := 3
 SERIAL_WIDTH_INDEX_8 := 4
 SERIAL_WIDTH_INDEX_16 := 5
-SERIAL_RECIPES_ecp5-block_16_min := compact abc2-noccu2 abc2 compact abc2-dff
-SERIAL_RECIPES_ecp5-block_16_sys := compact dff compact compact default
-SERIAL_RECIPES_ecp5-block_16_full := compact dff compact compact dff
-SERIAL_RECIPES_ecp5-block_32_min := compact default compact compact compact
-SERIAL_RECIPES_ecp5-block_32_sys := compact compact compact compact compact
-SERIAL_RECIPES_ecp5-block_32_full := compact abc2-noccu2-dff compact noccu2-dff compact
-SERIAL_RECIPES_ecp5-lutram_16_min := compact abc2-noccu2-dff abc2-dff compact abc2-dff
-SERIAL_RECIPES_ecp5-lutram_16_sys := compact compact compact compact default
-SERIAL_RECIPES_ecp5-lutram_16_full := compact compact compact compact dff
-SERIAL_RECIPES_ecp5-lutram_32_min := compact abc2-dff dff compact compact
-SERIAL_RECIPES_ecp5-lutram_32_sys := compact compact compact compact compact
-SERIAL_RECIPES_ecp5-lutram_32_full := compact compact noccu2 noccu2-dff compact
-# Avoid slow carry-free /8 paths and meet the RC32 Full /8 seed-1 floor.
-SERIAL_TIMED_16_min_8 := dff
-# Keep the faster one-pass ABC mappings for RC32 Full /1 and /2.
-SERIAL_TIMED_32_full_1 := noccu2
-SERIAL_TIMED_32_full_2 := noccu2
-SERIAL_TIMED_32_full_8 := dff
-# Keep the minimum-area netlist when timing-driven placement is sufficient.
-SERIAL_WEIGHT_16_full_1 := 40
-SERIAL_WEIGHT_32_sys_2 := 200
-SERIAL_WEIGHT_32_full_4 := 200
-SERIAL_WEIGHT_32_full_16 := 40
+SERIAL_RECIPES_ecp5-block_16_min := dc2 refactor compact dc2 timed2
+SERIAL_RECIPES_ecp5-block_16_sys := dc2 refactor rewrite compact timed2
+SERIAL_RECIPES_ecp5-block_16_full := balance refactor compact compact timed
+SERIAL_RECIPES_ecp5-block_32_min := dc2 dc2x2 refactor balanced rewrite
+SERIAL_RECIPES_ecp5-block_32_sys := compact balance rewrite rewrite rewrite
+SERIAL_RECIPES_ecp5-block_32_full := compact refactor compact refactor rewrite
+SERIAL_RECIPES_ecp5-lutram_16_min := compact compact compact dc2 timed2
+SERIAL_RECIPES_ecp5-lutram_16_sys := rewrite refactor rewrite compact timed2
+SERIAL_RECIPES_ecp5-lutram_16_full := refactor refactor compact dc2 timed
+SERIAL_RECIPES_ecp5-lutram_32_min := dc2 dc2 refactor balanced rewrite
+SERIAL_RECIPES_ecp5-lutram_32_sys := dc2 balance balance rewrite rewrite
+SERIAL_RECIPES_ecp5-lutram_32_full := dch dc2 dc2 compact refactor
+SERIAL_WEIGHT_16_min_2 := 70
+SERIAL_WEIGHT_16_min_4 := 200
+SERIAL_WEIGHT_16_min_8 := 70
+SERIAL_WEIGHT_16_sys_1 := 200
+SERIAL_WEIGHT_16_sys_2 := 40
+SERIAL_WEIGHT_16_sys_4 := 200
+SERIAL_WEIGHT_16_full_1 := 200
+SERIAL_WEIGHT_16_full_2 := 200
+SERIAL_WEIGHT_16_full_4 := 200
+SERIAL_WEIGHT_16_min_16 := 200
+SERIAL_WEIGHT_16_full_16 := 200
+SERIAL_WEIGHT_16_mulh_16 := 200
+SERIAL_WEIGHT_16_muldiv_16 := 70
+SERIAL_WEIGHT_32_min_32 := 200
+SERIAL_WEIGHT_32_sys_32 := 70
+SERIAL_WEIGHT_32_full_32 := 70
+SERIAL_WEIGHT_32_mulh_32 := 200
+SERIAL_WEIGHT_32_min_1 := 70
+SERIAL_WEIGHT_32_min_2 := 200
+SERIAL_WEIGHT_32_min_8 := 200
+SERIAL_WEIGHT_32_min_4 := 200
+SERIAL_WEIGHT_32_min_16 := 70
+SERIAL_WEIGHT_32_sys_1 := 200
+SERIAL_WEIGHT_32_sys_4 := 200
+SERIAL_WEIGHT_32_sys_8 := 70
+SERIAL_WEIGHT_32_full_2 := 70
+SERIAL_WEIGHT_32_full_16 := 25
 serial_placement = $(foreach weight,$(SERIAL_WEIGHT_$(1)_$(2)_$(3)),--placer-heap-timingweight $(weight) --tmg-ripup)
 serial_recipe = $(word $(SERIAL_WIDTH_INDEX_$(4)),$(SERIAL_RECIPES_$(1)_$(2)_$(3)))
 serial_options = $(AREA_RECIPE_OPTIONS_$(call serial_recipe,$(1),$(2),$(3),$(4)))
 rc16_area_options = $(call serial_options,$(1),16,$(2),$(3))
 rc32_area_options = $(call serial_options,$(1),32,$(2),$(3))
-serial_timed_recipe = $(or $(SERIAL_TIMED_$(1)_$(2)_$(3)),$(call serial_recipe,ecp5-block,$(1),$(2),$(3)))
-serial_timed_options = $(AREA_RECIPE_OPTIONS_$(call serial_timed_recipe,$(1),$(2),$(3)))
-rc16_fmax_options = $(call serial_timed_options,16,$(1),$(2))
-rc32_fmax_options = $(call serial_timed_options,32,$(2),$(3))
 PIPELINE_TARGET_MHZ := 67
 # Fast: measure both RF areas, but use LUTRAM for the 67 MHz datapath.
-FAST_BLOCK_OPTIONS_fast_soft := -abc9
-FAST_BLOCK_OPTIONS_fast_dsp := -abc2
-FAST_BLOCK_OPTIONS_fast32_soft := -dff
-FAST_BLOCK_OPTIONS_fast32_dsp := -dff
-FAST_LUTRAM_OPTIONS_fast_soft := -abc9
-FAST_LUTRAM_OPTIONS_fast_dsp := -noccu2 -dff
-FAST_LUTRAM_OPTIONS_fast32_soft :=
-FAST_LUTRAM_OPTIONS_fast32_dsp := -dff
-FAST_FMAX_OPTIONS := -abc9
-ABC9_FLOW := scratchpad -copy abc9.script.flow abc9.script;
-ABC9_FLOW2 := scratchpad -copy abc9.script.flow2 abc9.script;
-FAST_SETUP_fast_dsp := $(ABC9_FLOW)
-FAST_SETUP_fast_soft := $(ABC9_FLOW2)
-FAST_SETUP_fast32_dsp := scratchpad -copy abc9.script.flow3mfs abc9.script; scratchpad -set abc9.if.C 6;
-FAST_SETUP_fast32_soft := $(FAST_SETUP_fast32_dsp)
-FAST_LUTRAM_SETUP_fast_soft := $(ABC9_FLOW2)
-FAST_BLOCK_SETUP_fast_soft := $(ABC9_FLOW)
-FAST_TIMING_WEIGHT_fast_dsp := 60
-FAST_TIMING_WEIGHT_fast_soft := 150
-FAST_TIMING_WEIGHT_fast32_dsp := 100
-FAST_TIMING_WEIGHT_fast32_soft := 40
+# Columns: block RF, LUTRAM RF, timed LUTRAM, heap timing weight, optional alpha.
+# An optional suffix sets the ABC9 cut limit for that flow.
+FAST_RECIPE_fast_dsp    := flow-4   flow    flow     200 0.05
+FAST_RECIPE_fast_soft   := flow2-4  flow-4  flow2-6  200
+FAST_RECIPE_fast32_dsp  := flow2-4  flow-12 flow2-4  200 0.2
+FAST_RECIPE_fast32_soft := flow2-12 flow2-6 flow2-12 100
+FAST_COLUMN_block := 1
+FAST_COLUMN_lutram := 2
+FAST_COLUMN_timed := 3
+fast_abc9 = scratchpad -copy abc9.script.$(firstword $(1)) abc9.script; \
+  $(if $(word 2,$(1)),scratchpad -set abc9.if.C $(word 2,$(1));)
+fast_setup = $(call fast_abc9,$(subst -, ,$(word $(FAST_COLUMN_$(3)),$(FAST_RECIPE_$(1)_$(2)))))
 
-# Cached: highest MHz/LUT4 meeting the pipeline target at seed 1, including
-# both caches and the fixed distributed RF. Cache data uses two EBRs.
+# Cached: both caches and the fixed distributed RF are included. Columns:
+# minimum-area recipe, timed recipe, heap timing weight, placement/router options.
 CACHED_MULTIPLIERS := dsp
-CACHED_BLOCK_OPTIONS_cached_dsp := -abc2 -dff
-CACHED_LUTRAM_OPTIONS_cached_dsp := -abc2 -dff
-CACHED_FMAX_OPTIONS_cached_dsp := -abc9
-CACHED_BLOCK_OPTIONS_cached32_dsp := -abc2 -dff
-CACHED_LUTRAM_OPTIONS_cached32_dsp := -abc2 -dff
-CACHED_FMAX_OPTIONS_cached32_dsp := -abc9
-CACHED_SETUP_cached32_dsp := $(ABC9_FLOW)
-CACHED_TIMING_WEIGHT_cached32_dsp := 150
 CACHED_MEASURE_RTL := $(abspath rtl/riscc_cached.v rtl/riscc_pipeline_shared.v)
 CACHED_EXTENSIONS := mulh vsh mulh-vsh adds mulh-adds mulh-vsh-adds
-# Both cache configurations use distributed RF. Select area separately
-# from the fastest passing MHz/site mapping below.
-CACHED_AREA_cached_mulh := abc2-dff
-CACHED_AREA_cached_vsh := abc2-dff
-CACHED_AREA_cached_mulh-vsh := abc2-dff
-CACHED_AREA_cached_adds := default
-CACHED_AREA_cached_mulh-adds := abc2
-CACHED_AREA_cached_mulh-vsh-adds := abc2-dff
-CACHED_AREA_cached32_mulh := default
-CACHED_AREA_cached32_vsh := abc2-dff
-CACHED_AREA_cached32_mulh-vsh := abc2
-CACHED_AREA_cached32_adds := dff
-CACHED_AREA_cached32_mulh-adds := abc2
-CACHED_AREA_cached32_mulh-vsh-adds := abc2
-CACHED_EXTENSION_FMAX_OPTIONS_cached_vsh := -dff
-CACHED_SETUP_cached_mulh := $(ABC9_FLOW2)
-CACHED_SETUP_cached_mulh-vsh := $(ABC9_FLOW2)
-CACHED_SETUP_cached32_mulh := $(ABC9_FLOW2)
-CACHED_SETUP_cached32_vsh := $(ABC9_FLOW2)
-CACHED_SETUP_cached32_adds := $(ABC9_FLOW2)
-CACHED_SETUP_cached32_mulh-adds := $(ABC9_FLOW2)
-CACHED_SETUP_cached32_mulh-vsh-adds := $(ABC9_FLOW)
-cached_extension_setup = $(CACHED_SETUP_$(1)_$(2))
-cached_extension_options = $(if $(call cached_extension_setup,$(1),$(2)),-abc9,$(CACHED_EXTENSION_FMAX_OPTIONS_$(1)_$(2)))
-CACHED_EXTENSION_FMAX_OPTIONS_cached_adds := -abc9
-CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh-adds := -abc2 -dff
-
-CACHED_EXTENSION_FMAX_OPTIONS_cached_mulh-vsh-adds := -abc2 -dff
-CACHED_EXTENSION_FMAX_OPTIONS_cached32_mulh-vsh := -abc2 -dff
-CACHED_TIMING_WEIGHT_cached_dsp := 60
-CACHED_TIMING_WEIGHT_cached_mulh := 60
-CACHED_TIMING_WEIGHT_cached_vsh := 100
-CACHED_TIMING_WEIGHT_cached_mulh-vsh := 160
-CACHED_TIMING_WEIGHT_cached_adds := 400
-CACHED_TIMING_WEIGHT_cached_mulh-adds := 220
-CACHED_TIMING_WEIGHT_cached_mulh-vsh-adds := 100
-CACHED_TIMING_WEIGHT_cached32_mulh := 90
-CACHED_TIMING_WEIGHT_cached32_vsh := 60
-CACHED_TIMING_WEIGHT_cached32_mulh-vsh := 52
-CACHED_TIMING_WEIGHT_cached32_adds := 250
-CACHED_TIMING_WEIGHT_cached32_mulh-adds := 600
-CACHED_TIMING_WEIGHT_cached32_mulh-vsh-adds := 500
-cached_timing_weight = $(or $(CACHED_TIMING_WEIGHT_$(1)_$(2)),60)
+CACHED_RECIPE_cached_dsp              := abc2-dff abc2     150
+CACHED_RECIPE_cached_mulh             := abc2-dff dff      130
+CACHED_RECIPE_cached_vsh              := dff      dff       60 --placer-heap-alpha 0.4
+CACHED_RECIPE_cached_mulh-vsh         := dff      dff      220 --placer-heap-alpha 0.4
+CACHED_RECIPE_cached_adds             := default  abc2-dff  75 --tmg-ripup
+CACHED_RECIPE_cached_mulh-adds        := abc2-dff abc2     120
+CACHED_RECIPE_cached_mulh-vsh-adds    := dff      dff      220 --placer-heap-alpha 0.4
+CACHED_RECIPE_cached32_dsp            := default  dff       90
+CACHED_RECIPE_cached32_mulh           := default  abc2-dff  80
+CACHED_RECIPE_cached32_vsh            := default  abc2     220
+CACHED_RECIPE_cached32_mulh-vsh       := dff      abc2-dff  95
+CACHED_RECIPE_cached32_adds           := dff      abc2     300 --placer-heap-alpha 0.5
+CACHED_RECIPE_cached32_mulh-adds      := default  abc2     200
+CACHED_RECIPE_cached32_mulh-vsh-adds  := default  abc2      45
+cached_options = $(AREA_RECIPE_OPTIONS_$(word $(if $(filter timed,$(3)),2,1),$(CACHED_RECIPE_$(1)_$(2))))
+cached_placement = --placer-heap-timingweight $(wordlist 3,5,$(CACHED_RECIPE_$(1)_$(2)))
 cached_mulh = $(if $(findstring mulh,$(1)),1,0)
 cached_vsh = $(if $(findstring vsh,$(1)),1,0)
 cached_adds = $(if $(findstring adds,$(1)),1,0)
@@ -163,11 +149,9 @@ AGILEX_CHARACTERIZE_DIR := build/agilex
 AGILEX_RESULTS := $(AGILEX_CHARACTERIZE_DIR)/results.tsv
 AGILEX_REPORT := tools/agilex_results.py
 AGILEX_CHARACTERIZE := tools/agilex_core_characterize.py
-# Zero lets the driver choose one independent Quartus project per two CPU
-# threads, capped by available memory. Independent projects use this machine
-# much better than assigning a large thread count to one tiny core; callers can
-# still set an explicit cap.
-AGILEX_PARALLEL_CONFIGS ?= 0
+# Fitter memory peaks are independent of the Make job budget. Keep projects
+# sequential unless the caller explicitly requests concurrent fits.
+AGILEX_PARALLEL_CONFIGS ?= 1
 AREA_RTL := $(wildcard rtl/riscc*.v rtl/riscc*.vh)
 AGILEX_RTL := $(AREA_RTL) $(RTL_TEST_DIR)/riscc_fmax_top.v $(TRACE_RTL)
 
@@ -207,8 +191,8 @@ ECP5_RESOURCE_AWK = '$$1 == "LUT4" { lut = $$2 } \
 define ECP5_LUT_AREA
 $(1): $$(AREA_RTL) $(MEASURE_RULES)
 	@mkdir -p $$(@D)
-ifeq ($(strip $(4)),compact)
-	@$$(call compact_synth,$(2),$(strip $(5)),,$(3))
+ifneq ($(filter compact%,$(4)),)
+	@$$(call compact_synth,$(2),$(strip $(5)),,$(3),$(strip $(4)))
 	@awk $$(ECP5_LUT_AWK) $$@.log > $$@
 else
 	@$$(YOSYS) -p "read_verilog $(2); $(3) synth_ecp5 $(4) -top $(5) -nowidelut; stat" \
@@ -225,13 +209,22 @@ $(foreach target,$(ECP5_AREA_TARGETS), \
     $(call rc16_top,$(width),$(profile)))))))
 
 # Shared by Nano and compact Serial/Wide recipes.
-# compact_synth(sources, top, output_commands, parameter_setup)
-COMPACT_ABC := +strash;dch,-f;if,-a,-C,16,-F,2,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact := +strash;dch,-f;if,-a,-C,16,-F,2,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-timed := +strash;dc2;dch;if,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-timed2 := +strash;dc2;dc2;dch,-f;if,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-dc2x2 := +strash;dc2;dc2;dch,-f;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-balanced := +strash;balance;dch,-f;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-dch := +strash;dch;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-refactor := +strash;refactor;dch;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-rewrite := +strash;balance;rewrite;refactor;balance;rewrite;dch,-f;if,-a,-C,8,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-dc2 := +strash;dc2;dch,-f;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+ABC_compact-balance := +strash;rewrite;balance;dch;if,-a,-C,16,-F,4,-A,2;mfs2;lutpack,-S,1;cec
+# compact_synth(sources, top, output_commands, parameter_setup, recipe)
 define compact_synth
 $(YOSYS) -p "read_verilog $(1); $(4) \
   synth_ecp5 -top $(2) -nowidelut -dff -run :map_luts; \
   techmap -map +/ecp5/latches_map.v; \
-  abc -dff -lut 4 -script $(COMPACT_ABC); clean; \
+  abc -dff -lut 4 -script $(ABC_$(or $(5),compact)); clean; \
   synth_ecp5 -top $(2) -nowidelut -run map_cells:; stat; $(3)" > $@.log
 @grep -q "ABC: Networks are equivalent" $@.log || { echo "ABC equivalence failed; see $@.log"; exit 1; }
 endef
@@ -255,7 +248,7 @@ $(foreach target,$(ECP5_AREA_TARGETS), \
   $(eval $(call ECP5_LUT_AREA,build/area/$(target)/extension/$(extension).lut, \
     $(RF_DEFINES_$(target)) rtl/riscc_wide.v, \
     $(call wide_yosys_params,16,full,$(EXTENSION_MDU_$(extension))), \
-    $(call extension_area_options,$(extension)),riscc_wide))))
+    compact-timed,riscc_wide))))
 
 # ECP5_RESOURCE_AREA(output, sources, synthesis_options, top, parameters)
 define ECP5_RESOURCE_AREA
@@ -268,32 +261,20 @@ $(1): $$(AREA_RTL) $(MEASURE_RULES)
 endef
 
 $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
-  $(foreach memory,lutram timed, \
+  $(foreach memory,block lutram timed, \
     $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-$(memory)/$(pipeline)/$(multiplier).resources, \
-      -DRISCC_ECP5 $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
-      $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(if $(filter timed,$(memory)),$(FAST_FMAX_OPTIONS), \
-        $(FAST_LUTRAM_OPTIONS_$(pipeline)_$(multiplier))),riscc_fast, \
+      $(if $(filter block,$(memory)),-DRISCC_FAST_BLOCK_RF,-DRISCC_ECP5) \
+      $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
+      $(SYNTH_OPTIONS_ecp5_$(multiplier)) -abc9,riscc_fast, \
       $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(if $(filter timed,$(memory)),$(FAST_SETUP_$(pipeline)_$(multiplier)), \
-        $(FAST_LUTRAM_SETUP_$(pipeline)_$(multiplier)))))) \
-  $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-block/$(pipeline)/$(multiplier).resources, \
-    -DRISCC_FAST_BLOCK_RF $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(FAST_BLOCK_OPTIONS_$(pipeline)_$(multiplier)),riscc_fast, \
-    $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(FAST_BLOCK_SETUP_$(pipeline)_$(multiplier))))))
+      $(call fast_setup,$(pipeline),$(multiplier),$(memory)))))))
 
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
-  $(foreach memory,lutram timed, \
+  $(foreach memory,block lutram timed, \
     $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-$(memory)/$(pipeline)/$(multiplier).resources, \
       -DRISCC_ECP5 $(FAST_DEFINES_$(multiplier)) $(CACHED_MEASURE_RTL), \
-      $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(if $(filter timed,$(memory)),$(CACHED_FMAX_OPTIONS_$(pipeline)_$(multiplier)), \
-        $(CACHED_LUTRAM_OPTIONS_$(pipeline)_$(multiplier))),riscc_cached, \
-      chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) riscc_cached; \
-      $(if $(filter timed,$(memory)),$(CACHED_SETUP_$(pipeline)_$(multiplier)))))) \
-  $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-block/$(pipeline)/$(multiplier).resources, \
-    -DRISCC_ECP5 $(FAST_DEFINES_$(multiplier)) $(CACHED_MEASURE_RTL), \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(CACHED_BLOCK_OPTIONS_$(pipeline)_$(multiplier)),riscc_cached, \
-    $(if $(filter cached32,$(pipeline)),chparam -set XLEN 32 riscc_cached;,chparam -set XLEN 16 riscc_cached;)))))
+      $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(call cached_options,$(pipeline),$(multiplier),$(memory)),riscc_cached, \
+      chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) riscc_cached;)))))
 
 RC16_AREA_RESULTS := $(foreach target,$(AREA_TARGETS),$(foreach profile,$(RC16_PROFILES), \
   $(foreach width,$(WIDTHS),build/area/$(target)/rc16/$(profile)/$(width).lut)))
@@ -305,6 +286,8 @@ PIPELINE_AREA_RESULTS := $(foreach target,$(ECP5_AREA_TARGETS),$(foreach pipelin
   $(foreach multiplier,$(MULTIPLIERS),build/area/$(target)/$(pipeline)/$(multiplier).resources)))
 CACHED_PIPELINE_AREA_RESULTS := $(foreach target,$(ECP5_AREA_TARGETS),$(foreach pipeline,$(CACHED_PIPELINES), \
   $(foreach multiplier,$(CACHED_MULTIPLIERS),build/area/$(target)/$(pipeline)/$(multiplier).resources)))
+RC32_AREA_RESULTS += $(foreach target,$(AREA_TARGETS),$(foreach profile,$(WIDE32_PROFILES), \
+  build/area/$(target)/rc32/$(profile)/32.lut))
 LATTICE_AREA_RESULTS := $(RC16_AREA_RESULTS) $(NANO_AREA_RESULTS) \
   $(RC32_AREA_RESULTS) $(EXTENSION_AREA_RESULTS) $(PIPELINE_AREA_RESULTS) \
   $(CACHED_PIPELINE_AREA_RESULTS)
@@ -331,6 +314,8 @@ area-lattice: $(LATTICE_AREA_RESULTS)
 	      printf ' %7s' "$$(cat build/area/$$target/rc32/$$profile/$$width.lut)"; \
 	    done; echo; \
 	  done; \
+	  for profile in $(WIDE32_PROFILES); do printf '%-16s %7s\n' "RC32 $$profile /32" \
+	    "$$(cat build/area/$$target/rc32/$$profile/32.lut)"; done; \
 	  printf '%-16s %7s\n' nano "$$(cat build/area/$$target/nano.lut)"; \
 	done
 	@echo 'Other /16 implementations'
@@ -389,8 +374,8 @@ FMAX_AWK = '/Max frequency for clock/ { \
 define ECP5_FMAX
 $(1): $$(FMAX_RTL)
 	@mkdir -p $$(@D)
-ifeq ($(strip $(3)),compact)
-	@$$(call compact_synth,$(2) $$(FMAX_TOP),riscc_fmax_top,write_json $$(@:.mhz=.json),$(6))
+ifneq ($(filter compact%,$(3)),)
+	@$$(call compact_synth,$(2) $$(FMAX_TOP),riscc_fmax_top,write_json $$(@:.mhz=.json),$(6),$(strip $(3)))
 else
 	@$$(YOSYS) -q -e 'ABC: execution.*failed' -p "read_verilog $(2) $$(FMAX_TOP); \
 	  $(6) synth_ecp5 $(3) -nowidelut -top riscc_fmax_top \
@@ -407,30 +392,31 @@ $(foreach profile,$(RC16_PROFILES),$(foreach width,$(WIDTHS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc16/$(profile)/$(width).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF \
     $(call rc16_fmax_defines,$(profile),$(width)) $(call rc16_source,$(width),$(profile)), \
-    $(call rc16_fmax_options,$(profile),$(width)),40,$(call serial_placement,16,$(profile),$(width)), \
+    $(call rc16_area_options,ecp5-block,$(profile),$(width)),40,$(call serial_placement,16,$(profile),$(width)), \
     $(call rc16_yosys_width,$(width),$(profile))))))
 
 $(foreach profile,$(RC32_PROFILES),$(foreach width,$(WIDTHS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc32/$(profile)/$(width).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF $(call serial_fmax_defines,32,$(profile),$(width)) \
-    $(call rc32_source,$(profile)),$(call rc32_fmax_options,ecp5,$(profile),$(width)),40, \
+    $(call rc32_source,$(profile)),$(call rc32_area_options,ecp5-block,$(profile),$(width)),40, \
     $(call serial_placement,32,$(profile),$(width)), \
     $(call rc32_yosys_width,$(width),$(profile))))))
 
-$(foreach target,$(ECP5_AREA_TARGETS), \
-  $(eval $(call ECP5_LUT_AREA,build/area/$(target)/rc32/sys/32.lut, \
-    $(RF_DEFINES_$(target)) rtl/riscc_wide.v, \
-    $(call wide_yosys_params,32,sys,0),compact,riscc_wide)))
-$(eval $(call ECP5_FMAX,build/fmax/ecp5/rc32/sys/32.mhz, \
-    $(RF_DEFINES_ecp5-block) $(call wide_fmax_defines,32,sys,0) rtl/riscc_wide.v, \
-    compact,40,--placer-heap-timingweight 70 --tmg-ripup,$(call wide_yosys_params,32,sys,0)))
+$(foreach profile,$(WIDE32_PROFILES), \
+  $(foreach target,$(ECP5_AREA_TARGETS), \
+    $(eval $(call ECP5_LUT_AREA,build/area/$(target)/rc32/$(profile)/32.lut, \
+      $(RF_DEFINES_$(target)) rtl/riscc_wide.v, \
+      $(call wide32_params,$(profile)),$(WIDE32_RECIPE_$(profile)),riscc_wide))) \
+  $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc32/$(profile)/32.mhz, \
+    $(RF_DEFINES_ecp5-block) $(call wide_fmax_defines,32,$(call wide32_profile,$(profile)),$(call wide32_mdu,$(profile))) rtl/riscc_wide.v, \
+    $(WIDE32_RECIPE_$(profile)),40,$(call serial_placement,32,$(profile),32),$(call wide32_params,$(profile)))))
 
 build/fmax/ecp5/nano.mhz: $(FMAX_RTL)
 	@mkdir -p $(@D)
 	@$(call compact_synth,$(RF_DEFINES_ecp5-block) -DRISCC_FMAX_NANO rtl/riscc_nano.v $(FMAX_TOP),riscc_fmax_top,write_json $(@:.mhz=.json))
 	@$(NEXTPNR_ECP5) --25k --package CABGA256 --speed 6 \
 	  --lpf-allow-unconstrained --freq 40 --seed $(PNR_SEED) \
-	  --placer-heap-alpha 0.08 --placer-heap-timingweight 40 --tmg-ripup \
+	  --placer-heap-alpha 0.2 --placer-heap-timingweight 600 --tmg-ripup \
 	  --json $(@:.mhz=.json) --textcfg $(@:.mhz=.config) >$(@:.mhz=.log) 2>&1
 	@awk $(FMAX_AWK) $(@:.mhz=.log) > $@
 
@@ -438,26 +424,26 @@ $(foreach extension,$(EXTENSIONS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/extension/$(extension).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF \
     $(call wide_fmax_defines,16,full,$(EXTENSION_MDU_$(extension))) rtl/riscc_wide.v, \
-    $(call extension_area_options,$(extension)),40,, \
+    compact-timed,40,$(call serial_placement,16,$(extension),16), \
     $(call wide_yosys_params,16,full,$(EXTENSION_MDU_$(extension))))))
 
 $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \
     -DRISCC_FMAX_$(if $(filter fast32,$(pipeline)),FAST32,FAST) -DRISCC_ECP5 \
     $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(FAST_FMAX_OPTIONS),$(PIPELINE_TARGET_MHZ),\
-    --placer-heap-timingweight $(FAST_TIMING_WEIGHT_$(pipeline)_$(multiplier)) --tmg-ripup, \
+    $(SYNTH_OPTIONS_ecp5_$(multiplier)) -abc9,$(PIPELINE_TARGET_MHZ),\
+    --placer-heap-timingweight $(word 4,$(FAST_RECIPE_$(pipeline)_$(multiplier))) \
+    $(foreach alpha,$(word 5,$(FAST_RECIPE_$(pipeline)_$(multiplier))),--placer-heap-alpha $(alpha)) --tmg-ripup, \
     $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(FAST_SETUP_$(pipeline)_$(multiplier))))))
+      $(call fast_setup,$(pipeline),$(multiplier),timed)))))
 
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \
     -DRISCC_ECP5 -DRISCC_FMAX_$(if $(filter cached32,$(pipeline)),CACHED32,CACHED) \
     $(FAST_DEFINES_$(multiplier)) $(CACHED_MEASURE_RTL), \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(CACHED_FMAX_OPTIONS_$(pipeline)_$(multiplier)),$(PIPELINE_TARGET_MHZ),\
-    --placer-heap-timingweight $(call cached_timing_weight,$(pipeline),$(multiplier)) --tmg-ripup, \
-    chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) riscc_cached; \
-    $(CACHED_SETUP_$(pipeline)_$(multiplier))))))
+    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(call cached_options,$(pipeline),$(multiplier),timed),$(PIPELINE_TARGET_MHZ),\
+    $(call cached_placement,$(pipeline),$(multiplier)), \
+    chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) riscc_cached;))))
 
 # Match the tuner's source paths and order so both flows reproduce its netlist.
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
@@ -469,20 +455,17 @@ $(foreach pipeline,$(CACHED_PIPELINES),$(foreach extension,$(CACHED_EXTENSIONS),
   $(foreach memory,block lutram timed, \
     $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-$(memory)/$(pipeline)/dsp-$(extension).resources, \
       -DRISCC_ECP5 $(CACHED_MEASURE_RTL), \
-      $(if $(filter timed,$(memory)),$(call cached_extension_options,$(pipeline),$(extension)), \
-        $(AREA_RECIPE_OPTIONS_$(CACHED_AREA_$(pipeline)_$(extension)))),riscc_cached, \
+      $(call cached_options,$(pipeline),$(extension),$(memory)),riscc_cached, \
       chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) \
         -set MULH $(call cached_mulh,$(extension)) -set VSH $(call cached_vsh,$(extension)) \
-        -set ADDS $(call cached_adds,$(extension)) riscc_cached; \
-              $(if $(filter timed,$(memory)),$(call cached_extension_setup,$(pipeline),$(extension)))))) \
+        -set ADDS $(call cached_adds,$(extension)) riscc_cached;))) \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/dsp-$(extension).mhz, \
     -DRISCC_ECP5 -DRISCC_FMAX_$(if $(filter cached32,$(pipeline)),CACHED32,CACHED) \
     -DRISCC_FMAX_CACHED_MULH=$(call cached_mulh,$(extension)) \
     -DRISCC_FMAX_CACHED_VSH=$(call cached_vsh,$(extension)) \
     -DRISCC_FMAX_CACHED_ADDS=$(call cached_adds,$(extension)) $(CACHED_MEASURE_RTL), \
-    $(call cached_extension_options,$(pipeline),$(extension)),$(PIPELINE_TARGET_MHZ), \
-        --placer-heap-timingweight $(call cached_timing_weight,$(pipeline),$(extension)) --tmg-ripup, \
-        $(call cached_extension_setup,$(pipeline),$(extension))))))
+    $(call cached_options,$(pipeline),$(extension),timed),$(PIPELINE_TARGET_MHZ), \
+    $(call cached_placement,$(pipeline),$(extension))))))
 
 CACHED_EXTENSION_FMAX := $(foreach pipeline,$(CACHED_PIPELINES), \
   $(foreach extension,$(CACHED_EXTENSIONS),build/fmax/ecp5/$(pipeline)/dsp-$(extension).mhz))
@@ -496,6 +479,7 @@ RC16_FMAX_RESULTS := $(foreach profile,$(RC16_PROFILES), \
   $(foreach width,$(WIDTHS),build/fmax/ecp5/rc16/$(profile)/$(width).mhz))
 RC32_FMAX_RESULTS := $(foreach profile,$(RC32_PROFILES), \
   $(foreach width,$(WIDTHS),build/fmax/ecp5/rc32/$(profile)/$(width).mhz))
+RC32_FMAX_RESULTS += $(foreach profile,$(WIDE32_PROFILES),build/fmax/ecp5/rc32/$(profile)/32.mhz)
 OTHER_FMAX_RESULTS := build/fmax/ecp5/nano.mhz \
   $(foreach extension,$(EXTENSIONS),build/fmax/ecp5/extension/$(extension).mhz) \
   $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
@@ -522,6 +506,8 @@ fmax-lattice: $(LATTICE_FMAX_RESULTS)
 	      printf ' %7s' "$$(cat build/fmax/$$target/rc32/$$profile/$$width.mhz)"; \
 	    done; echo; \
 	  done; \
+	  for profile in $(WIDE32_PROFILES); do printf '%-16s %7s\n' "RC32 $$profile /32" \
+	    "$$(cat build/fmax/$$target/rc32/$$profile/32.mhz)"; done; \
 	  printf '%-16s %7s\n' nano "$$(cat build/fmax/$$target/nano.mhz)"; \
 	  for extension in $(EXTENSIONS); do printf '%-16s %7s\n' "full $$extension" \
 	    "$$(cat build/fmax/$$target/extension/$$extension.mhz)"; done; \
