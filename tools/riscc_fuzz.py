@@ -1402,7 +1402,7 @@ def replay_command(args, config, seed, core=None):
 def trace_supported(family, core):
     if core in ("wide16", "wide32"):
         return (family, core) in (("rc16", "wide16"), ("rc32", "wide32"))
-    return (family == "nano" and core == "nano") or (
+    return (family == "nano" and core in ("nano", "nano-ecp5")) or (
         family == "rc16" and core in (
             "rc16-1", "rc16-2", "rc16-4", "rc16-8", "rc16-16",
             "rc16-mulh", "rc16-muldiv") or
@@ -1769,9 +1769,9 @@ def build_tb(core, family, config, outdir):
         defs = ["-GXLEN=%d" % xlen, "-GW=%d" % width,
                 "-GPROFILE=%d" % profile]
     elif family == "nano":
-        d = os.path.join(outdir, "v_trace_nano")
-        top = "riscc_nano"
-        rtl = os.path.join(RTL, "riscc_nano.v")
+        d = os.path.join(outdir, "v_trace_" + core)
+        top = "riscc_nano_ecp5" if core == "nano-ecp5" else "riscc_nano"
+        rtl = os.path.join(RTL, top + ".v")
         defs = []
     elif core.startswith(("cached-", "cached32-")):
         if config not in CACHED_CONFIGS:
@@ -1810,6 +1810,11 @@ def build_tb(core, family, config, outdir):
     trace_rtl = os.path.join(RTL, "test")
     rtl_dependencies = [rtl]
     rtl_sources = [rtl]
+    if core == "nano-ecp5":
+        cells = os.environ.get("ECP5_CELLS", "/usr/share/yosys/ecp5/cells_sim.v")
+        defs += ["-DNO_INCLUDES", "-I" + os.path.dirname(cells)]
+        rtl_sources.append(cells)
+        rtl_dependencies.append(cells)
     if top == "riscc_cached_test_top":
         rtl_sources = [
             os.path.join(RTL, "riscc_pipeline_shared.v"),

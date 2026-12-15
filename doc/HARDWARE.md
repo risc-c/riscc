@@ -21,6 +21,7 @@ space; RC32 has 32-bit registers and a 4 GiB address space.
 | Implementation | Microarchitecture | RTL |
 |---|---|---|
 | Nano | fixed one-bit serial controller and register file | [`riscc_nano.v`](../rtl/riscc_nano.v) |
+| Nano ECP5 | one-bit serial datapath, combined control store and register file | [`riscc_nano_ecp5.v`](../rtl/riscc_nano_ecp5.v) |
 | RC16 serial `/1`–`/8` | `W`-bit sliced ALU and one-port register file; `XLEN=16` | [`riscc_serial.v`](../rtl/riscc_serial.v) |
 | RC32 serial `/1`–`/16` | `W`-bit sliced ALU over a 16-bit memory port; `XLEN=32` | [`riscc_serial.v`](../rtl/riscc_serial.v) |
 | RC16 `/16`, RC32 `/32` | full-width multicycle ALU; Min/Sys/Full and optional MDU | [`riscc_wide.v`](../rtl/riscc_wide.v) |
@@ -109,6 +110,34 @@ adder writes `PC+2` to R7 through the `JALR` link path. The immediate
 stream repeats the low instruction byte, so target bits 1–7 come from the
 same instruction bits and target bit 8 comes from bit 0. Return with
 `JMP R7`. The call leaves the stack pointer R6 unchanged.
+
+#### Structural ECP5 Nano
+
+Instantiate `riscc_nano_ecp5` instead of `riscc_nano` for the ECP5-only
+implementation. The ports, `RESET_PC`, trace interface and instruction cycle
+counts are unchanged. The hardware consists entirely of `LUT4`, `PFUMX`,
+`L6MUX21`, `TRELLIS_FF` and one `DP16KD`. It has no LUTRAM RF option.
+
+`make test-nano-ecp5` checks the flattened core before optimization, rejecting
+processes, inferred memories and any other cell type. LUT truth tables and
+EBR initialization are elaboration constants. Only the simulation model of
+the EBR and the optional `RISCC_TRACE` instrumentation use behavioral RTL.
+
+The lower half of the EBR holds 512 control words. Port A reads the opcode
+during instruction capture and latches its control word during decode. The
+output register holds that word while the same port writes the RF in the
+upper half. Port B requests operands two clocks ahead, starting during
+capture, so its output register adds no execution cycles. Each RF row has
+one writable data bit and a read-only tag in the other byte lane. The tag
+returns the full bit position (byte half, Gray-coded pair and parity),
+pass boundaries and next byte half. Byte stores recirculate the low byte
+in the staging register, so every pass visits all 16 rows in order. Reset
+directs port B to an unused zero-filled bank.
+
+The external SRAM must hold its response between read requests; the core
+uses the held instruction bits directly until a load replaces them. Sample
+`mem_wmask` only on writes: its low bit also selects the load data lane.
+The ALU and PC take immediate bits before that lane selector.
 
 #### ECP5 memory options
 
@@ -492,6 +521,7 @@ target-specific BTB sizes above.
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
 |---|---:|---:|---:|---:|
 | Nano | 79 | 100 | 79 | 72.3 |
+| Nano ECP5 | 58 | — | 58 | — |
 | RC16 Fast DSP | 469 | 515 | 515 | 230.1 |
 | RC16 Fast soft | 504 | 555 | 560 | 236.9 |
 | RC32 Fast DSP | 778 | 876 | 879 | 402.0 |
@@ -502,7 +532,14 @@ target-specific BTB sizes above.
 Nano uses the same ABC mapping in `mk/measure.mk` for area and timing.
 The standalone block-RF implementation uses 79 LUT4 sites, 77 flip-flops
 and one EBR. With simulated annealing placement, seed 1 reaches 93.91 MHz
-and the median across seeds 1–128 is 87.95 MHz. See
+and the median across seeds 1–128 is 87.95 MHz.
+
+Nano ECP5 uses the same explicit netlist for area and timing (58 LUT4
+sites, 58 FFs, 13 PFUMX, 4 L6MUX21 and one EBR). Only the timing harness
+runs through logic mapping; the core is inserted afterwards. The larger
+of the LUT4 and FF counts is a lower bound, not a packed area. Seed 1
+reaches 142.63 MHz with simulated annealing placement. Run
+`make -j16 measure-nano-ecp5` to reproduce the 128-seed median. See
 [ECP5 memory options](#ecp5-memory-options)
 for connecting program/data memory.
 
@@ -551,6 +588,7 @@ arithmetic configurations, including MULHU.
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
 |---|---:|---:|
 | Nano | 87.95 | 293.69 |
+| Nano ECP5 | 138.650 | — |
 | RC16 Fast DSP | 114.38 | 250.63 |
 | RC16 Fast soft | 107.61 | 268.74 |
 | RC32 Fast DSP | 101.10 | 229.31 |
@@ -587,6 +625,7 @@ other cores use the same timing model on both targets.
 | RC16 Full + MulH /16 | 24.80 | 83.88 | 79.7 | 198.7 |
 | RC16 Full + MulDiv /16 | 24.20 | 81.25 | 70.4 | 146.8 |
 | Nano | 2.83 | 9.46 | 35.8 | 44.3 |
+| Nano ECP5 | 4.46 | — | 77.0 | — |
 | RC16 Fast DSP | 85.55 | 187.47 | 166.1 | 276.2 |
 | RC16 Fast soft | 72.94 | 182.16 | 130.3 | 260.7 |
 | RC16 Cached DSP | 58.17 | 174.41 | 47.5 | 121.1 |
@@ -926,6 +965,7 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | Core | Configuration | FPGA | Logic area | Fmax (MHz) | Source |
 |---|---|---|---:|---:|---|
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, 1 EBR for RF | ECP5 | 79 LUT4s | 87.95 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano ECP5 (with RF) | One-bit serial datapath, 1 EBR for control and RF | ECP5 | 58 LUT4s | 138.650 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |
@@ -942,7 +982,7 @@ has six inputs and can split into two five-input functions with shared inputs.
 There is no workload-independent conversion between their counts. Memory,
 carry and packing resources also differ across FPGA families.
 
-The ECP5 Nano row uses the median Fmax over seeds 1–128 and one EBR for
+Both ECP5 Nano rows use the median Fmax over seeds 1–128 and one EBR for
 the register file. The Agilex 3 rows include MLAB register files and use
 Quartus Pro 26.1, device `A3CZ135BB18AE7S`, seed 1 and the post-fit
 restricted-Fmax estimate. On Agilex 3, Nano, Min `/1` and Full `/32` use
@@ -1033,6 +1073,8 @@ make QUARTUS_SH=/opt/intelFPGA_pro/26.1/quartus/bin/quartus_sh atum-a3-demo
 | `make test-rtl` | All core profiles, widths, and arithmetic variants |
 | `make test-jalz-cores` | Wide, Fast and Cached calls, link hazards, stalls and IRQ retry |
 | `make test-nano-jalz` | All 256 Nano targets, R7 links, returns and PC wraparound |
+| `make test-nano-ecp5` | Primitive-only check, lockstep SRAM, retirement and reset checks against Nano, smoke test and benchmark |
+| `make fuzz-nano-ecp5` | Structural Nano against the ISS; set `ECP5_CELLS` for a non-default Yosys ECP5 `cells_sim.v` path |
 | `make test-serial-jalz` | All zero-page targets, link and return, stalls and interrupt retry |
 | `make test-fast-irq-all test-wide-irq-all` | Fast and full-width interrupt tests |
 | `make test-cached-all test-cached-irq-all` | Caches, pipeline, and interrupts |

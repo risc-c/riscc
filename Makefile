@@ -136,6 +136,7 @@ include mk/wide.mk
 include mk/boards.mk
 include mk/vblank-test.mk
 include mk/measure.mk
+include mk/nano-ecp5.mk
 include mk/compiler-tests.mk
 include mk/coremark.mk
 include mk/embench.mk
@@ -175,6 +176,9 @@ help:
 	  '  test-extensions             test all arithmetic extensions' \
 	  '  test-nano                   test Nano, including JALZ' \
 	  '  test-nano-jalz              test Nano zero-page calls and returns' \
+	  '  test-nano-ecp5              test structural ECP5 Nano against Nano' \
+	  '  fuzz-nano-ecp5              compare structural ECP5 Nano with the ISS' \
+	  '  measure-nano-ecp5           ECP5 Nano area and 128-seed timing' \
 	  '  test-fast                   test XLEN, MEMORY and MULTIPLIER' \
 	  '  test-fast-all               test all fast-core variants' \
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
