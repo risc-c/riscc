@@ -123,21 +123,23 @@ processes, inferred memories and any other cell type. LUT truth tables and
 EBR initialization are elaboration constants. Only the simulation model of
 the EBR and the optional `RISCC_TRACE` instrumentation use behavioral RTL.
 
-The lower half of the EBR holds 512 control words. Port A reads the opcode
-during instruction capture and latches its control word during decode. The
-output register holds that word while the same port writes the RF in the
-upper half. Port B requests operands two clocks ahead, starting during
-capture, so its output register adds no execution cycles. Each RF row has
-one writable data bit and a read-only tag in the other byte lane. The tag
-returns the full bit position (byte half, Gray-coded pair and parity),
-pass boundaries and next byte half. Byte stores recirculate the low byte
-in the staging register, so every pass visits all 16 rows in order. Reset
-directs port B to an unused zero-filled bank.
+The lower half of the EBR holds 512 control words indexed by instruction
+class, destination and function. Port A latches the control word during
+decode and holds it while writing the RF in the upper half. For loads,
+three otherwise unused ALU control bits retain the destination after the
+SRAM response changes from instruction to data.
 
-The external SRAM must hold its response between read requests; the core
-uses the held instruction bits directly until a load replaces them. Sample
-`mem_wmask` only on writes: its low bit also selects the load data lane.
-The ALU and PC take immediate bits before that lane selector.
+Port B requests operands two clocks ahead, starting during capture. Each
+RF row supplies a data bit and a position tag that selects the next literal
+bit. A flip-flop holds that bit for the ALU and PC, keeping the selector
+out of both adder paths. A separate set of rows selects the current bit
+for loads and for the initial literal preload. Each RF write restores the
+two tag bits that share the data byte lane from the concurrent port B read.
+Byte stores recirculate the low byte to fill both lanes. Reset directs
+port B to an unused zero-filled bank.
+
+The external SRAM must hold its response between read requests. Sample
+`mem_wmask` only on writes: both mask bits also participate in data selection.
 
 #### ECP5 memory options
 
@@ -521,7 +523,7 @@ target-specific BTB sizes above.
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
 |---|---:|---:|---:|---:|
 | Nano | 79 | 100 | 79 | 72.3 |
-| Nano ECP5 | 58 | — | 58 | — |
+| Nano ECP5 | 57 | — | 57 | — |
 | RC16 Fast DSP | 469 | 515 | 515 | 230.1 |
 | RC16 Fast soft | 504 | 555 | 560 | 236.9 |
 | RC32 Fast DSP | 778 | 876 | 879 | 402.0 |
@@ -534,11 +536,11 @@ The standalone block-RF implementation uses 79 LUT4 sites, 77 flip-flops
 and one EBR. With simulated annealing placement, seed 1 reaches 93.91 MHz
 and the median across seeds 1–128 is 87.95 MHz.
 
-Nano ECP5 uses the same explicit netlist for area and timing (58 LUT4
-sites, 58 FFs, 13 PFUMX, 4 L6MUX21 and one EBR). Only the timing harness
+Nano ECP5 uses the same explicit netlist for area and timing (57 LUT4
+sites, 57 FFs, 14 PFUMX, 4 L6MUX21 and one EBR). Only the timing harness
 runs through logic mapping; the core is inserted afterwards. The larger
 of the LUT4 and FF counts is a lower bound, not a packed area. Seed 1
-reaches 142.63 MHz with simulated annealing placement. Run
+reaches 140.88 MHz with simulated annealing placement. Run
 `make -j16 measure-nano-ecp5` to reproduce the 128-seed median. See
 [ECP5 memory options](#ecp5-memory-options)
 for connecting program/data memory.
@@ -588,7 +590,7 @@ arithmetic configurations, including MULHU.
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
 |---|---:|---:|
 | Nano | 87.95 | 293.69 |
-| Nano ECP5 | 138.650 | — |
+| Nano ECP5 | 139.405 | — |
 | RC16 Fast DSP | 114.38 | 250.63 |
 | RC16 Fast soft | 107.61 | 268.74 |
 | RC32 Fast DSP | 101.10 | 229.31 |
@@ -625,7 +627,7 @@ other cores use the same timing model on both targets.
 | RC16 Full + MulH /16 | 24.80 | 83.88 | 79.7 | 198.7 |
 | RC16 Full + MulDiv /16 | 24.20 | 81.25 | 70.4 | 146.8 |
 | Nano | 2.83 | 9.46 | 35.8 | 44.3 |
-| Nano ECP5 | 4.46 | — | 77.0 | — |
+| Nano ECP5 | 4.49 | — | 78.8 | — |
 | RC16 Fast DSP | 85.55 | 187.47 | 166.1 | 276.2 |
 | RC16 Fast soft | 72.94 | 182.16 | 130.3 | 260.7 |
 | RC16 Cached DSP | 58.17 | 174.41 | 47.5 | 121.1 |
@@ -965,7 +967,7 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | Core | Configuration | FPGA | Logic area | Fmax (MHz) | Source |
 |---|---|---|---:|---:|---|
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, 1 EBR for RF | ECP5 | 79 LUT4s | 87.95 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC16 Nano ECP5 (with RF) | One-bit serial datapath, 1 EBR for control and RF | ECP5 | 58 LUT4s | 138.650 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano ECP5 (with RF) | One-bit serial datapath, 1 EBR for control and RF | ECP5 | 57 LUT4s | 139.405 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |

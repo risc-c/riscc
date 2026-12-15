@@ -102,6 +102,27 @@ module riscc_nano_ecp5_tb;
         issue_with_data(16'hc150, 16'h01ff); // LDB R0, [R1]
         issue(16'h8702);
 
+        // Switch between lookahead and direct selection for every literal
+        // value, including the wrap from bit 7 to bit 0 for LUI.
+        for (i = 0; i < 256; i = i+1) begin
+            issue({8'h81, i[7:0]}); // LUI R0
+            issue(16'h8702);
+            issue({8'h82, i[7:0]}); // ADDI R0
+            issue_with_data(16'h4000, {i[7:0], ~i[7:0]});
+            issue({8'h89, ~i[7:0]}); // LUI R1
+            issue({8'h88, i[7:0]}); // Alternate the byte lane at [R1].
+            issue_with_data(16'hc150, {~i[7:0], i[7:0]});
+            issue({8'h81, i[7:0]});
+            issue(16'hc158); // STB R0, [R1]
+        end
+        // Walk a single set bit through every load destination and read
+        // it back through the store path before reusing the RF rows.
+        for (i = 0; i < 128; i = i+1) begin
+            issue_with_data({2'b01, i[6:4], 3'b000, 8'h00}, 16'h1 << i[3:0]);
+            issue({2'b01, i[6:4], 3'b000, 8'h01});
+            issue({2'b10, i[6:4], 3'b010, 8'hff});
+        end
+
         // Interrupt a serial pass at each possible bit. A single reset
         // edge must restart both interleaved RF address streams at pair 0.
         for (i = 0; i < 16; i = i+1) begin
