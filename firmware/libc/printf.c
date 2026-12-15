@@ -5,13 +5,6 @@
 
 typedef void (*format_put)(void *context, int character);
 
-/* Standalone builds use C unless the library supplies the RC32 formatter. */
-#if defined(RISCC_USE_RC32_VFORMAT) && defined(__RISCC_RC32__) && \
-    defined(__RISCC_FULL__) && defined(__OPTIMIZE_SIZE__)
-extern int vformat(format_put put, void *context, const char *format,
-    va_list arguments) __asm__("__riscc_vformat")
-    __attribute__((visibility("hidden")));
-#else
 static void put_character(format_put put, void *context, int character,
     int *count)
 {
@@ -19,30 +12,14 @@ static void put_character(format_put put, void *context, int character,
     ++*count;
 }
 
-#if defined(__OPTIMIZE_SIZE__)
-/* The compact loop emits padding directly and buffers an optional sign. */
 enum { PAD_SPACE = ' ', PAD_ZERO = '0', NUMBER_SIZE = 11 };
-#else
-enum { PAD_SPACE = 0, PAD_ZERO = 1, NUMBER_SIZE = 10 };
-
-static void put_repeat(format_put put, void *context, int character, int count,
-    int *written)
-{
-    while (count--)
-        put_character(put, context, character, written);
-}
-#endif
 
 static int vformat(format_put put, void *context, const char *format,
     va_list arguments)
 {
     int written = 0;
 
-#if defined(__OPTIMIZE_SIZE__)
     for (;;)
-#else
-    while (*format)
-#endif
     {
         char buffer[NUMBER_SIZE];
         const char *text = buffer;
@@ -53,23 +30,16 @@ static int vformat(format_put put, void *context, const char *format,
         int is_long = 0;
         int conversion;
         unsigned long number = 0;
-        unsigned int base = 10;
-        int upper = 0;
-        int negative = 0;
+        /* Decimal: 0 or -1 for a minus sign. Hex: offset for digits A-F. */
+        int digit_mode = 0;
 
-#if defined(__OPTIMIZE_SIZE__)
         conversion = (unsigned char)*format++;
-        if (!conversion)
-            break;
-        if (conversion != '%')
+        while (conversion != '%')
         {
-            do
-            {
-                put_character(put, context, conversion, &written);
-                conversion = (unsigned char)*format++;
-                if (!conversion)
-                    return written;
-            } while (conversion != '%');
+            if (!conversion)
+                return written;
+            put_character(put, context, conversion, &written);
+            conversion = (unsigned char)*format++;
         }
         for (;;)
         {
@@ -81,22 +51,6 @@ static int vformat(format_put put, void *context, const char *format,
                 break;
             ++format;
         }
-#else
-        if (*format != '%')
-        {
-            put_character(put, context, (unsigned char)*format++, &written);
-            continue;
-        }
-        ++format;
-        while (*format == '-' || *format == '0')
-        {
-            if (*format == '-')
-                left = 1;
-            else
-                pad = PAD_ZERO;
-            ++format;
-        }
-#endif
         while (*format >= '0' && *format <= '9')
             width = width * 10 + *format++ - '0';
         if (*format == 'l')
@@ -104,13 +58,7 @@ static int vformat(format_put put, void *context, const char *format,
             is_long = 1;
             ++format;
         }
-        conversion = (unsigned char)*format;
-        if (*format)
-            ++format;
-#if !defined(__OPTIMIZE_SIZE__)
-        if (left)
-            pad = PAD_SPACE;
-#endif
+        conversion = (unsigned char)*format++;
         switch (conversion)
         {
         case '%':
@@ -129,28 +77,24 @@ static int vformat(format_put put, void *context, const char *format,
             goto emit;
         case 'd':
         case 'i':
-            if (is_long)
+        {
+            long value = is_long ? va_arg(arguments, long)
+                    : va_arg(arguments, int);
+            number = (unsigned long)value;
+            if (value < 0)
             {
-                long signed_value = va_arg(arguments, long);
-                negative = signed_value < 0;
-                number = negative ? 0UL - (unsigned long)signed_value
-                        : (unsigned long)signed_value;
-            }
-            else
-            {
-                int signed_value = va_arg(arguments, int);
-                negative = signed_value < 0;
-                number = negative ? (unsigned long)(0u - (unsigned int)signed_value)
-                        : (unsigned long)(unsigned int)signed_value;
+                digit_mode = -1;
+                number = 0UL - number;
             }
             break;
+        }
         case 'u':
         case 'x':
         case 'X':
             number = is_long ? va_arg(arguments, unsigned long)
                     : (unsigned long)va_arg(arguments, unsigned int);
-            base = conversion == 'u' ? 10u : 16u;
-            upper = conversion == 'X';
+            if (conversion != 'u')
+                digit_mode = (conversion == 'X' ? 'A' : 'a') - 10;
             break;
         case 'p':
             number = (unsigned long)(uintptr_t)va_arg(arguments, void *);
@@ -159,22 +103,20 @@ static int vformat(format_put put, void *context, const char *format,
                 width = 4;
                 pad = PAD_ZERO;
             }
-            base = 16;
+            digit_mode = 'a' - 10;
             break;
         default:
-            buffer[0] = '%';
-            buffer[1] = conversion;
-            length = conversion ? 2 : 1;
-            width = 0;
-            pad = PAD_SPACE;
-            goto emit;
+            put_character(put, context, '%', &written);
+            /* Let the literal scanner handle the unknown byte or NUL. */
+            --format;
+            continue;
         }
         {
             char *next = buffer + sizeof(buffer);
             do
             {
                 unsigned int digit;
-                if (base == 16u)
+                if (digit_mode > 0)
                 {
                     digit = (unsigned int)(number & 15UL);
                     number >>= 4;
@@ -206,10 +148,9 @@ static int vformat(format_put put, void *context, const char *format,
 #endif
                 }
                 *--next = (char)(digit < 10u ? '0' + digit
-                    : (upper ? 'A' : 'a') + digit - 10u);
+                    : digit_mode + digit);
             } while (number);
-#if defined(__OPTIMIZE_SIZE__)
-            if (negative)
+            if (digit_mode < 0)
             {
                 /* Only leading zeros must go between the sign and digits. */
                 if (!left && pad == PAD_ZERO)
@@ -221,15 +162,14 @@ static int vformat(format_put put, void *context, const char *format,
                 else
                     *--next = '-';
             }
-#endif
             text = next;
             length = (unsigned int)((buffer + sizeof(buffer)) - next);
         }
 emit:
         {
-#if defined(__OPTIMIZE_SIZE__)
             unsigned int remaining = (unsigned int)width > length ?
                 (unsigned int)width : length;
+
             if (left)
                 pad = PAD_SPACE;
             while (remaining)
@@ -243,29 +183,9 @@ emit:
                 put_character(put, context, character, &written);
                 --remaining;
             }
-#else
-            int padding = width - (int)length - negative;
-            if (padding < 0)
-                padding = 0;
-            if (negative && pad)
-            {
-                put_character(put, context, '-', &written);
-                negative = 0;
-            }
-            if (!left)
-                put_repeat(put, context, pad ? '0' : ' ', padding, &written);
-            if (negative)
-                put_character(put, context, '-', &written);
-            while (length--)
-                put_character(put, context, (unsigned char)*text++, &written);
-            if (left)
-                put_repeat(put, context, ' ', padding, &written);
-#endif
         }
     }
-    return written;
 }
-#endif
 
 struct file_sink
 {

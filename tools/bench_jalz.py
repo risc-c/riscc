@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Compare ordinary and automatically placed JALZ images on both memory systems."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import re
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+
+import bench_compiler
+import run_coremark
+import run_embench
+
+
+TOOLS = Path('build/llvm-riscc/bin')
+BENCH = Path('test/compiler/bench')
+FEATURES = 'mulhu-adds-vsh'
+LOCAL = 'int32 softfloat libm32 matrix structures memory_copy memory_update memory_chase'.split()
+TUNING = ['-inline-threshold=500', '-enable-loop-flatten', '-greedy-reverse-local-assignment',
+          '-tail-dup-size=8', '-join-globalcopies=false']
+
+
+def flags(width, opt, base_isa=False):
+    features = [] if base_isa else ['-mmulhu', '-madds', '-mvsh']
+    return ['-mcpu=full', *(['-mrc32'] if width == 32 else []), *features, '-' + opt, '-fno-pic', '-fno-pie', '-fno-unwind-tables',
+            '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
+            '-std=c11', '-Ifirmware/include']
+
+
+def agilex_tb(width, core):
+    if core.startswith('fast-'):
+        family = 'fast32' if width == 32 else 'fast'
+        return Path('build/test') / family / 'agilex' / core[5:] / 'tb'
+    return Path('build/split-cache/bench') / f'{width}-dsp-agilex-{core}' / 'Vriscc_cached_bench_tb'
+
+
+AGILEX_CORES = ('fast-dsp', 'fast-soft', 'sram', 'cache')
+
+
+def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=False):
+    root.mkdir(parents=True, exist_ok=True)
+    targets = [f'build/compiler-rtl/cached/{w}/{FEATURES}/{mem}/Vriscc_cached_bench_tb'
+               for w in (16, 32) for mem in ('sram', 'cache')]
+    targets.extend(f'build/coremark/rtl/btb32/{FEATURES}/{cache}/Vriscc_coremark_tb'
+                   for cache in (0, 1))
+    if agilex:
+        targets = [agilex_tb(w, core) for w in (16, 32) for core in AGILEX_CORES]
+    subprocess.run(['make', '-j4', *targets], check=True)
+    for opt in [*opts, *(['O3'] if 'O2' in opts and not agilex else [])]:
+        for width in ((32,) if opt == 'O3' else (16, 32)):
+            fw = root / f'fw{width}{opt}'
+            fw.mkdir(exist_ok=True)
+            cmd = ['make', f'-j{jobs}', 'RISCC_TOOLCHAIN_READY=1', 'PROFILE=full',
+                   f'RISCC_XLEN={width}', 'RISCC_TARGET_FEATURES=' + ('' if agilex else 'mulhu adds vsh'),
+                   f'RISCC_LIB_OPT=-{opt}', f'RISCC_FIRMWARE_BUILD={fw}', 'firmware']
+            if runtime_lto or fast_dsp:
+                tuning = '-flto' if runtime_lto else '-mllvm -riscc-fast-dsp-shifts'
+                cmd.append(f'RISCC_CFLAGS={tuning} -fno-pic -fno-pie -fno-unwind-tables '
+                           '-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections')
+            elif opt == 'O3':
+                cmd.append('RISCC_CFLAGS=-O3 -fno-pic -fno-pie -fno-unwind-tables '
+                           '-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections '
+                           + ' '.join('-mllvm ' + option for option in TUNING))
+            with (fw / 'build.log').open('w') as log:
+                subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
+
+
+def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
+    # Preserve the normal application boundaries. Only the C archives are
+    # bitcode here; without -flto the driver omits the linker's target flags.
+    def runtime_flags(width):
+        if not runtime_lto:
+            return []
+        features = [] if agilex else ['+mulhu', '+adds', '+vsh']
+        if width == 32:
+            features.append('+rc32')
+        args = ['-Wl,-plugin-opt=mcpu=full']
+        if features:
+            args.extend(['-Xlinker', '-plugin-opt=-mattr=' + ','.join(features)])
+        return args
+
+    for opt in opts:
+        if not agilex:
+            args = flags(32, opt) + ['-Iexternal/embench/support', '-DGLOBAL_SCALE_FACTOR=1',
+                                     '-DWARMUP_HEAT=1']
+            obj = root / f'main-{opt}.o'
+            subprocess.run([TOOLS / 'clang', '--target=riscc-none-elf', *args, '-Dmain=embench_main',
+                            '-c', 'external/embench/support/main.c', '-o', obj], check=True)
+            for name in sorted(run_embench.benchmark_names(manifest)):
+                sources = [Path('external/embench') / f for f in manifest['files']
+                           if f.startswith(f'src/{name}/') and f.endswith('.c')]
+                yield 32, opt, 'embench', name, [*args, *runtime_flags(32), *sources, obj,
+                    'external/embench/support/beebsc.c', 'test/compiler/embench/boardsupport.c']
+        for width in (16, 32):
+            for name in [*LOCAL, 'dhrystone']:
+                args = [*flags(width, opt, agilex), *runtime_flags(width), BENCH / (name + '.c')]
+                if name == 'dhrystone':
+                    args.append(BENCH / 'dhrystone_procs.c')
+                yield width, opt, 'dhrystone' if name == 'dhrystone' else 'local', name, args
+        if agilex:
+            continue
+        level = 'O3' if opt == 'O2' else opt
+        for mode in ('performance', 'validation'):
+            args = flags(32, level)
+            if level == 'O3':
+                for option in TUNING:
+                    args.extend(['-mllvm', option])
+            else:
+                args.append('-flto')
+            args.extend(['-Itest/compiler/coremark', '-Iexternal/coremark', '-DITERATIONS=100',
+                         '-DCOREMARK_CLOCK_HZ=100000000', '-DTOTAL_DATA_SIZE=2000',
+                         '-DCOMPILER_FLAGS="CoreMark-cross-size LLVM23.1"',
+                         f'-DPERFORMANCE_RUN={int(mode == "performance")}',
+                         f'-DVALIDATION_RUN={int(mode == "validation")}'])
+            args.extend(Path('external/coremark') / f'core_{f}.c'
+                        for f in ('main', 'list_join', 'matrix', 'state', 'util'))
+            yield 32, level, 'coremark', mode, [*args, 'test/compiler/coremark/core_portme.c']
+
+
+def simulate(image, width, suite, name, memory, agilex=False):
+    fast = memory.startswith('fast-')
+    memh = None if fast else bench_compiler.native_memh(image)
+    log = image.with_suffix('.' + memory + '.log')
+    if suite in ('local', 'dhrystone'):
+        tb = Path('build/compiler-rtl/cached') / str(width) / FEATURES / memory / 'Vriscc_cached_bench_tb'
+        if agilex:
+            tb = agilex_tb(width, memory)
+        result, output = bench_compiler.run_core(memory if fast else 'cached-' + memory,
+                                                tb, image, memh, 30000000, 300, native=not fast,
+                                                mulhu=not agilex, adds=not agilex, vsh=not agilex)
+        log.write_text(output)
+        if result['status'] != 'PASS':
+            raise RuntimeError(f'{image}: {result["status"]}, see {log}')
+        return result.get('loop_cycles', result['cycles'])
+    cached = memory == 'cache'
+    tb = Path('build/coremark/rtl/btb32') / FEATURES / str(int(cached)) / 'Vriscc_coremark_tb'
+    run = subprocess.run([tb, f'+IMAGE={memh.resolve()}', '+MAX_CYCLES=500000000', '+CYCLE_BASE=0'],
+                         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+    log.write_text(run.stdout)
+    run.check_returncode()
+    if suite == 'coremark':
+        result = run_coremark.parse_rtl_output(run.stdout, name, 100, 100000000, cached,
+                                               mulhu=True, adds=True, vsh=True)
+    else:
+        result = run_embench.parse_rtl_output(run.stdout, name, 1, 1, cached,
+                                              mulhu=True, adds=True, vsh=True)
+    return result['timed_cycles']
+
+
+def measure(root, case, agilex=False):
+    width, opt, suite, name, args = case
+    path = root / f'rc{width}-{opt}' / suite / name
+    path.mkdir(parents=True, exist_ok=True)
+    fw = root / f'fw{width}{opt}'
+    script = (Path('test/compiler') / suite / 'link.ld' if suite in ('embench', 'coremark')
+              else Path('firmware') / f'rc{width}' / 'unified.ld')
+    libs = [fw / f'lib{lib}.a' for lib in ('c', 'm', 'bsp', 'irq', 'builtins')]
+    command = [sys.executable, 'tools/riscc_jalz.py', '--save-baseline', path / 'base.elf',
+               '--save-control', path / 'control.elf', '-o', path / 'result.elf', '--',
+               '-nostdlib', f'-Wl,--threads=1,--gc-sections,-T,{script}', fw / 'vectors.o',
+               fw / 'crt0.o', *args, *libs]
+    run = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         timeout=180)
+    (path / 'build.log').write_text(run.stdout)
+    if run.returncode:
+        raise RuntimeError(f'{path}: {run.stdout[-600:]}')
+    row = dict(width=width, opt=opt, suite=suite, name=name, plan=run.stdout.splitlines()[-1])
+    subprocess.run([TOOLS / 'llvm-objcopy', '-O', 'binary', path / 'control.elf',
+                    path / 'control.bin'], check=True)
+    row['control_size'] = (path / 'control.bin').stat().st_size
+    for variant in ('base', 'result'):
+        elf = path / (variant + '.elf')
+        image = path / variant / (name + '.bin')
+        image.parent.mkdir(exist_ok=True)
+        subprocess.run([TOOLS / 'llvm-objcopy', '-O', 'binary', elf, image], check=True)
+        listing = subprocess.check_output([TOOLS / 'llvm-objdump', '-d', elf], text=True)
+        (path / (variant + '.s')).write_text(listing)
+        symbols = subprocess.check_output([TOOLS / 'llvm-nm', elf], text=True)
+        targets = {int(addr, 16): name for addr, name in re.findall(
+            r'^(\w+) \w __riscc_jalz_((?:push|pop)3)$', symbols, re.MULTILINE)}
+        # llvm-objdump also decodes RC32 pool halfwords as instructions.
+        pool, calls = set(), []
+        for addr, op in re.findall(r'^\s*([0-9a-f]+): (?:[0-9a-f]{2} +)+\t([^\n]+)', listing, re.M):
+            pc = int(addr, 16)
+            if pc in pool:
+                continue
+            load = re.fullmatch(r'ldpc\tr\d, \.([+-]\d+)', op)
+            if load:
+                target = pc + int(load[1])
+                pool.update((target, target + 2))
+            elif op.startswith('jalz\t'):
+                calls.append((pc, int(op.split()[1])))
+        calls = [target for pc, target in calls if pc not in pool]
+        row[variant] = dict(size=image.stat().st_size, jalz=len(calls),
+                            ladders={name: calls.count(addr) for addr, name in targets.items()})
+        for memory in (AGILEX_CORES if agilex else ('sram', 'cache')):
+            row[variant][memory] = simulate(image, width, suite, name, memory, agilex)
+    (path / 'result.json').write_text(json.dumps(row, indent=2) + '\n')
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path('build/jalz-bench'))
+    parser.add_argument('--jobs', type=int, default=6)
+    parser.add_argument('--opts', nargs='+', choices=['Os', 'Oz', 'O2'], default=['Os', 'O2'])
+    parser.add_argument('--runtime-lto', action='store_true',
+                        help='include C runtime bitcode in size trials without changing application LTO')
+    parser.add_argument('--agilex-base', action='store_true',
+                        help='compare identical Full images on Agilex Fast and Cached (local + Dhrystone)')
+    parser.add_argument('--fast-dsp-shifts', action='store_true',
+                        help='tune iterative shifts for Fast DSP in the native Agilex base comparison')
+    args = parser.parse_args()
+    if args.fast_dsp_shifts and (not args.agilex_base or args.runtime_lto):
+        parser.error('--fast-dsp-shifts requires --agilex-base without --runtime-lto')
+    if args.agilex_base:
+        args.root /= 'agilex-base'
+    if args.runtime_lto:
+        if 'O2' in args.opts:
+            parser.error('--runtime-lto requires --opts Os and/or Oz')
+        args.root /= 'runtime-lto'
+    if not 1 <= args.jobs <= 16:
+        parser.error('--jobs must be between 1 and 16')
+    if args.fast_dsp_shifts:
+        args.root /= 'fast-dsp-shifts'
+    build_fixtures(args.root, args.opts, args.jobs, args.runtime_lto, args.agilex_base,
+                   args.fast_dsp_shifts)
+    manifest = None
+    if not args.agilex_base:
+        run_coremark.check_sources()
+        manifest = run_embench.check_sources()
+    cases = list(prepare(args.root, manifest, args.opts, args.runtime_lto, args.agilex_base))
+    if args.fast_dsp_shifts:
+        for *_, compiler_args in cases:
+            compiler_args.extend(['-mllvm', '-riscc-fast-dsp-shifts'])
+    with ThreadPoolExecutor(args.jobs) as pool:
+        rows = list(pool.map(lambda case: measure(args.root, case, args.agilex_base), cases))
+    (args.root / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
+    groups = {}
+    for row in rows:
+        if row['suite'] == 'coremark' and row['name'] == 'validation':
+            continue
+        groups.setdefault((row['width'], row['opt'], row['suite']), []).append(row)
+    for key, group in groups.items():
+        print(*key, len(group), 'images')
+        ratio = statistics.geometric_mean(r['result']['size'] / r['control_size'] for r in group)
+        print(f'  size vs non-placement control: {ratio-1:+.2%}')
+        cores = AGILEX_CORES if args.agilex_base else ('sram', 'cache')
+        for metric in ('size', *cores):
+            before, after = [statistics.geometric_mean(r[v][metric] for r in group)
+                             for v in ('base', 'result')]
+            print(f'  {metric}: {before:.1f} -> {after:.1f} ({after/before-1:+.2%})')
+            for row in group:
+                ratio = row['result'][metric] / row['base'][metric]
+                if ratio > 1:
+                    print(f'    {row["name"]}: {ratio-1:+.2%}')
+
+
+if __name__ == '__main__':
+    main()

@@ -175,6 +175,14 @@ The compiler schedules mainline code for the [Cached pipeline](HARDWARE.md#cache
 In handwritten assembly for that core, put an independent instruction between
 a load and its first use to avoid a stall.
 
+For **Fast with DSP multiplication** only, `-mllvm -riscc-fast-dsp-shifts`
+lets LLVM replace long constant left shifts with a power of two and a low
+product. Fast shifts one bit per cycle and its DSP multiply takes two cycles.
+The pass reuses the result register after allocation. At `-Os` and `-Oz` it
+requires multiple shift instructions and no literal pool. Speed builds can
+grow. Leave it off for Fast fabric multiplication and Cached, which have
+different costs. It is not enabled by `-mcpu=full`.
+
 #### Code layout and literal pools
 
 On RC32, `LDPC` reads constants embedded in the code section. A disassembler
@@ -238,14 +246,11 @@ linker relaxation.
 
 #### Optional backend tuning
 
-Two additional transformations are available but disabled by default because
-local savings can be offset by calls, register pressure or code layout:
-
-- `-mllvm -riscc-multiblock-spill-hoist` keeps invariant spills in registers
-  across multi-block loops.
-- `-mllvm -enable-machine-outliner=always` shares repeated instruction
-  sequences in size builds, outside loops, using the private S7 link. It
-  excludes Nano, IPRA, unwind functions and sequences needing R0 or S7.
+`-mllvm -enable-machine-outliner=always` shares repeated instruction
+sequences in size builds, outside loops, using the private S7 link. It
+excludes Nano, IPRA, unwind functions and sequences needing R0 or S7.
+The outliner is off by default because call overhead and code layout can
+outweigh local savings.
 
 For LTO code generation, also pass backend options to LLD using
 `-Wl,--mllvm=<option>` at link time.
@@ -425,22 +430,8 @@ and `fputs`. Its `printf`, `fprintf`, `sprintf`, and `snprintf` families support
 and `l`. There is no file system, `scanf`, floating-point formatting,
 precision, or `long long` formatting. UART input has no EOF indication.
 
-RC32 Full libraries built with `RISCC_LIB_OPT=-Os` or `-Oz` can use
-`RISCC_COMPACT_PRINTF=1`. This replaces the C formatter with an assembly
-implementation using native four-byte argument slots. It keeps the same
-conversions and output callbacks. Smaller code shifts other sections and
-may increase cache conflicts, so the C implementation remains the default.
-
-Select the runtime once for the whole build. For example, to build all
-Embench images with the compact formatter, without profiling:
-
-```sh
-make -j16 embench-build EMBENCH_OPT=-Os RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
-  RISCC_COMPACT_PRINTF=1
-```
-
-Other profiles, RC16 and speed builds continue to use C. See the
-[linked sizes and timing tradeoffs](HARDWARE.md#benchmark-binary-size).
+All profiles use the same [C formatter](../firmware/libc/printf.c). It reads
+arguments through `va_arg`, including distinct `int` and `long` widths on RC16.
 
 `<stdlib.h>` includes `malloc`, `free`, `calloc`, and `realloc`. The allocator
 is single-threaded and must not be called from interrupt handlers. `exit`,
@@ -636,6 +627,14 @@ make -j16 embench-size
 It checks RC32 images in the ISS and Arm and RISC-V images in Unicorn. See
 `build/embench/size-comparison/results.json` and the [size comparison](HARDWARE.md#benchmark-binary-size).
 
+After `make embench-size`, build the `-Os` and `-Oz` reference images in a
+separate output directory while the Arm and RISC-V backends are enabled:
+
+```sh
+python3 tools/compare_embench_size.py --targets rv32ic_zmmul cortex-m4 \
+  --opts Os Oz --unicorn-path build/embench/python --output build/embench/size-os-oz
+```
+
 ### CoreMark
 
 The port checks both performance and validation seeds with a single context
@@ -699,11 +698,23 @@ make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \
 
 ## Zero-page calls
 
-On all profiles, `-mjalz` (`RISCC_TARGET_FEATURES=jalz`)
-enables compact calls to functions explicitly marked for the first 512
-bytes of code. On mainline the callee must use the private S7 link: make
-it local and call it directly without taking its address. Public functions
-use S3 even when placed in the zero page. For example:
+JALZ is part of every profile. Clang defines `__RISCC_JALZ__`. Optimized
+builds mark eligible direct calls for LLD, which decides after section GC
+and layout whether to shorten them. No driver or feature flag is needed.
+On mainline the callee must use the private S7 link: make it local and call
+it directly without taking its address. Public functions use S3 even when
+placed in the zero page. Nano uses R7.
+
+With `-ffunction-sections`, LLD can also prioritize functions with many
+static call sites in the input group immediately following
+`HIDDEN(__riscc_jalz_candidates = .);` in the supplied scripts. Only a
+function with an ELF size covering its entire section can move. This keeps
+fall-through fragments such as shift staircases together. Custom scripts without that boundary keep their
+section order. RC32 shortens pairs of calls between aligned literal words;
+a lone call retains its ordinary encoding. Debug or unwind address metadata
+disables shortening. `--no-relax` disables linker selection, not explicit calls.
+
+To request placement explicitly, put a private function in `.text.jalz.*`:
 
 ```c
 __attribute__((section(".text.jalz.scale"), noinline))
@@ -714,14 +725,85 @@ The unified linker scripts place `.text.jalz` and `.text.jalz.*` after
 startup and before ordinary text. The entry address must be even and at
 most `0x1fe`; the function body can extend beyond the page. LLD checks
 `R_RISCC_JALZ8` even with `--no-relax`. An out-of-range explicit call is a
-link error. Unmarked functions, indirect calls and sibling transfers keep
-their ordinary call or jump sequences. `-mno-jalz` disables selection.
+link error. Indirect calls and sibling transfers keep their ordinary
+sequences. At `-Os` and `-Oz`, mainline LLVM can turn a direct tail call
+from C to an ABI-compatible `fastcc` function
+into a sibling jump. This optimization does not need zero-page placement.
 
 Explicit assembly uses `jalz symbol` or an absolute **byte** address, not a
 PC-relative displacement. Mainline links in `s7` (`ret s7`). Nano links in
-`r7` (`jmp r7`) and uses `r6` as its stack pointer. The instruction is always
-available; `-mjalz` controls compiler selection only. `make test-jalz-compiler`
+`r7` (`jmp r7`) and uses `r6` as its stack pointer. `make test-jalz-compiler`
 checks linked calls on the ISS and RTL, with and without LTO on every profile.
+
+### Automatic JALZ placement (experimental)
+
+Beyond native direct-call relaxation, `tools/riscc_jalz.py` runs a survey
+link, then rebuilds with a single zero-page budget for the image. Pass the output ELF before `--` and normal
+Clang source and link arguments after it. For example, from the project root:
+
+```sh
+python3 tools/riscc_jalz.py -o build/compact.elf -- \
+  -mcpu=full -mrc32 -Os -flto -ffreestanding -nostdlib \
+  -Wl,--gc-sections,-T,firmware/rc32/unified.ld \
+  firmware/vectors.S firmware/rc32/crt0.S test/compiler/jalz_auto.c
+```
+
+The experimental driver uses the unstripped survey ELF to price
+three alternatives. Pass sources together, or use LTO for cross-file
+optimization. Precompiled native objects occupy space but are not rewritten.
+
+1. **Direct calls.** Count calls to uniquely named live private functions.
+   Place the set that shortens the most calls, allowing the last body to
+   extend past byte 511. Only the entry must be reachable. Public S3 calls
+   and indirect calls keep their ABI. Custom linker scripts must define
+   `__riscc_jalz_start` after explicit `.text.jalz*` entries, then collect
+   `.text.zentry.*` before `.text.zlast`.
+2. **Full frames.** On mainline, functions saving R4–R6 can share one pair
+   of helpers across objects. The prologue copies S3 or S7 to R0; the push
+   helper stacks those four words. The pop helper restores the registers
+   and returns through the saved address. This can move register saves onto
+   the stack. Use `--no-restack` for limited stacks. At `-Os`, loop callees
+   must have enough estimated work to amortize the extra transfers.
+3. **Repeated regions.** LLVM's Machine Outliner can share straight-line
+   code when S7 is free. In loops it requires at least 16 instructions at
+   `-Os` or eight at `-Oz`. Use `--no-regions` to skip this trial.
+
+The driver compares direct placement with and without frames and regions.
+If a combined plan overflows, it can retry the helpers without moving the
+callees. Only a strictly smaller flat binary wins. Explicit range errors
+remain errors. `--save-baseline FILE` keeps the original survey ELF;
+`--save-control FILE` keeps the best link without experimental placement.
+Both links include normal LLD relaxation. At `-Oz`, if the image
+contains a software unsigned divider, the driver also tries reciprocal
+multiplication before placement. This can remove the divider entirely, but
+can cost bytes if another caller still needs it.
+
+The driver optimizes bytes, **not measured cycles**. Moving code can change
+cache conflicts even without adding instructions. Check the target workload
+on Cached before enabling it in a speed-sensitive build.
+
+To compare all suites after `make -j16 llvm-riscc`, run
+`python3 -B tools/bench_jalz.py --jobs 8` from the repository root. Use
+`--opts Os Oz` for both size modes instead of the default `Os O2`. This
+builds the runtimes and RTL fixtures, compares ordinary and automatic images
+on direct SRAM and caches, and records sizes, call counts and cycles in
+`build/jalz-bench/results.json`. The matrix covers RC16 and RC32 Dhrystone
+and eight local kernels, plus RC32 CoreMark and all 19 Embench workloads.
+For a matched Agilex 3 base-ISA comparison, use `--agilex-base`. This runs
+Dhrystone and the eight local kernels at both widths on Fast DSP, Fast fabric
+multiply and Cached with SRAM or caches. All four run the same Full binary
+without MULHU, ADDS or VSH. Results go under `agilex-base/`. Repeat with
+`--fast-dsp-shifts` for a separate native Fast DSP tuning comparison, including
+the C runtime. The other three paths serve as controls, not tuning targets.
+
+For size builds, add `--runtime-lto` to compile the C runtime archives as
+bitcode in a separate `runtime-lto/` build tree. Assembly objects remain
+native. Application compilation boundaries stay unchanged: whole-program
+LTO across the Embench harness can eliminate timed work. Compare against
+the matching runtime control as well as native archives, since LTO changes
+which library code is linked even without automatic placement.
+CoreMark uses application LTO for size and tuned `-O3` for speed; the
+100-iteration runs check CRCs and timing, not official throughput scores.
 
 ## Experimental Cached options
 

@@ -1,6 +1,7 @@
 // Exercise a real call even when LTO internalizes both functions.
+
 #ifndef __RISCC_JALZ__
-#error "expected JALZ code generation"
+#error "expected base JALZ support"
 #endif
 
 #if __RISCC_ABI__ != 1

@@ -507,7 +507,7 @@ def main() -> int:
                         default=list(BENCHMARKS))
     parser.add_argument("--targets", nargs="+", choices=("rc32", *TARGETS),
                         default=("rc32", "rv32ic_zmmul", "cortex-m4"))
-    parser.add_argument("--opts", nargs="+", choices=("O2", "Os"),
+    parser.add_argument("--opts", nargs="+", choices=("O2", "Os", "Oz"),
                         default=("O2", "Os"))
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--output", type=Path, default=OUT_DEFAULT)

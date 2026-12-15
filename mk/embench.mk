@@ -98,7 +98,7 @@ ifeq ($(RISCC_XLEN):$(PROFILE),32:full)
 # The stamp changes only when options change, preserving incremental builds.
 $(EMBENCH_BUILD)/config.txt: embench-config-force
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(RISCC_TARGET_FLAGS) $(EMBENCH_CFLAGS)' '$(RISCC_LDFLAGS)' '$(RISCC_LIB_OPT)' '$(RISCC_BUILD_VFORMAT)' > $@.tmp
+	@printf '%s\n' '$(RISCC_TARGET_FLAGS) $(EMBENCH_CFLAGS)' '$(RISCC_LDFLAGS)' '$(RISCC_LIB_OPT)' > $@.tmp
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm $@.tmp
 

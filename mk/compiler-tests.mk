@@ -1210,17 +1210,6 @@ test-compiler-rc16-full: llvm-riscc $(RISCC_SIM)
 	  compiler-float-rounding compiler-libc compiler-libc-size compiler-stdio compiler-irqs \
 	  compiler-c-abi-profile compiler-cpp-profile
 
-test-compiler-rc32-full: test-compact-printf
-
-.PHONY: test-compact-printf
-test-compact-printf: llvm-riscc $(RISCC_SIM)
-	+@for features in '' mulhu; do \
-	  $(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 \
-	    PROFILE=full RISCC_TARGET_FEATURES="$$features" RISCC_LIB_OPT=-Os \
-	    RISCC_COMPACT_PRINTF=1 OPT_LEVELS=os \
-	    compiler-libc-run-os-snprintf compiler-libc-run-os-bsp_stdio || exit; \
-	done
-
 test-compiler-rc32-min test-compiler-rc32-sys \
 		test-compiler-rc32-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 \

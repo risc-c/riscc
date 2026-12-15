@@ -311,8 +311,9 @@
  *
  * The three public entries select quotient, remainder, or quotient plus a
  * stored remainder. They share one restoring loop. Size builds put the
- * quotient and remainder wrappers in independently discardable sections; their
- * mode is saved before a full-range transfer that may overwrite R0.
+ * quotient and remainder wrappers in independently discardable sections.
+ * RC16 Sys/Full JMPL reaches the entire address space without clobbering R0,
+ * so all three wrappers can share the mode save.
  *
  * Mainline keeps the 64-bit combined quotient/remainder state in GPRs and
  * uses the S-register cache for saved state and loop control.  Nano stores
@@ -320,13 +321,6 @@
  * link in r7 untouched.
  */
 
-        .macro SAVE_UDIV32_MODE
-#ifdef __RISCC_NANO__
-        ST      r0, [r6 - 4]
-#else
-        MTS     s2, r0
-#endif
-        .endm
 
         .section .text.__udivsi3,"ax",@progbits
         .p2align 1
@@ -334,16 +328,9 @@
         .hidden __udivsi3
         .type __udivsi3,@function
 __udivsi3:
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVISOR32
         LDI     r0, 0                   /* return quotient */
 #ifdef RISCC_SPLIT_DIV_SECTIONS
-        SAVE_UDIV32_MODE
-        DIV_TAIL .Ludivsi_entry
+        JMPL    .Ludivsi_entry
         .size __udivsi3, . - __udivsi3
         .section .text.__umodsi3,"ax",@progbits
         .p2align 1
@@ -355,16 +342,9 @@ __udivsi3:
         .hidden __umodsi3
         .type __umodsi3,@function
 __umodsi3:
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVISOR32
         LDI     r0, 1                   /* return remainder */
 #ifdef RISCC_SPLIT_DIV_SECTIONS
-        SAVE_UDIV32_MODE
-        DIV_TAIL .Ludivsi_entry
+        JMPL    .Ludivsi_entry
         .size __umodsi3, . - __umodsi3
         .section .text.__udivmodsi4,"ax",@progbits
         .p2align 1
@@ -376,6 +356,11 @@ __umodsi3:
         .hidden __udivmodsi4
         .type __udivmodsi4,@function
 __udivmodsi4:
+        LDI     r0, 2                   /* quotient and stored remainder */
+
+.Ludivsi_entry:
+        /* The mode is in R0. Neither frame setup nor the divisor
+         * loads disturb it. Only the combined exit needs the third slot. */
 #ifdef __RISCC_NANO__
         NANO_SAVE
 #else
@@ -383,29 +368,12 @@ __udivmodsi4:
 #endif
         LOAD_DIVISOR32
 #ifdef __RISCC_NANO__
-        LD     r0, [r6 + DIV32_ARG4]
-        ST     r0, [r6 - 6]            /* remainder pointer */
-#else
-        LD     r0, [r7 + DIV32_ARG4]
-        ST     r0, [r7 - 2]            /* remainder pointer */
-#endif
-        LDI     r0, 2                   /* quotient and stored remainder */
-#ifdef RISCC_SPLIT_DIV_SECTIONS
-        SAVE_UDIV32_MODE
-#endif
-
-.Ludivsi_entry:
-#ifdef __RISCC_NANO__
         ST     r5, [r6 - 2]
-#ifndef RISCC_SPLIT_DIV_SECTIONS
         ST     r0, [r6 - 4]            /* result selection */
-#endif
         ST     r3, [r6 - 8]            /* divisor low */
         ST     r4, [r6 - 10]           /* divisor high */
 #else
-#ifndef RISCC_SPLIT_DIV_SECTIONS
         MTS     s2, r0                  /* result selection */
-#endif
 #endif
 
         OR      r0, r3, r4
@@ -550,7 +518,7 @@ __udivmodsi4:
         ADDI    r0, -1
         BEQZ    .Ludivsi_remainder
         BLTZ    .Ludivsi_return
-        LD     r0, [r6 - 6]
+        LD     r0, [r6 + DIV32_ARG4]
         BEQZ    .Ludivsi_return
         ST     r3, [r0 + 0]
         ST     r4, [r0 + 2]
@@ -566,7 +534,7 @@ __udivmodsi4:
         ADDI    r0, -1
         BEQZ    .Ludivsi_remainder
         BLTZ    .Ludivsi_return
-        LD     r0, [r7 - 2]
+        LD     r0, [r7 + DIV32_ARG4]
         BEQZ    .Ludivsi_return
         ST     r5, [r0 + 0]
         ST     r6, [r0 + 2]
@@ -600,8 +568,6 @@ __udivmodsi4:
         .endm
 
         .macro CALL_UNSIGNED name
-        ST      r3, [SP + 0]
-        ST      r4, [SP + 2]
 #ifdef __RISCC_NANO__
         LDI16   r0, \name
         JALR    r7, r0
@@ -619,12 +585,6 @@ __udivmodsi4:
         .hidden __divsi3
         .type __divsi3,@function
 __divsi3:
-#ifdef __RISCC_NANO__
-        NANO_SIGNED_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVISOR32
         LDI     r0, 0                   /* signed quotient */
         JMP8    .Ldivsi_entry
 
@@ -632,12 +592,6 @@ __divsi3:
         .hidden __modsi3
         .type __modsi3,@function
 __modsi3:
-#ifdef __RISCC_NANO__
-        NANO_SIGNED_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVISOR32
         LDI     r0, 1                   /* signed remainder */
         JMP8    .Ldivsi_entry
 
@@ -645,18 +599,15 @@ __modsi3:
         .hidden __divmodsi4
         .type __divmodsi4,@function
 __divmodsi4:
+        LDI     r0, 2                   /* signed quotient and remainder */
+
+.Ldivsi_entry:
 #ifdef __RISCC_NANO__
         NANO_SIGNED_SAVE
 #else
         ABI_SAVE
-        /* Pass the remainder pointer in the nested call's stack slot. */
-        LD      r0, [r7 + DIV32_ARG4]
-        ST      r0, [r7 + 4]
 #endif
         LOAD_DIVISOR32
-        LDI     r0, 2                   /* signed quotient and remainder */
-
-.Ldivsi_entry:
         ST     r5, [SP - 18]
         ST     r0, [SP - 20]           /* result selection */
 #ifdef __RISCC_NANO__
@@ -688,10 +639,16 @@ __divmodsi4:
         NEGATE32 r3, r4, r5
 
 .Ldivsi_call:
+        ST      r3, [SP + 0]
+        ST      r4, [SP + 2]
         LD     r0, [SP - 20]
         ADDI    r0, -1
         BEQZ    .Ldivsi_call_remainder
         BLTZ    .Ldivsi_call_quotient
+#ifndef __RISCC_NANO__
+        LD      r0, [r7 + DIV32_ARG4]
+        ST      r0, [r7 + 4]
+#endif
         CALL_UNSIGNED __udivmodsi4
         JMP8    .Ldivsi_fix_stored_remainder
 .Ldivsi_call_remainder:

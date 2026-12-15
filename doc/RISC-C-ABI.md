@@ -278,16 +278,18 @@ After loading a function address, a call uses `JALR`. There is no PIC code
 model.
 
 An RC32 direct call initially uses a compiler-placed `R_RISCC_CALL_TARGET`
-literal and `LDPC` plus `JALR`. Sys and Full objects attach
+literal and `LDPC` plus `JALR`. All profiles can mark eligible S7 calls
+with `R_RISCC_RELAX_JALZ`. Sys and Full objects otherwise attach
 `R_RISCC_RELAX_CALL` or `R_RISCC_RELAX_TAIL` to that instruction pair. At the
-final static link, an aligned target at or below `0x1ffffe` is rewritten to
+final static link, a marked S7 call can become `JALZ` if its entry fits the
+zero page. Otherwise on Sys and Full, an aligned target at or below `0x1ffffe` is rewritten to
 `JALL` or `JMPL`. Its now-unused literal is normally removed. When debug or
 unwind address metadata is present and the literal lies inside a function,
 the linker instead retains its four bytes as unreachable padding so function
 addresses and ranges remain stable. A farther target retains the original
-full-width sequence. RC32 Min always retains the literal form because it has
-no `JALL`. This decision is made separately for every direct call; there is no
-RC32 code-model selection. RC32X may additionally materialize constants with
+full-width sequence. RC32 Min retains the literal form when it cannot use
+`JALZ` because it has no `JALL`. There is no RC32 code-model selection.
+RC32X may additionally materialize constants with
 its I16 operations and PC-relative targets with `AUIPC` plus long `JALR`.
 
 ## 7. ELF object ABI
@@ -356,8 +358,19 @@ shared or PIC link.
 | `R_RISCC_RELAX_TAIL` | 22 | RC32 Sys/Full: link-free jump relaxation marker naming its target literal |
 | `R_RISCC_RELAX_LITERAL` | 23 | RC32: private four-byte literal that may be relocated or shared with a reachable equal word |
 | `R_RISCC_JALZ8` | 24 | even absolute byte address `S + A` in `0..0x1fe`; bits 7:1 stay in place and bit 8 goes in bit 0 |
+| `R_RISCC_RELAX_JALZ` | 25 | optional compact call: names the RC16/Nano callee or the RC32 target literal |
 
-Each call relaxation marker is located at the first halfword of `LDPC r0`
+`R_RISCC_RELAX_JALZ` marks the first halfword of an ordinary direct call.
+On RC16 this is `JALL S7` or `LDI16 R0` followed by `JALR S7,R0`; Nano
+uses the latter sequence with R7 as link. The ordinary operand relocations
+must name the same destination. On RC32 the marker replaces the ordinary
+call marker below and requires S7. The producer permits removal of the
+extra halfwords: there must be no interior entry, dependence on the scratch
+value or unrelocatable branch across the call. The linker must preserve
+alignment, reachability and the original link convention. A target outside
+`0..510` keeps the conventional call, unlike an explicit `R_RISCC_JALZ8`.
+
+The RC32 `R_RISCC_RELAX_CALL` marker is located at the first halfword of `LDPC r0`
 followed by `JALR Sa,r0` (`Sa` is `S1..S7`). A link-free jump marker identifies
 `LDPC Rn` followed by `JALR S0,Rn`, where `Rn` is `R0..R6`; the loaded scratch
 value must not be needed at the destination. Its symbol identifies a four-byte

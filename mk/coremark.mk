@@ -83,7 +83,7 @@ ifeq ($(RISCC_XLEN):$(PROFILE),32:full)
 .PHONY: coremark-config-force
 $(COREMARK_BUILD)/config.txt: coremark-config-force
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(COREMARK_FLAGS_TEXT)' '$(RISCC_LDFLAGS)' '$(RISCC_LIB_OPT)' '$(RISCC_BUILD_VFORMAT)' > $@.tmp
+	@printf '%s\n' '$(COREMARK_FLAGS_TEXT)' '$(RISCC_LDFLAGS)' '$(RISCC_LIB_OPT)' > $@.tmp
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm $@.tmp
 

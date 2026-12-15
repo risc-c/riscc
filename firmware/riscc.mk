@@ -14,7 +14,7 @@ RISCC_CLANG ?= $(LLVM_RISCC_BUILD)/bin/clang
 RISCC_AR ?= $(LLVM_RISCC_BUILD)/bin/llvm-ar
 RISCC_OBJCOPY ?= $(LLVM_RISCC_BUILD)/bin/llvm-objcopy
 PROFILE ?= full
-# Space-separated optional features, e.g. jalz on any profile.
+# Space-separated optional features, e.g. mulhu adds vsh on Full.
 RISCC_TARGET_FEATURES ?=
 RISCC_FEATURE_FLAGS := $(addprefix -m,$(RISCC_TARGET_FEATURES))
 RISCC_FEATURE_EMPTY :=

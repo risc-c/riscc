@@ -7,7 +7,16 @@ SECTIONS
     .vectors : { KEEP(*(.vectors)) } > RAM
     ASSERT(SIZEOF(.vectors) == 2 || SIZEOF(.vectors) == 8,
            "RISC-C vector table must contain reset or reset plus IRQ")
-    .text : ALIGN(4) { *(.text .text.*) } > RAM
+    .text : ALIGN(4) {
+        *(.text.__riscc_irq_unhandled)
+        *(.text._start)
+        *(.text.jalz .text.jalz.*)
+        HIDDEN(__riscc_jalz_start = .);
+        *(.text.zentry.*)
+        *(.text.zlast)
+        HIDDEN(__riscc_jalz_candidates = .);
+        *(.text .text.*)
+    } > RAM
     .rodata : ALIGN(4) { *(.rodata .rodata.*) } > RAM
     .data : ALIGN(4) { *(.data .data.*) } > RAM
     .tdata : ALIGN(4) {

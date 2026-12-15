@@ -14,7 +14,7 @@ The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
 in 166 LUT4 sites with a block-RAM register file.
 
 The single-issue, in-order RC32 Cached core with MULHU has a core-only
-post-fit restricted Fmax of 209.82 MHz on Agilex 3. It measures 1.4104
+post-fit restricted Fmax of 209.82 MHz on Agilex 3. It measures 1.4070
 DMIPS/MHz with direct SRAM. Branch mispredictions in either direction cost
 one extra clock, with or without local SRAM.
 
@@ -41,9 +41,10 @@ and [reference configurations](doc/HARDWARE.md#benchmark-performance-per-mhz).
 
 | Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
 |---|---|---:|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4104 | 3.6294 | 1.0503 | **1.0671** |
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4104 | 3.5715 | 1.0126 | 1.0485 |
-| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9100 | 0.2281 | 0.2724 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4070 | 3.6664 | 1.0557 | **1.0716** |
+| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4070 | 3.6082 | 1.0176 | 1.0530 |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH | Caches | 0.9564 | 3.5332 | 0.7962 | 0.8472 |
+| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9100 | 0.2282 | 0.2724 |
 | VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
 | VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
 | PicoRV32 | Uncached | 0.305 | — | 0.290 | — |
@@ -55,32 +56,40 @@ Embench counts once as the geometric mean of 19 workloads. `—` means no
 verified result or an incomplete set of scores for that configuration.
 
 All RISC-C rows use LLVM 23.1.7, [tuned `-O3` for CoreMark](doc/PROGRAMMING.md#coremark)
-and `-O2` for Dhrystone and Embench. The Cached benchmark scores predate
-single-clock fallthrough recovery.
+and `-O2` for Dhrystone and Embench. Optimized RISC-C builds use native
+[LLD direct-call relaxation](doc/PROGRAMMING.md#zero-page-calls). See [size-optimized RTL performance](doc/HARDWARE.md#size-optimized-throughput)
+for matched `-Os` and `-Oz` runs on RC32, VexRiscv and PicoRV32.
 
 ### Binary-size summary
 
-**Lower is better.** Sizes are complete `-Os` images in bytes. All targets
-use the same Clang and LLD 23.1.7 binaries. The default builds use common
-libc sources. Embench is the geometric mean of 19 images. The last column
+**Lower is better.** Sizes are complete images in bytes, normalized to M4
+at the same optimization level. All targets use the same Clang and LLD
+23.1.7 binaries and common C library sources. Embench is the geometric mean of 19 images. The last column
 gives equal weight to the three suite size ratios relative to Cortex-M4
 (1.0000). See [build settings and
 reference sizes](doc/HARDWARE.md#benchmark-binary-size).
 
+**`-Os`**
+
 | Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
 |---|---:|---:|---:|---:|
-| RISC-C RC32 + MULHU + ADDS + VSH, compact `printf`¹ | 1,728 | 6,908 | 4,762 | **0.9557** |
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,728 | 7,036 | 4,924 | 0.9724 |
-| RISC-C RC32 + MULHU | 1,728 | 7,108 | 4,955 | 0.9777 |
-| RISC-C RC32 Full /32 | 1,728 | 7,112 | 5,097 | 0.9872 |
-| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,144 | 7,736 | 5,072 | 1.0891 |
-| Arm Cortex-M4 | 1,903 | 7,076 | 4,836 | 1.0000 |
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,728 | 6,880 | 4,794 | **0.9605** |
+| RISC-C RC32 + MULHU | 1,728 | 6,948 | 4,824 | 0.9657 |
+| RISC-C RC32 Full /32 | 1,728 | 6,996 | 5,023 | 0.9810 |
+| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,144 | 7,696 | 5,023 | 1.0882 |
+| Arm Cortex-M4 | 1,903 | 7,044 | 4,798 | 1.0000 |
 
-¹ The [compact runtime](doc/PROGRAMMING.md#c-library-headers) uses the same
-RC32 assembly formatter across all three suites, without profiling. It trades
-some workloads’ execution speed for size. Embench is 1.52% smaller than
-Thumb-2 with this runtime, 1.83% larger at default `-Os`, and 25.42% smaller
-at `-O2` (5,530 vs 7,415 bytes).
+**`-Oz`**
+
+| Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
+|---|---:|---:|---:|---:|
+| RISC-C RC32 + MULHU + ADDS + VSH | 1,708 | 6,932 | 4,861 | **1.0718** |
+| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,008 | 7,360 | 5,085 | 1.1715 |
+| Arm Cortex-M4 | 1,631 | 6,516 | 4,399 | 1.0000 |
+
+All RISC-C rows use native JALZ relaxation. At `-Os`, RC32 with MULHU,
+ADDS and VSH is smaller than Cortex-M4 in each suite, by 3.95% overall.
+At `-Oz`, Cortex-M4 is smaller in each suite.
 
 ### FPGA size and clock comparison
 

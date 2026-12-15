@@ -611,7 +611,9 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Fast DSP | 0.83452 | 65.57 | 148.73 | 74.6 | 125.4 |
 | RC32 Cached DSP | 1.38810 / 1.41043 | 53.38 | 166.81 | 28.6 | 75.5 |
 
-¹ Dhrystone uses `-O2`, separate translation units with inlining disabled,
+¹ These figures retain the Dhrystone image used for the FPGA comparison.
+For current compiler results see [RC32 vs Cortex-M4](#rc32-vs-cortex-m4).
+Dhrystone uses `-O2`, separate translation units with inlining disabled,
 1,000 iterations and ready SRAM; only its benchmark loop is timed. All rows
 run the same 2,009-byte Full base-ISA image, with software division and no
 MULHU or DIVU instructions. Cached uses its direct SRAM path; its pair is
@@ -804,27 +806,27 @@ geometric mean summarizes 19 separate images. Full `/32` uses the base ISA.
 | Benchmark / workload | RC32 + MULHU + ADDS + VSH | RC32 + MULHU | RC32 Full /32 | VexRiscv / PicoRV32, RV32IC+Zmmul¹ | Cortex-M4, Thumb-2 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Dhrystone | 2,009 / 1,728 | 2,009 / 1,728 | 2,009 / 1,728 | 2,284 / 2,144 | 2,435 / 1,903 |
-| CoreMark (application LTO) | 9,664 / 7,036 | 9,728 / 7,108 | 10,336 / 7,112 | 10,592 / 7,736 | 23,200 / 7,076 |
-| Embench geometric mean | 5,530 / 4,924 | 5,577 / 4,955 | 5,730 / 5,097 | 6,000 / 5,072 | 7,415 / 4,836 |
-| Embench: aha-mont64 | 2,900 / 2,312 | 2,900 / 2,328 | 3,612 / 2,792 | 3,716 / 2,792 | 4,760 / 2,460 |
-| Embench: crc32 | 2,412 / 2,232 | 2,412 / 2,232 | 2,464 / 2,256 | 2,656 / 2,280 | 2,688 / 2,188 |
-| Embench: depthconv | 1,720 / 1,512 | 1,708 / 1,512 | 1,796 / 1,628 | 1,924 / 1,532 | 2,208 / 1,484 |
-| Embench: edn | 4,424 / 4,152 | 4,548 / 4,252 | 4,600 / 4,276 | 4,600 / 4,188 | 6,452 / 3,960 |
-| Embench: huffbench | 3,820 / 3,272 | 3,940 / 3,344 | 3,992 / 3,368 | 4,160 / 3,408 | 6,612 / 3,100 |
-| Embench: matmult-int | 3,828 / 3,260 | 3,828 / 3,264 | 3,980 / 3,444 | 4,152 / 3,380 | 5,308 / 3,236 |
-| Embench: md5sum | 2,704 / 2,392 | 2,764 / 2,432 | 2,816 / 2,456 | 3,020 / 2,528 | 4,032 / 2,512 |
-| Embench: nettle-aes | 14,320 / 14,108 | 14,448 / 14,116 | 14,500 / 14,140 | 14,600 / 14,200 | 15,596 / 13,312 |
-| Embench: nettle-sha256 | 6,560 / 6,164 | 6,516 / 6,208 | 6,568 / 6,232 | 7,700 / 6,632 | 5,752 / 4,888 |
-| Embench: nsichneu | 11,056 / 11,036 | 11,056 / 11,036 | 11,108 / 11,060 | 16,060 / 12,060 | 11,204 / 10,892 |
-| Embench: picojpeg | 22,860 / 11,392 | 23,660 / 11,464 | 23,712 / 11,488 | 21,064 / 10,960 | 26,032 / 10,860 |
-| Embench: qrduino | 11,784 / 10,352 | 12,336 / 10,664 | 12,388 / 10,688 | 13,744 / 11,188 | 20,532 / 10,696 |
-| Embench: sglib-combined | 5,212 / 4,796 | 5,208 / 4,796 | 5,336 / 5,004 | 5,368 / 4,768 | 7,348 / 4,364 |
-| Embench: slre | 5,048 / 4,004 | 4,984 / 4,004 | 5,036 / 4,028 | 4,748 / 3,920 | 5,496 / 3,692 |
-| Embench: statemate | 5,940 / 5,220 | 5,940 / 5,220 | 5,992 / 5,244 | 5,120 / 4,508 | 7,888 / 7,132 |
-| Embench: tarfind | 2,044 / 1,580 | 2,076 / 1,580 | 2,176 / 1,780 | 2,324 / 1,652 | 4,432 / 1,580 |
-| Embench: ud | 2,692 / 2,200 | 2,696 / 2,204 | 2,748 / 2,228 | 3,144 / 2,484 | 5,276 / 2,080 |
-| Embench: wikisort | 6,200 / 10,680 | 6,204 / 10,680 | 6,256 / 10,696 | 6,444 / 10,628 | 7,900 / 9,952 |
-| Embench: xgboost | 41,232 / 41,016 | 41,236 / 41,020 | 41,288 / 41,044 | 41,592 / 41,128 | 41,780 / 41,008 |
+| CoreMark (application LTO) | 9,456 / 6,880 | 9,520 / 6,948 | 10,128 / 6,996 | 10,496 / 7,696 | 23,008 / 7,044 |
+| Embench geometric mean | 5,297 / 4,794 | 5,343 / 4,824 | 5,515 / 5,023 | 5,871 / 5,023 | 7,179 / 4,798 |
+| Embench: aha-mont64 | 2,724 / 2,212 | 2,724 / 2,224 | 3,448 / 2,732 | 3,616 / 2,756 | 4,572 / 2,432 |
+| Embench: crc32 | 2,236 / 2,132 | 2,236 / 2,132 | 2,300 / 2,196 | 2,556 / 2,240 | 2,500 / 2,160 |
+| Embench: depthconv | 1,544 / 1,428 | 1,532 / 1,428 | 1,632 / 1,584 | 1,828 / 1,496 | 2,020 / 1,456 |
+| Embench: edn | 4,248 / 4,068 | 4,372 / 4,168 | 4,436 / 4,232 | 4,504 / 4,152 | 6,264 / 3,932 |
+| Embench: huffbench | 3,644 / 3,180 | 3,764 / 3,252 | 3,828 / 3,316 | 4,060 / 3,372 | 6,424 / 3,072 |
+| Embench: matmult-int | 3,652 / 3,176 | 3,652 / 3,180 | 3,816 / 3,400 | 4,044 / 3,344 | 5,120 / 3,208 |
+| Embench: md5sum | 2,528 / 2,292 | 2,588 / 2,332 | 2,652 / 2,396 | 2,920 / 2,488 | 3,844 / 2,484 |
+| Embench: nettle-aes | 14,144 / 14,024 | 14,272 / 14,032 | 14,336 / 14,096 | 14,500 / 14,164 | 15,408 / 13,284 |
+| Embench: nettle-sha256 | 6,384 / 6,080 | 6,340 / 6,124 | 6,404 / 6,188 | 7,600 / 6,596 | 5,564 / 4,860 |
+| Embench: nsichneu | 10,880 / 10,952 | 10,880 / 10,952 | 10,944 / 11,016 | 15,960 / 12,024 | 11,016 / 10,864 |
+| Embench: picojpeg | 22,668 / 11,168 | 23,468 / 11,280 | 23,532 / 11,344 | 20,964 / 10,924 | 25,844 / 10,832 |
+| Embench: qrduino | 11,608 / 10,248 | 12,160 / 10,556 | 12,224 / 10,620 | 13,644 / 11,152 | 20,344 / 10,668 |
+| Embench: sglib-combined | 5,036 / 4,696 | 5,032 / 4,696 | 5,172 / 4,944 | 5,272 / 4,728 | 7,160 / 4,336 |
+| Embench: slre | 4,868 / 3,892 | 4,804 / 3,892 | 4,868 / 3,956 | 4,648 / 3,884 | 5,308 / 3,664 |
+| Embench: statemate | 5,764 / 5,132 | 5,764 / 5,132 | 5,828 / 5,196 | 5,024 / 4,468 | 7,700 / 7,104 |
+| Embench: tarfind | 1,868 / 1,480 | 1,900 / 1,480 | 2,012 / 1,720 | 2,224 / 1,616 | 4,244 / 1,552 |
+| Embench: ud | 2,516 / 2,100 | 2,520 / 2,104 | 2,584 / 2,168 | 3,044 / 2,448 | 5,088 / 2,052 |
+| Embench: wikisort | 6,024 / 10,596 | 6,028 / 10,596 | 6,092 / 10,652 | 6,344 / 10,592 | 7,712 / 9,924 |
+| Embench: xgboost | 41,056 / 40,916 | 41,060 / 40,920 | 41,124 / 40,984 | 41,496 / 41,092 | 41,592 / 40,980 |
 
 ¹ The RISC-V binaries require compressed instructions and multiplication;
 this shared ISA build applies to compatible configurations of both cores.
@@ -836,36 +838,23 @@ workloads use scale 1 and warm-up 1. All images execute the benchmark's
 correctness checks; foreign images run in Unicorn, which supplies no timing.
 See [build options](PROGRAMMING.md#benchmark-comparison-builds).
 
-At `-Os`, the RC32 + MULHU + ADDS + VSH Embench geometric mean is 2.91%
-smaller than RISC-V and 1.83% larger than Cortex-M4. The largest relative
-gap is `nettle-sha256`. Its compression function occupies 3,888 bytes on
-this RC32 configuration versus 2,672 on Cortex-M4:
-RC32 needs multiple instructions for wide rotations, with additional
-register spills. Small images also include the shared reporting runtime;
-decimal formatting on RC32 Full avoids pulling in a general divider.
+At `-Os`, the RC32 + MULHU + ADDS + VSH Embench geometric mean is 4.56%
+smaller than RISC-V and 0.09% smaller than Cortex-M4. Individual workloads
+vary: RC32 needs multiple instructions and additional spills for the wide
+rotations in `nettle-sha256`. Small images include the shared reporting
+runtime. CoreMark and Embench use the same C formatter; Dhrystone does not
+link it. Decimal formatting on RC32 Full avoids pulling in a general divider.
 
-**Fixed runtime options.** At `-Os` and `-Oz`, an [RC32 assembly formatter](PROGRAMMING.md#c-library-headers)
-can replace the default C formatter. Each row uses one runtime for all
-applications, with no profiling. RC32 + MULHU + ADDS + VSH at `-Os`:
-
-| Formatter policy | Dhrystone | CoreMark | Embench geomean | Equal suites vs M4 |
-|---|---:|---:|---:|---:|
-| Default C | 1,728 | 7,036 | 4,924 | 0.9724 |
-| Compact everywhere | 1,728 | 6,908 | 4,762 | 0.9557 |
-
-Dhrystone does not link the formatter. Compact `printf` reduces Embench
-geometric-mean cycles by 1.94% with caches and less than 0.01% with direct
-SRAM. The changed layout increases cached cycles for five Embench programs,
-including `huffbench` (+2.44%), and for CoreMark performance mode (+0.74%).
-The effect depends on the core configuration: cached `edn` takes 61.93%
-more cycles with MULHU alone and 69.81% more on base RC32 Full. The compact
-runtime is a size option, not a general speed optimization.
+For size builds, the allocator can reconstruct a single-use address into a
+small stack object instead of spilling it across calls in a loop. On RC32,
+nearby conditional branches can share a far jump to the same destination
+when the compact branch can reach it.
 
 For short, fixed-trip store loops the size optimizer can replace the loop
 with ordered stores when the displacements fit and this costs fewer
 instructions. It also reuses a loop base for exit accesses at proven constant
-offsets. With MULHU + ADDS + VSH, the `-Os` Dhrystone image takes 837,095
-cycles on direct SRAM and 876,024 with caches. The performance table uses
+offsets. With MULHU + ADDS + VSH, the ordinary `-Os` Dhrystone image takes
+821,039 cycles on direct SRAM and 859,439 with caches. The performance table uses
 `-O2`, not this size build.
 
 For size builds the backend folds a base adjustment into multiple native
@@ -875,6 +864,56 @@ using one or two funnel shifts instead of a second pair of split shifts.
 For a single-use test of a high bit, a shift to the sign position followed
 by a sign branch can avoid loading a mask. Speed builds restrict this
 transformation to at most one shift step.
+
+#### Size-optimized throughput
+
+These are RTL runs of Dhrystone, CoreMark and all 19 Embench workloads
+compiled with Clang/LLD 23.1.7. RC32 Cached has MULHU, ADDS, VSH and a
+32-entry BTB. The two RISC-V models run the same RV32IC+Zmmul code with
+software division, not the vendor performance binaries. VexRiscv LiteX uses
+4 KiB instruction and data caches; PicoRV32 uses its normal memory interface.
+Each cell is **`-Os` / `-Oz`**, higher is better. The last column normalizes
+to the same published M4 speed references as the [overview](../README.md#performance-summary),
+not M4 builds at those optimization levels.
+
+| Core and memory | DMIPS/MHz | CoreMark/MHz | Embench/MHz | Equal suites vs M4 |
+|---|---:|---:|---:|---:|
+| RC32 SRAM, native | 0.6932 / 0.6388 | 2.2535 / 1.9862 | 0.9191 / 0.7867 | 0.6872 / 0.6087 |
+| RC32 SRAM, experimental placement | 0.6924 / 0.6388 | 2.2404 / 1.9805 | 0.9180 / 0.7815 | 0.6853 / 0.6068 |
+| RC32 caches, native | 0.6622 / 0.6384 | 2.1206 / 1.8525 | 0.7018 / 0.6253 | 0.6062 / 0.5508 |
+| RC32 caches, experimental placement | 0.6920 / 0.6384 | 2.0794 / 1.8689 | 0.7338 / 0.6322 | 0.6203 / 0.5545 |
+| VexRiscv LiteX | 0.4562 / 0.4721 | 1.7032 / 1.5884 | 0.8676 / 0.7205 | 0.5341 / 0.4961 |
+| PicoRV32 | 0.1423 / 0.1414 | 0.5530 / 0.5427 | 0.2581 / 0.2206 | 0.1662 / 0.1564 |
+| Cortex-M4 speed reference | 1.25 | 3.54 | 1.0000 | 1.0000 |
+
+Dhrystone times 1,000 iterations. CoreMark uses application-only LTO and
+both performance and validation seeds at a nominal 100 MHz: 2,500 iterations
+on RC32, 3,000 on VexRiscv and 1,000 on PicoRV32. All timed intervals exceed
+ten seconds. The [binary-size tables](../README.md#binary-size-summary) use
+separate 100-iteration images. Unicorn checks M4 correctness, not timing.
+
+**What JALZ contributes.** Native Clang/LLD links shorten eligible direct
+calls on every profile. On RC32, four of 21 standard images contain compact
+calls at `-Os` and five at `-Oz`. The [experimental driver](PROGRAMMING.md#automatic-jalz-placement-experimental)
+can also move other callees, share full frames and use LLVM outlining.
+It raises those counts to 11 and 14 with native archives.
+
+The table gives the **additional** `-Os` / `-Oz` linked-size reduction from
+experimental placement relative to native LLD, with reciprocal division held
+constant. Each suite has equal weight. The largest gain is `nsichneu`, which
+shrinks from 10,984 to 6,524 bytes at `-Oz` with native archives.
+
+| Runtime | Three suites | Without `nsichneu` |
+|---|---:|---:|
+| Native archives | 1.24% / 1.71% | 0.32% / 0.81% |
+| C runtime LTO | 1.37% / 1.86% | 0.45% / 0.97% |
+
+In a separate comparison against pre-relaxation links, native LLD alone
+saved 0.40% / 0.28% across the three suites. Across Dhrystone and eight
+local kernels it saved 0.42% / 0.57% on RC16 and 0.34% / 0.42% on RC32.
+Code layout changes direct-mapped cache conflicts: experimental placement
+saves another 40 / 128 CoreMark bytes over native LLD, but the cached
+CoreMark score drops at `-Os` and rises at `-Oz`.
 
 #### FPGA size and clock comparison
 
@@ -1307,41 +1346,39 @@ the ECP5 area configuration has 16. See [measurement conditions](#measurement-co
 #### RC32 vs Cortex-M4
 
 All three RC32 configurations use LLVM 23.1.7 here. The Cached scores
-predate single-clock fallthrough recovery. These are
+use single-clock fallthrough recovery and the 32-entry BTB. These are
 direct-SRAM results with `-O2` for Dhrystone and Embench and tuned `-O3`
 for CoreMark. Sizes are separate `-Os` builds using the [same size comparison
 settings](#benchmark-binary-size), including application-only LTO for CoreMark.
 
 | RC32 configuration | DMIPS/MHz | CoreMark/MHz | Embench/MHz | `-Os` bytes: Dhrystone / CoreMark / Embench¹ |
 |---|---:|---:|---:|---:|
-| Cached + MULHU + ADDS + VSH | 1.4104 | 3.6294 | 1.0503 | 1,728 / 7,036 / 4,924 |
-| Cached + MULHU | 1.4104 | 3.5715 | 1.0126 | 1,728 / 7,108 / 4,955 |
-| Full /32 | 0.4308 | 0.9100 | 0.2281 | 1,728 / 7,112 / 5,097 |
+| Cached + MULHU + ADDS + VSH | 1.4070 | 3.6664 | 1.0557 | 1,728 / 6,880 / 4,794 |
+| Cached + MULHU | 1.4070 | 3.6082 | 1.0176 | 1,728 / 6,948 / 4,824 |
+| Full /32 | 0.4308 | 0.9100 | 0.2282 | 1,728 / 6,996 / 5,023 |
 
 ¹ Embench size is the geometric mean of 19 complete images.
 
 For RC32 Cached + MULHU + ADDS + VSH, normalize each throughput per MHz
 to its Cortex-M4 reference:
-Dhrystone `D = 1.4104 / 1.25`, tuned CoreMark `C = 3.6294 / 3.54`, and
+Dhrystone `D = 1.4070 / 1.25`, tuned CoreMark `C = 3.6664 / 3.54`, and
 Embench `E` as the geometric mean of 19 normalized workload scores.
 
 | RC32 Embench build | E | Equal suites: `(D × C × E)^(1/3)` | Equal workloads: `(D × C × E^19)^(1/21)` |
 |---|---:|---:|---:|
-| `-O2` | 1.0503 | 1.0671 | 1.0527 |
-| `-O3` | 1.0675 | 1.0728 | 1.0682 |
+| `-O2` | 1.0557 | 1.0716 | 1.0579 |
+| `-O3` | 1.0731 | 1.0775 | 1.0737 |
 
 Both aggregates use unrounded inputs and are derived comparisons, not
 standard benchmark scores. Dhrystone (`-O2`) and CoreMark (tuned `-O3`)
 are held fixed. The M4 Embench reference uses GCC 14.1 `-O2` without an FPU.
 The aggregate does not describe the cache-backed configuration.
 
-For the same RC32 features, the geometric means of the 19 complete Embench
-images are 5,530 bytes at `-O2` and 4,924 bytes at default `-Os`. Thumb-2 measures
-7,415 and 4,836 bytes, respectively. RC32 is 25.42% smaller at `-O2` and
-1.83% larger at `-Os`. With the same libc sources, LLVM 23.1.7 produces
-`-Os` Dhrystone / CoreMark / Embench sizes of 1,903 / 7,076 / 4,836 bytes
-for Thumb-2 and 2,144 / 7,736 / 5,072 for RV32IC+Zmmul. The equal-suite
-size ratio for RC32 relative to Thumb-2 is **0.9724**, computed before rounding.
+For the same RC32 features, the 19 Embench images have a geometric mean of
+5,297 bytes at `-O2` and 4,794 bytes at `-Os`. Thumb-2 measures 7,179 and
+4,798 bytes, respectively. RC32 is 26.21% smaller at `-O2` and 0.09% smaller
+at `-Os`. The [equal-suite size ratio](../README.md#binary-size-summary)
+relative to Thumb-2 at `-Os` is **0.9605**, computed before rounding.
 
 **Optional [profile-guided layout](PROGRAMMING.md#code-layout-and-literal-pools).**
 An earlier experiment on the same pre-recovery Cached fixture used its own
@@ -1362,8 +1399,22 @@ cached cycles fell 3.18% on RC16 and 7.02% on RC32. Almost all the gain came
 from one kernel; the worst individual regression was 1.88%. Default builds
 and the throughput comparisons above do not use profile-guided layout.
 
-Tuned CoreMark measures **3.6294 / 3.5014** CoreMark/MHz (direct SRAM /
-caches) with MULHU + ADDS + VSH, and **3.5715 / 3.4464** with MULHU alone.
+**Plain versus tuned `-O3`.** RC32 Cached + MULHU + ADDS + VSH, LLVM 23.1.7,
+4,000 CoreMark iterations, no LTO. Both seed sets pass on both memory paths.
+The [five tuning flags](PROGRAMMING.md#coremark) apply to the application
+and runtime; they are not compiler defaults.
+
+| CoreMark build | Direct SRAM (CoreMark/MHz) | Caches (CoreMark/MHz) | Performance image (bytes) |
+|---|---:|---:|---:|
+| Plain `-O3` | 3.3482 | 2.8947 | 9,916 |
+| Tuned `-O3` | 3.6664 | 3.5332 | 10,732 |
+
+With **plain `-O3` on all three suites**, Dhrystone scores 1.4052 / 1.0207
+DMIPS/MHz and Embench scores 1.0731 / 0.7853 (direct SRAM / caches).
+The equal-suite geomean against the same published M4 references is
+**1.0449 / 0.8064**. This is not a comparison against M4 rebuilt at `-O3`.
+
+With MULHU alone, tuned CoreMark measures **3.6082 / 3.4781**.
 After block placement, the compiler folds branches whose input is a known
 constant and can bypass a second test when its result is also known on that
 edge. Other paths through the shared test are unchanged.
@@ -1395,12 +1446,10 @@ At `-O3` with hardware multiply and ADDS, a nested strided loop can compute
 its next starting address from the final pointer. The compiler hoists the
 correction `outer_step − count × stride` out of the loop to avoid saving and
 restoring the starting pointer on every outer iteration.
-The full-feature CoreMark performance image is 10,876 bytes.
-Ordinary `-O3` with MULHU alone measures 3.2897 / 2.8633. Both performance
-and validation seeds pass 4,000 iterations on both RTL memory paths.
+Ordinary `-O3` with MULHU alone measures 3.2897 / 2.8633.
 
-Full-feature Embench scores **1.0503 / 0.7297** at `-O2` and **1.0675 /
-0.7555** at `-O3` against the Cortex-M4 `-O2` reference (SRAM / caches).
+Full-feature Embench scores **1.0557 / 0.7962** at `-O2` and **1.0731 /
+0.7853** at `-O3` against the Cortex-M4 `-O2` reference (SRAM / caches).
 
 After register allocation, the compiler can write a result directly to its
 final register or move arithmetic ahead of a spill when no other use needs

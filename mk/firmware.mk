@@ -16,21 +16,7 @@ $(error RISCC_LIB_OPT must be -O0, -O1, -O2, -O3, -Os or -Oz)
 endif
 RISCC_RUNTIME_SUFFIX := $(RISCC_FEATURE_RUNTIME_SUFFIX)$(if $(filter -Oz,$(RISCC_LIB_OPT)),,$(RISCC_LIB_OPT))
 
-# Opt in for the whole size build: moving sections can increase cache conflicts.
-RISCC_COMPACT_PRINTF ?= 0
-ifneq ($(RISCC_COMPACT_PRINTF),0)
-ifneq ($(RISCC_COMPACT_PRINTF),1)
-$(error RISCC_COMPACT_PRINTF must be 0 or 1)
-endif
-endif
 RISCC_XLEN ?= 16
-RISCC_BUILD_VFORMAT := 0
-ifeq ($(RISCC_XLEN)-$(PROFILE)-$(RISCC_COMPACT_PRINTF),32-full-1)
-ifneq ($(filter -Os -Oz,$(RISCC_LIB_OPT)),)
-RISCC_RUNTIME_SUFFIX := $(RISCC_RUNTIME_SUFFIX)-compact-printf
-RISCC_BUILD_VFORMAT := 1
-endif
-endif
 ifeq ($(filter $(RISCC_XLEN),16 32),)
 $(error RISCC_XLEN must be 16 or 32)
 endif
@@ -63,7 +49,6 @@ RISCC_LINKER_SCRIPT := firmware/rc32/unified.ld
 endif
 RISCC_TARGET_FLAGS ?= --target=riscc-none-elf -mcpu=$(PROFILE) \
 	$(RISCC_XLEN_FLAGS) $(RISCC_FEATURE_FLAGS)
-# The ISS decodes JALZ without a command-line switch.
 SIM_PROFILE_FLAGS := $(SIM_FLAGS_$(PROFILE)) \
 	$(RISCC_SIM_XLEN_FLAGS) \
 	$(patsubst mdu,--mdu,$(filter mdu,$(RISCC_TARGET_FEATURES))) \
@@ -148,22 +133,6 @@ LIBC_MODULES := memory string ctype errno convert search rand heap \
 LIBC_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/libc/, \
 	$(addsuffix .o,$(LIBC_MODULES))) \
 	$(RISCC_FIRMWARE_BUILD)/libc/heap_limit.o
-# Explicit RISCC_FIRMWARE_BUILD overrides may share a directory across modes.
-.PHONY: printf-config-force
-$(RISCC_FIRMWARE_BUILD)/libc/printf.config: printf-config-force
-	@mkdir -p $(@D)
-	@printf '%s\n' '$(RISCC_BUILD_VFORMAT)' > $@.tmp
-	@cmp -s $@.tmp $@ || cp $@.tmp $@
-	@rm $@.tmp
-$(RISCC_FIRMWARE_BUILD)/libc/printf.o: $(RISCC_FIRMWARE_BUILD)/libc/printf.config
-ifeq ($(RISCC_BUILD_VFORMAT),1)
-LIBC_OBJS += $(RISCC_FIRMWARE_BUILD)/libc/vformat.o
-$(RISCC_FIRMWARE_BUILD)/libc/printf.o: private LIB_CFLAGS += -DRISCC_USE_RC32_VFORMAT
-$(RISCC_FIRMWARE_BUILD)/libc/vformat.o: firmware/rc32/vformat.S \
-		$(FIRMWARE_RULES) $(RISCC_CLANG)
-	@mkdir -p $(@D)
-	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
-endif
 LIBC_HEADERS := $(wildcard firmware/include/*.h firmware/include/riscc/*.h)
 LIBC_LIB := $(RISCC_FIRMWARE_BUILD)/libc.a
 LIBM_COMMON_C_MODULES := bits compare decompose fmod next sqrt
