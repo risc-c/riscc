@@ -71,17 +71,9 @@ SERIAL_RECIPES_ecp5-lutram_16_full := refactor refactor compact dc2 timed
 SERIAL_RECIPES_ecp5-lutram_32_min := dc2 dc2 refactor balanced balanced
 SERIAL_RECIPES_ecp5-lutram_32_sys := dc2 balance balance balanced balanced
 SERIAL_RECIPES_ecp5-lutram_32_full := dch dc2 dc2 compact refactor
-SERIAL_WEIGHT_16_min_16 := 200
-SERIAL_WEIGHT_16_full_16 := 200
-SERIAL_WEIGHT_16_mulh_16 := 200
-SERIAL_WEIGHT_16_muldiv_16 := 70
-SERIAL_WEIGHT_32_min_32 := 200
-SERIAL_WEIGHT_32_sys_32 := 70
-SERIAL_WEIGHT_32_full_32 := 70
-SERIAL_WEIGHT_32_mulh_32 := 200
-serial_placement = $(if $(filter $(1),$(3)),\
-  $(foreach weight,$(SERIAL_WEIGHT_$(1)_$(2)_$(3)),--placer-heap-timingweight $(weight) --tmg-ripup),\
-  --placer sa --starttemp 2 --tmg-ripup)
+SERIAL_WIDE_PLACEMENT := --placer sa --starttemp 2 --tmg-ripup
+# RC32 Wide Min does not reliably complete the 32-seed sweep with SA.
+WIDE32_PLACEMENT_min := --placer-heap-alpha 0.12 --placer-heap-timingweight 120 --tmg-ripup
 serial_recipe = $(word $(SERIAL_WIDTH_INDEX_$(4)),$(SERIAL_RECIPES_$(1)_$(2)_$(3)))
 serial_options = $(AREA_RECIPE_OPTIONS_$(call serial_recipe,$(1),$(2),$(3),$(4)))
 rc16_area_options = $(call serial_options,$(1),16,$(2),$(3))
@@ -375,14 +367,14 @@ $(foreach profile,$(RC16_PROFILES),$(foreach width,$(WIDTHS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc16/$(profile)/$(width).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF \
     $(call rc16_fmax_defines,$(profile),$(width)) $(call rc16_source,$(width),$(profile)), \
-    $(call rc16_area_options,ecp5-block,$(profile),$(width)),40,$(call serial_placement,16,$(profile),$(width)), \
+    $(call rc16_area_options,ecp5-block,$(profile),$(width)),40,$(SERIAL_WIDE_PLACEMENT), \
     $(call rc16_yosys_width,$(width),$(profile))))))
 
 $(foreach profile,$(RC32_PROFILES),$(foreach width,$(WIDTHS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc32/$(profile)/$(width).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF $(call serial_fmax_defines,32,$(profile),$(width)) \
     $(call rc32_source,$(profile)),$(call rc32_area_options,ecp5-block,$(profile),$(width)),40, \
-    $(call serial_placement,32,$(profile),$(width)), \
+    $(SERIAL_WIDE_PLACEMENT), \
     $(call rc32_yosys_width,$(width),$(profile))))))
 
 $(foreach profile,$(WIDE32_PROFILES), \
@@ -392,7 +384,8 @@ $(foreach profile,$(WIDE32_PROFILES), \
       $(call wide32_params,$(profile)),$(WIDE32_RECIPE_$(profile)),riscc_wide))) \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/rc32/$(profile)/32.mhz, \
     $(RF_DEFINES_ecp5-block) $(call wide_fmax_defines,32,$(call wide32_profile,$(profile)),$(call wide32_mdu,$(profile))) rtl/riscc_wide.v, \
-    $(WIDE32_RECIPE_$(profile)),40,$(call serial_placement,32,$(profile),32),$(call wide32_params,$(profile)))))
+    $(WIDE32_RECIPE_$(profile)),40, \
+    $(or $(WIDE32_PLACEMENT_$(profile)),$(SERIAL_WIDE_PLACEMENT)),$(call wide32_params,$(profile)))))
 
 build/fmax/ecp5/nano.mhz: $(FMAX_RTL)
 	@mkdir -p $(@D)
@@ -407,7 +400,7 @@ $(foreach extension,$(EXTENSIONS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/extension/$(extension).mhz, \
     -DRISCC_ECP5 -DRISCC_ECP5_BLOCK_RF \
     $(call wide_fmax_defines,16,full,$(EXTENSION_MDU_$(extension))) rtl/riscc_wide.v, \
-    compact-timed,40,$(call serial_placement,16,$(extension),16), \
+    compact-timed,40,$(SERIAL_WIDE_PLACEMENT), \
     $(call wide_yosys_params,16,full,$(EXTENSION_MDU_$(extension))))))
 
 $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \

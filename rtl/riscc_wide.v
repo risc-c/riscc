@@ -67,9 +67,13 @@ module riscc_wide #(
     reg [XLEN-2:0] pc_q;
     reg [XLEN-1:0] data_q;
     reg ie_q, negative_q;
-    // RC32 saves one zero flag per nibble to shorten the path after the
-    // carry chain. RC16 keeps a single flag.
+    // Register nibble tests to shorten the path after the carry chain.
+    // On Agilex the single RC16 reduction fits better than grouped flags.
+`ifdef RISCC_ECP5
+    localparam integer ZERO_GROUP_BITS = 4;
+`else
     localparam integer ZERO_GROUP_BITS = XLEN == 32 ? 4 : 16;
+`endif
     reg [XLEN/ZERO_GROUP_BITS-1:0] zero_groups_q;
     wire zero_q = &zero_groups_q;
     integer zero_group;

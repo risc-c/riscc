@@ -396,16 +396,17 @@ module riscc_serial #(
     end
 
     // Update branch flags as R0 is written, without a separate RF read.
-    reg zero_q, negative_q;
+    reg zero_acc_q, negative_q;
+    wire zero_flag, slice_zero;
     wire write_r0 = rf_we && !write_system && (compare_immediate || !(|ddd));
     always @(posedge clk)
         if (write_r0) begin
-            zero_q <= !(|rf_wdata) && (first_slice || zero_q);
+            zero_acc_q <= slice_zero && (first_slice || zero_flag);
             if (W == 1 || &write_slice)
                 negative_q <= rf_wdata[W-1];
         end
     // BEQZ/BNEZ test zero; BLTZ/BGEZ test the sign. Bit 0 inverts the test.
-    wire branch_flag = ddd[1] ? negative_q : zero_q;
+    wire branch_flag = ddd[1] ? negative_q : zero_flag;
     wire branch_condition = branch_flag != ddd[0];
     // Of the unconditional encodings, only JMP8 (100) wants a displacement.
     // JALZ (111) needs the unmodified PC+2 as its link; 101/110 are reserved.
@@ -459,19 +460,36 @@ module riscc_serial #(
     wire select_logic = logic_op && !(SHARE_PC_ADDER && pc_pass);
     wire [W-1:0] data_result;
 `ifdef RISCC_ECP5
+    localparam WIDE_ECP5_SLICE = W >= 8;
+`else
+    localparam WIDE_ECP5_SLICE = 1'b0;
+`endif
     // At W >= 8 a slice mux saves a LUT per bit on the writeback path.
-    if (W >= 8) begin : g_result
+    if (WIDE_ECP5_SLICE) begin : g_result
         genvar i;
         for (i = 0; i < W; i = i+1) begin : g_bit
             PFUMX mux(.BLUT(select_logic ? logic_result[i] : sum[i]),
                       .ALUT(transferring ? load_slice[i] : shift_result[i]),
                       .C0(transferring || select_shift), .Z(data_result[i]));
         end
-    end else
-`endif
+
+        // Register nibble tests in parallel with accumulating prior slices.
+        // The last slice is included combinationally for the next branch.
+        reg [W/4-1:0] groups_q;
+        integer j;
+        always @(posedge clk)
+            if (write_r0)
+                for (j = 0; j < W/4; j = j+1)
+                    groups_q[j] <= !(|rf_wdata[4*j +: 4]);
+        assign slice_zero = 1'b1;
+        assign zero_flag = zero_acc_q && (&groups_q);
+    end else begin : g_result_generic
+        assign slice_zero = !(|rf_wdata);
+        assign zero_flag = zero_acc_q;
         assign data_result = transferring ? load_slice :
                              select_shift ? shift_result :
                              select_logic ? logic_result : sum[W-1:0];
+    end
     assign rf_wdata = (!SHARE_PC_ADDER && pc_result) ? pc_sum[W-1:0] : data_result;
 
     // Memory port. During a wait, store slices point past the current
