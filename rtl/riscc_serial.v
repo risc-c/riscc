@@ -457,10 +457,21 @@ module riscc_serial #(
     // A shared PC pass writes the adder result; data passes select the ALU op.
     wire select_shift = (shift || funnel_right) && !(SHARE_PC_ADDER && pc_pass);
     wire select_logic = logic_op && !(SHARE_PC_ADDER && pc_pass);
-    wire [W-1:0] data_result =
-        transferring ? load_slice :
-        select_shift ? shift_result :
-        select_logic ? logic_result : sum[W-1:0];
+    wire [W-1:0] data_result;
+`ifdef RISCC_ECP5
+    // At W >= 8 a slice mux saves a LUT per bit on the writeback path.
+    if (W >= 8) begin : g_result
+        genvar i;
+        for (i = 0; i < W; i = i+1) begin : g_bit
+            PFUMX mux(.BLUT(select_logic ? logic_result[i] : sum[i]),
+                      .ALUT(transferring ? load_slice[i] : shift_result[i]),
+                      .C0(transferring || select_shift), .Z(data_result[i]));
+        end
+    end else
+`endif
+        assign data_result = transferring ? load_slice :
+                             select_shift ? shift_result :
+                             select_logic ? logic_result : sum[W-1:0];
     assign rf_wdata = (!SHARE_PC_ADDER && pc_result) ? pc_sum[W-1:0] : data_result;
 
     // Memory port. During a wait, store slices point past the current

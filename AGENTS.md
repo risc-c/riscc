@@ -53,6 +53,8 @@ Preserve the ISA, architectural state, interfaces, interrupts and cycle counts
 unless explicitly asked to change them. Optimize RC16 and RC32 separately.
 
 - Nano: minimum absolute area while retaining its useful instruction set.
+  On ECP5 minimize `max(LUT4 sites, FFs)` for the same RF implementation.
+  Report both counts; their maximum is a lower bound, not packed area.
   Use the same mapping for area, timing and efficiency.
 - Serial: minimum area at each supported slice width and profile.
 - Wide: compact native-width execution, including the optional arithmetic units.

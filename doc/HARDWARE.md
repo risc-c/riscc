@@ -176,6 +176,10 @@ assemble a halfword; loads retain the response while writing the register
 file. Native RC32 accesses require two 16-bit transfers. The slice counter
 tracks which halfword is next, including across memory stalls.
 
+On ECP5, `/8` and `/16` use a dedicated slice mux (`PFUMX`) per writeback
+bit to select between the logic/adder and load/shift pairs. Narrower slices
+and other targets use inferred muxes.
+
 ![RC16 and RC32 serial multicycle datapath](riscc_multicycle_datapath.svg)
 
 ### Parameterized full-width core
@@ -440,8 +444,9 @@ an unsupported configuration.
 ECP5 results target the LFE5U-25F, speed grade 6. Area is the LUT4 site count for the
 selected mapping. Clock rates are medians over routing seeds 1–32, except
 for Nano (1–128) and Cached (seed 1). Serial and Wide use the block-RF area
-mapping for timing. See [`mk/measure.mk`](../mk/measure.mk) for the ABC
-scripts and placement weights by width and profile.
+mapping for timing. Serial uses `--placer sa --starttemp 2 --tmg-ripup`.
+See [`mk/measure.mk`](../mk/measure.mk) for the ABC scripts and Wide
+placement weights by width and profile.
 
 Fast and Cached must meet 67 MHz on every requested routing seed. Among
 passing mappings for the same configuration, choose the highest median
@@ -483,27 +488,27 @@ target-specific BTB sizes above.
 
 | ECP5 LUT4 sites (+ 1 RF EBR) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 120 | 138 | 168 | 189 | 226 | — |
-| RC16 Sys | 137 | 155 | 186 | 220 | 242 | — |
-| RC16 Full | 163 | 183 | 219 | 289 | 302 | — |
+| RC16 Min | 120 | 138 | 167 | 182 | 226 | — |
+| RC16 Sys | 137 | 155 | 186 | 212 | 242 | — |
+| RC16 Full | 161 | 183 | 219 | 280 | 302 | — |
 | RC16 Full + MulH | — | — | — | — | 311 | — |
 | RC16 Full + MulDiv | — | — | — | — | 344 | — |
-| RC32 Min | 141 | 154 | 185 | 205 | 286 | 345 |
-| RC32 Sys | 166 | 177 | 208 | 238 | 320 | 368 |
-| RC32 Full | 190 | 212 | 247 | 286 | 388 | 464 |
+| RC32 Min | 141 | 154 | 184 | 198 | 277 | 345 |
+| RC32 Sys | 165 | 177 | 208 | 228 | 312 | 368 |
+| RC32 Full | 190 | 212 | 247 | 278 | 379 | 464 |
 | RC32 Full + MulH | — | — | — | — | — | 471 |
 | RC32 Full + MulDiv | — | — | — | — | — | 521 |
 
 | ECP5 LUT4 sites (LUTRAM RF included) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 163 | 180 | 204 | 222 | 250 | — |
-| RC16 Sys | 179 | 195 | 223 | 254 | 266 | — |
-| RC16 Full | 201 | 224 | 256 | 322 | 326 | — |
+| RC16 Min | 163 | 180 | 204 | 215 | 250 | — |
+| RC16 Sys | 180 | 195 | 223 | 246 | 266 | — |
+| RC16 Full | 201 | 224 | 256 | 314 | 326 | — |
 | RC16 Full + MulH | — | — | — | — | 335 | — |
 | RC16 Full + MulDiv | — | — | — | — | 368 | — |
-| RC32 Min | 220 | 234 | 261 | 272 | 351 | 393 |
-| RC32 Sys | 245 | 261 | 289 | 306 | 386 | 416 |
-| RC32 Full | 271 | 293 | 327 | 356 | 453 | 512 |
+| RC32 Min | 220 | 234 | 261 | 265 | 342 | 393 |
+| RC32 Sys | 245 | 261 | 289 | 297 | 377 | 416 |
+| RC32 Full | 271 | 293 | 327 | 348 | 445 | 512 |
 | RC32 Full + MulH | — | — | — | — | — | 519 |
 | RC32 Full + MulDiv | — | — | — | — | — | 569 |
 
@@ -522,7 +527,7 @@ target-specific BTB sizes above.
 
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
 |---|---:|---:|---:|---:|
-| Nano | 79 | 100 | 79 | 72.3 |
+| Nano | 78 | 99 | 78 | 72.3 |
 | Nano ECP5 | 57 | — | 57 | — |
 | RC16 Fast DSP | 469 | 515 | 515 | 230.1 |
 | RC16 Fast soft | 504 | 555 | 560 | 236.9 |
@@ -532,9 +537,9 @@ target-specific BTB sizes above.
 | RC32 Cached DSP | — | 1864 | 1868 | 749.1 |
 
 Nano uses the same ABC mapping in `mk/measure.mk` for area and timing.
-The standalone block-RF implementation uses 79 LUT4 sites, 77 flip-flops
-and one EBR. With simulated annealing placement, seed 1 reaches 93.91 MHz
-and the median across seeds 1–128 is 87.95 MHz.
+The standalone block-RF implementation uses 78 LUT4 sites, 77 flip-flops
+and one EBR. With simulated annealing placement, seed 1 reaches 97.68 MHz
+and the median across seeds 1–128 is 90.77 MHz.
 
 Nano ECP5 uses the same explicit netlist for area and timing (57 LUT4
 sites, 57 FFs, 14 PFUMX, 4 L6MUX21 and one EBR). Only the timing harness
@@ -563,14 +568,14 @@ arithmetic configurations, including MULHU.
 
 | ECP5 Fmax (MHz, EBR RF) | /1 | /2 | /4 | /8 | /16 | /32 |
 |---|---:|---:|---:|---:|---:|---:|
-| RC16 Min | 82.66 | 77.69 | 72.24 | 66.71 | 74.99 | — |
-| RC16 Sys | 82.10 | 78.16 | 72.46 | 67.62 | 74.15 | — |
-| RC16 Full | 79.39 | 77.86 | 70.98 | 68.12 | 73.64 | — |
+| RC16 Min | 90.57 | 90.05 | 77.96 | 77.93 | 74.99 | — |
+| RC16 Sys | 89.01 | 85.06 | 76.74 | 78.92 | 74.15 | — |
+| RC16 Full | 85.08 | 86.16 | 74.85 | 75.47 | 73.64 | — |
 | RC16 Full + MulH | — | — | — | — | 74.65 | — |
 | RC16 Full + MulDiv | — | — | — | — | 72.85 | — |
-| RC32 Min | 81.88 | 76.87 | 71.81 | 66.51 | 62.48 | 68.49 |
-| RC32 Sys | 83.52 | 76.21 | 72.12 | 67.84 | 64.44 | 69.02 |
-| RC32 Full | 77.68 | 77.61 | 71.45 | 66.30 | 64.73 | 70.77 |
+| RC32 Min | 92.86 | 83.75 | 77.42 | 77.08 | 70.49 | 68.49 |
+| RC32 Sys | 86.95 | 85.42 | 76.54 | 79.41 | 72.54 | 69.02 |
+| RC32 Full | 84.49 | 86.42 | 76.23 | 77.29 | 72.87 | 70.77 |
 | RC32 Full + MulH | — | — | — | — | — | 67.33 |
 | RC32 Full + MulDiv | — | — | — | — | — | 65.20 |
 
@@ -589,7 +594,7 @@ arithmetic configurations, including MULHU.
 
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
 |---|---:|---:|
-| Nano | 87.95 | 293.69 |
+| Nano | 90.77 | 293.69 |
 | Nano ECP5 | 139.405 | — |
 | RC16 Fast DSP | 114.38 | 250.63 |
 | RC16 Fast soft | 107.61 | 268.74 |
@@ -619,14 +624,14 @@ other cores use the same timing model on both targets.
 
 | Core | ECP5 MIPS | Agilex MIPS | ECP5 MIPS/kLUT4 | Agilex MIPS/kLE |
 |---|---:|---:|---:|---:|
-| RC16 Full /1 | 2.31 | 8.28 | 14.2 | 26.2 |
-| RC16 Full /2 | 4.27 | 16.26 | 23.3 | 46.8 |
-| RC16 Full /4 | 6.96 | 26.79 | 31.8 | 76.5 |
-| RC16 Full /8 | 11.01 | 41.69 | 38.1 | 95.9 |
+| RC16 Full /1 | 2.48 | 8.28 | 15.4 | 26.2 |
+| RC16 Full /2 | 4.72 | 16.26 | 25.8 | 46.8 |
+| RC16 Full /4 | 7.34 | 26.79 | 33.5 | 76.5 |
+| RC16 Full /8 | 12.20 | 41.69 | 43.6 | 95.9 |
 | RC16 Full /16 | 24.47 | 83.08 | 81.0 | 190.4 |
 | RC16 Full + MulH /16 | 24.80 | 83.88 | 79.7 | 198.7 |
 | RC16 Full + MulDiv /16 | 24.20 | 81.25 | 70.4 | 146.8 |
-| Nano | 2.83 | 9.46 | 35.8 | 44.3 |
+| Nano | 2.92 | 9.46 | 37.5 | 44.3 |
 | Nano ECP5 | 4.49 | — | 78.8 | — |
 | RC16 Fast DSP | 85.55 | 187.47 | 166.1 | 276.2 |
 | RC16 Fast soft | 72.94 | 182.16 | 130.3 | 260.7 |
@@ -642,11 +647,11 @@ instruction-count differences. Memory fixtures match those described above.
 
 | Core | Dhrystone DMIPS/MHz¹ | ECP5 MIPS | Agilex MIPS | ECP5 MIPS/kLUT4 | Agilex MIPS/kLE |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| RC32 Full /1 | 0.02088 | 0.98 | 3.42 | 5.1 | 8.9 |
-| RC32 Full /2 | 0.04025 | 1.90 | 6.61 | 8.9 | 16.2 |
-| RC32 Full /4 | 0.07507 | 3.30 | 12.62 | 13.4 | 28.4 |
-| RC32 Full /8 | 0.11426 | 4.60 | 17.25 | 16.1 | 35.0 |
-| RC32 Full /16 | 0.18965 | 7.72 | 26.47 | 19.9 | 40.3 |
+| RC32 Full /1 | 0.02088 | 1.06 | 3.42 | 5.6 | 8.9 |
+| RC32 Full /2 | 0.04025 | 2.11 | 6.61 | 10.0 | 16.2 |
+| RC32 Full /4 | 0.07507 | 3.52 | 12.62 | 14.3 | 28.4 |
+| RC32 Full /8 | 0.11426 | 5.37 | 17.25 | 19.3 | 35.0 |
+| RC32 Full /16 | 0.18965 | 8.69 | 26.47 | 22.9 | 40.3 |
 | RC32 Full /32 | 0.43084 | 19.75 | 61.25 | 42.6 | 91.7 |
 | RC32 Fast soft | 0.81656 | 50.57 | 136.49 | 51.7 | 115.4 |
 | RC32 Fast DSP | 0.83452 | 65.57 | 148.73 | 74.6 | 125.4 |
@@ -966,7 +971,7 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 
 | Core | Configuration | FPGA | Logic area | Fmax (MHz) | Source |
 |---|---|---|---:|---:|---|
-| RISC-C RC16 Nano (with RF) | One-bit serial datapath, 1 EBR for RF | ECP5 | 79 LUT4s | 87.95 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Nano (with RF) | One-bit serial datapath, 1 EBR for RF | ECP5 | 78 LUT4s | 90.77 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC16 Nano ECP5 (with RF) | One-bit serial datapath, 1 EBR for control and RF | ECP5 | 57 LUT4s | 139.405 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |

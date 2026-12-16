@@ -243,10 +243,21 @@ module riscc_nano #(
     wire writes_rd = ~(branch_group | mem_op | (jump_op & ~(|ddd)));
     // Loads write only during MEM_XFER. In EXECUTE the remaining
     // write classes are mutually exclusive, with ALU data as the default.
+`ifdef RISCC_ECP5
+    // Both choices in each pair already have LUT outputs. Use the slice
+    // muxes to combine them without another LUT on the writeback path.
+    wire calc_bit;
+    PFUMX calc(.BLUT(alu_result_bit),
+               .ALUT(f5[2] ? shift_result_bit : (first_bit_q & sltu_result)),
+               .C0(right_shift_op | sltu_op), .Z(calc_bit));
+    PFUMX writeback(.BLUT(jump_op ? link_pc_bit : calc_bit),
+                    .ALUT(mem_stream_bit), .C0(load_op), .Z(rf_wdata));
+`else
     assign rf_wdata = jump_op ? link_pc_bit :
                       load_op ? mem_stream_bit :
                       right_shift_op ? shift_result_bit :
                       sltu_op ? (first_bit_q & sltu_result) : alu_result_bit;
+`endif
     assign rf_we = (in_execute & writes_rd) | (in_mem_xfer & load_op);
     wire writes_r0 = rf_we & (ddd == 3'd0);
 

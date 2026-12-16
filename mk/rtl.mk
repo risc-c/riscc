@@ -356,14 +356,20 @@ trace-rc32: $(RC32_TRACE_TB) $(RC32_TRACE_BIN_$(PROFILE))
 .PHONY: test-core test-cores test-extension test-extensions \
 	test-funnel test-high-address test-nano test-fast test-fast-all
 
+ECP5_CELLS ?= /usr/share/yosys/ecp5/cells_sim.v
+serial_cells = $(if $(and $(filter ecp5-%,$(1)),$(filter 8 16,$(2))),$(ECP5_CELLS))
+serial_sim = $(foreach cells,$(call serial_cells,$(1),$(2)),-DNO_INCLUDES -I$(dir $(cells)) -v $(cells))
+
 # RC16_TEST(mode, profile, width)
 define RC16_TEST
 build/test/rc16/$(1)/$(2)/$(3)/tb: $(TB_SRC) \
-		$(call rc16_source,$(3),$(2)) $(RISCC_RF_RTL) $(RTL_RULES)
+		$(call rc16_source,$(3),$(2)) $(RISCC_RF_RTL) $(RTL_RULES) \
+		$(call serial_cells,$(1),$(filter-out 16,$(3)))
 	@mkdir -p $$(@D)
 	+$$(VERILATOR) -cc --exe --build $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module $(call rc16_top,$(3),$(2)) $(call rc16_verilator_width,$(3),$(2)) \
 	  --prefix Vriscc -Mdir $$(@D) $$(RF_DEFINES_$(1)) \
+	  $(call serial_sim,$(1),$(filter-out 16,$(3))) \
 	  -CFLAGS "$$(TB_CXXFLAGS) \
 	    $(call rc16_handshake_cflags,$(2),$(3))" -o tb \
 	  $$(abspath $(call rc16_source,$(3),$(2))) $$(abspath $(TB_SRC))

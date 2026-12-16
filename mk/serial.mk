@@ -12,11 +12,12 @@ build/bin/serial32-address-%.bin: test/test_serial_rc32_address.asm test/flat.ld
 
 # SERIAL_TEST(xlen, profile, width, rf mode)
 define SERIAL_TEST
-build/test/serial/$(1)/$(2)/$(3)/$(4)/tb: rtl/riscc_serial.v $(RISCC_RF_RTL) $(TB_SRC) $(RTL_RULES)
+build/test/serial/$(1)/$(2)/$(3)/$(4)/tb: rtl/riscc_serial.v $(RISCC_RF_RTL) $(TB_SRC) $(RTL_RULES) $(call serial_cells,$(4),$(3))
 	@mkdir -p $$(@D)
 	+$$(VERILATOR) -cc --exe --build $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module riscc_serial -GXLEN=$(1) -GW=$(3) -GPROFILE=$(SERIAL_PROFILE_$(2)) \
 	  --prefix Vriscc -Mdir $$(@D) -I$$(abspath rtl) $$(RF_DEFINES_$(4)) \
+	  $(call serial_sim,$(4),$(3)) \
 	  $(if $(and $(filter 32,$(1)),$(filter native,$(4))),-DRISCC_INFERRED_SYNC_RF) \
 	  -CFLAGS "$$(TB_CXXFLAGS) -DRISCC_TB_MEM_HANDSHAKE $(if $(filter 32,$(1)),-DRISCC_TB_RC32)" \
 	  -o tb $$(abspath rtl/riscc_serial.v) $$(abspath $(TB_SRC))
