@@ -95,8 +95,8 @@
  *
  * The multiplier is copied from its stack argument into fixed leaf scratch.
  * The loop stops when its remaining high bits are zero, which is particularly
- * useful for the 53-bit significands passed by the binary64 runtime. Mainline
- * keeps the intermediate carry in caller-saved s4 instead of stack scratch.
+ * useful for the 53-bit significands passed by the binary64 runtime. Compare
+ * each sum with the unchanged addend so both carries fit in r0 and TMP.
  */
 
         FUNCTION __muldi3
@@ -145,48 +145,23 @@
         BEQZ    .Lmuldi_no_add
 
         LD     r5, [SP - 6]
-        MOV     r0, r5
         ADD     r5, r5, r1
-        SLTU    TMP, r5, r0
+        SLTU    TMP, r5, r1
         ST     r5, [SP - 6]
 
         LD     r5, [SP - 8]
-        MOV     r0, r5
         ADD     r5, r5, TMP
-        SLTU    r0, r5, r0
-#ifdef __RISCC_NANO__
-        ST     r0, [r6 - 22]
-#else
-        MTS     s4, r0
-#endif
-        MOV     r0, r5
+        SLTU    r0, r5, TMP
         ADD     r5, r5, r2
-        SLTU    TMP, r5, r0
-#ifdef __RISCC_NANO__
-        LD     r0, [r6 - 22]
-#else
-        MFS     r0, s4
-#endif
+        SLTU    TMP, r5, r2
         OR      TMP, TMP, r0
         ST     r5, [SP - 8]
 
         LD     r5, [SP - 10]
-        MOV     r0, r5
         ADD     r5, r5, TMP
-        SLTU    r0, r5, r0
-#ifdef __RISCC_NANO__
-        ST     r0, [r6 - 22]
-#else
-        MTS     s4, r0
-#endif
-        MOV     r0, r5
+        SLTU    r0, r5, TMP
         ADD     r5, r5, r3
-        SLTU    TMP, r5, r0
-#ifdef __RISCC_NANO__
-        LD     r0, [r6 - 22]
-#else
-        MFS     r0, s4
-#endif
+        SLTU    TMP, r5, r3
         OR      TMP, TMP, r0
         ST     r5, [SP - 10]
 
@@ -221,9 +196,9 @@
 #endif
 
         /* Shift the saved multiplier right by one. */
+#ifdef __RISCC_NANO__
         LD     r5, [SP - 14]
         LD     TMP, [SP - 16]
-#ifdef __RISCC_NANO__
         MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
@@ -231,14 +206,10 @@
         LUI     r0, 128
         OR      r5, r5, r0
 .Lmuldi_shr0_done:
-#else
-        FSR1    r5, r6
-#endif
         ST     r5, [SP - 14]
 
         LD     r5, [SP - 16]
         LD     TMP, [SP - 18]
-#ifdef __RISCC_NANO__
         MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
@@ -246,14 +217,10 @@
         LUI     r0, 128
         OR      r5, r5, r0
 .Lmuldi_shr1_done:
-#else
-        FSR1    r5, r6
-#endif
         ST     r5, [SP - 16]
 
         LD     r5, [SP - 18]
         LD     TMP, [SP - 20]
-#ifdef __RISCC_NANO__
         MOV     r0, r7
         ANDI    r0, 1
         SRLI    r5, r5, 1
@@ -261,9 +228,6 @@
         LUI     r0, 128
         OR      r5, r5, r0
 .Lmuldi_shr2_done:
-#else
-        FSR1    r5, r6
-#endif
         ST     r5, [SP - 18]
 
         LD     r5, [SP - 20]
@@ -277,6 +241,26 @@
         OR      r0, r0, r5
         LD     r5, [SP - 20]
         OR      r0, r0, r5
+#else
+        /* Alternate registers so each limb is loaded once. Accumulate the
+         * nonzero test as the shifted limbs are written back. */
+        LD      r5, [SP - 14]
+        LD      r6, [SP - 16]
+        FSR1    r5, r6
+        ST      r5, [SP - 14]
+        MOV     r0, r5
+        LD      r5, [SP - 18]
+        FSR1    r6, r5
+        ST      r6, [SP - 16]
+        OR      r0, r0, r6
+        LD      r6, [SP - 20]
+        FSR1    r5, r6
+        ST      r5, [SP - 18]
+        OR      r0, r0, r5
+        SRLI    r6, r6, 1
+        ST      r6, [SP - 20]
+        OR      r0, r0, r6
+#endif
         BNEZ    .Lmuldi_loop
 
 .Lmuldi_done:
@@ -409,9 +393,8 @@
         MOV     r0, r3
         ANDI    r0, 1
         BEQZ    .Lmulsi_no_add
-        MOV     r0, r5
         ADD     r5, r5, r1
-        SLTU    r0, r5, r0
+        SLTU    r0, r5, r1
         ADD     TMP, TMP, r2
         ADD     TMP, TMP, r0
 

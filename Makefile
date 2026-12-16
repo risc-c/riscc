@@ -179,6 +179,9 @@ help:
 	  '  test-nano-ecp5              test structural ECP5 Nano against Nano' \
 	  '  fuzz-nano-ecp5              compare structural ECP5 Nano with the ISS' \
 	  '  measure-nano-ecp5           ECP5 Nano area and 128-seed timing' \
+	  '  test-nano-ecp5-ram          test Nano with shared code, data and RF EBR' \
+	  '  fuzz-nano-ecp5-ram          compare single-EBR Nano with the ISS' \
+	  '  measure-nano-ecp5-ram       single-EBR Nano area and 128-seed timing' \
 	  '  test-fast                   test XLEN, MEMORY and MULTIPLIER' \
 	  '  test-fast-all               test all fast-core variants' \
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \

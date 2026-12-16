@@ -92,5 +92,13 @@ int main(void)
     CHECK(first_rand == rand() && first_rand >= 0 && first_rand <= RAND_MAX, 20);
     for (index = 0; index < 16; ++index)
         CHECK(rand() >= 0 && rand() <= RAND_MAX, 21);
+    errno = 0;
+    CHECK(strtoul("4294967295!", &end, 10) == ULONG_MAX && !errno &&
+        *end == '!', 22);
+    CHECK(strtoul("0xFFFFFFFF", &end, 0) == ULONG_MAX && !errno &&
+        !*end, 23);
+    CHECK(strtoul("0xg", &end, 0) == 0 && *end == 'x', 24);
+    CHECK(strtoul("100000000abc!", &end, 16) == ULONG_MAX &&
+        errno == ERANGE && *end == '!', 25);
     pass();
 }

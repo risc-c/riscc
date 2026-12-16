@@ -47,6 +47,17 @@
 static uint16_t mem[32768];
 static uint8_t mem_written[32768];
 
+#ifdef RISCC_TB_NANO_RAM
+// Load the local portion of the same flat image and include EBR stores in
+// --dump-written without exposing the private register rows on the bus.
+extern "C" int nano_init(int index) { return mem[index]; }
+extern "C" void nano_store(int index, int value)
+{
+    mem[index] = value;
+    mem_written[index] = 1;
+}
+#endif
+
 #ifdef RISCC_TB_TRACE
 static void print_trace(RISCC_TB_TOP *top, uint64_t step)
 {

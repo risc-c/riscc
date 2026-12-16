@@ -15,7 +15,7 @@ int isblank(int c)
 
 int iscntrl(int c)
 {
-    return ascii(c) && (c < 0x20 || c == 0x7f);
+    return (unsigned int)c < 0x20u || c == 0x7f;
 }
 
 int isdigit(int c)
@@ -35,7 +35,7 @@ int isupper(int c)
 
 int isalpha(int c)
 {
-    return islower(c) || isupper(c);
+    return islower(c | 0x20);
 }
 
 int isalnum(int c)
@@ -65,8 +65,8 @@ int isspace(int c)
 
 int isxdigit(int c)
 {
-    return isdigit(c) || (c >= 'a' && c <= 'f') ||
-        (c >= 'A' && c <= 'F');
+    int folded = c | 0x20;
+    return isdigit(c) || (folded >= 'a' && folded <= 'f');
 }
 
 int toascii(int c)

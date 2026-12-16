@@ -28,28 +28,24 @@ void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
 void qsort(void *base, size_t nmemb, size_t size,
     int (*compar)(const void *, const void *))
 {
-    unsigned char *items = (unsigned char *)base;
-    size_t index;
+    unsigned char *first = base;
 
-    if (size == 0)
+    if (!size || nmemb < 2)
         return;
-    for (index = 0; index < nmemb; ++index)
+    unsigned char *end = first + nmemb * size;
+    for (; first + size != end; first += size)
     {
-        size_t least = index;
-        size_t scan;
-        for (scan = index + 1u; scan < nmemb; ++scan)
-        {
-            if (compar(items + scan * size, items + least * size) < 0)
+        unsigned char *least = first;
+        for (unsigned char *scan = first + size; scan != end; scan += size)
+            if (compar(scan, least) < 0)
                 least = scan;
-        }
-        if (least != index)
+        if (least != first)
         {
-            size_t byte;
-            for (byte = 0; byte < size; ++byte)
+            for (size_t byte = 0; byte < size; ++byte)
             {
-                unsigned char swap = items[index * size + byte];
-                items[index * size + byte] = items[least * size + byte];
-                items[least * size + byte] = swap;
+                unsigned char swap = first[byte];
+                first[byte] = least[byte];
+                least[byte] = swap;
             }
         }
     }

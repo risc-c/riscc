@@ -335,7 +335,6 @@ Unless specified otherwise, `ddd`, `aaa`, and `bbb` select `rd`, `ra`, and
 | `01011` | direct typed store | section 3.2 |
 | `01100` | `SRLI rd, ra, imm` | `R[d] ← R[a] >> (bbb + 1)` |
 | `01101` | `SRAI rd, ra, imm` | `R[d] ← signedXLEN(R[a]) >>> (bbb + 1)` |
-
 | `01111` | `SLLI rd, ra, imm` | `R[d] ← R[a] << (bbb + 1)` |
 | `10001` | two-operand group | section 5.1 |
 | `11111` | control and S-register group | section 6 |

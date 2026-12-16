@@ -11,9 +11,7 @@ SECTIONS
         *(.text.__riscc_irq_unhandled)
         *(.text._start)
         *(.text.jalz .text.jalz.*)
-        HIDDEN(__riscc_jalz_start = .);
         *(.text.zentry.*)
-        *(.text.zlast)
         HIDDEN(__riscc_jalz_candidates = .);
         *(.text .text.*)
     } > RAM

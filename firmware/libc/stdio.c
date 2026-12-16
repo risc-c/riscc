@@ -4,12 +4,15 @@
 
 struct riscc_FILE
 {
-    int (*put)(int character);
-    int (*get)(void);
+    union
+    {
+        int (*put)(int character);
+        int (*get)(void);
+    };
 };
 
-static struct riscc_FILE input_stream = {0, getchar};
-static struct riscc_FILE output_stream = {putchar, 0};
+static struct riscc_FILE input_stream = {.get = getchar};
+static struct riscc_FILE output_stream = {.put = putchar};
 
 FILE *const stdin = &input_stream;
 FILE *const stdout = &output_stream;
@@ -34,22 +37,17 @@ int fputs(const char *string, FILE *stream)
 
 char *fgets(char *string, int count, FILE *stream)
 {
-    int index = 0;
+    char *next = string;
 
     if (count <= 0)
         return (char *)0;
-    if (count == 1)
-    {
-        string[0] = '\0';
-        return string;
-    }
-    while (index + 1 < count)
+    while (--count)
     {
         int character = fgetc(stream);
-        string[index++] = (char)character;
+        *next++ = (char)character;
         if (character == '\n')
             break;
     }
-    string[index] = '\0';
+    *next = '\0';
     return string;
 }

@@ -35,8 +35,9 @@
         RET     s3
         .size __mulsi3, . - __mulsi3
 
-        // S4 holds result mode in bits 0..1 (quotient, remainder, or both)
-        // and the original operand signs in bits 2..3. S2/S7/S4 are caller-saved.
+        // R3 holds the result mode (0: pair, 1: remainder, 2: store)
+        // and sign corrections (bit 2: quotient, bit 3: remainder).
+        // Only the two store entries need to preserve a pointer in S4.
         .section .text.__udivmodsi4,"ax",@progbits
         .p2align 1
 #ifdef RISCC_SPLIT_DIV_SECTIONS
@@ -76,8 +77,7 @@ __udivsi3:
         BEQZ    .Ludiv_return_zero
         CMPI    r2, 1
         BEQZ    .Ludiv_return
-        LDI     r0, 0
-        MTS     s4, r0
+        LDI     r3, 0
         JMP8    .Ludiv_normalize
 .Ludiv_return_zero:
         LDI     r1, 0
@@ -94,8 +94,7 @@ __udivsi3:
         .type __riscc_divmodsi,@function
 __riscc_divmodsi:
 .Lsdiv_quotient:
-        LDI     r0, 0
-        MTS     s4, r0
+        LDI     r3, 0
         JMP8    .Lsdiv_flags
         .size __riscc_divmodsi, . - __riscc_divmodsi
 
@@ -103,8 +102,7 @@ __riscc_divmodsi:
         .hidden __modsi3
         .type __modsi3,@function
 __modsi3:
-        LDI     r0, 1
-        MTS     s4, r0
+        LDI     r3, 1
         JMP8    .Lsdiv_flags
         .size __modsi3, . - __modsi3
 
@@ -112,8 +110,8 @@ __modsi3:
         .hidden __divmodsi4
         .type __divmodsi4,@function
 __divmodsi4:
-        LDI     r0, 2
-        MTS     s4, r0
+        MTS     s4, r3
+        LDI     r3, 2
 
 .Lsdiv_flags:
         OR      r0, r1, r2
@@ -122,17 +120,13 @@ __divmodsi4:
         BGEZ    .Lsdiv_numerator_positive
         LDI     r0, 0
         SUB     r1, r0, r1
-        MFS     r0, s4
-        ORI     r0, 4
-        MTS     s4, r0
+        ORI     r3, 12
 .Lsdiv_numerator_positive:
         MOV     r0, r2
         BGEZ    SIGNED_DIV_COMMON
         LDI     r0, 0
         SUB     r2, r0, r2
-        MFS     r0, s4
-        ORI     r0, 8
-        MTS     s4, r0
+        XORI    r3, 4
 #ifdef RISCC_SPLIT_DIV_SECTIONS
 .Lsdiv_unsigned:
         DIV_TAIL .Ludiv_common
@@ -148,8 +142,7 @@ __divmodsi4:
         .hidden __umodsi3
         .type __umodsi3,@function
 __umodsi3:
-        LDI     r0, 1
-        MTS     s4, r0
+        LDI     r3, 1
         JMP8    .Ludiv_common
         .size __umodsi3, . - __umodsi3
 
@@ -159,8 +152,7 @@ __umodsi3:
         .hidden __riscc_udivmodsi
         .type __riscc_udivmodsi,@function
 __riscc_udivmodsi:
-        LDI     r0, 0
-        MTS     s4, r0
+        LDI     r3, 0
         DIV_TAIL .Ludiv_common
         .size __riscc_udivmodsi, . - __riscc_udivmodsi
         .popsection
@@ -169,20 +161,19 @@ __riscc_udivmodsi:
         .hidden __udivmodsi4
         .type __udivmodsi4,@function
 __udivmodsi4:
-        LDI     r0, 2
-        MTS     s4, r0
+        MTS     s4, r3
+        LDI     r3, 2
 
 .Ludiv_common:
-        // Common cases need no working-register saves or division rounds.
-        MOV     r0, r2
-        BEQZ    .Ludiv_quotient_zero   // runtime zero-divisor convention
         SLTU    r0, r1, r2
         BNEZ    .Ludiv_quotient_zero
+        MOV     r0, r2
+        BEQZ    .Ludiv_quotient_zero   // runtime zero-divisor convention
         CMPI    r2, 1
         BEQZ    .Ludiv_divisor_one
         SRLI    r0, r1, 1             // numerator / 2 avoids divisor overflow
         SLTU    r0, r0, r2
-        BNEZ    .Ludiv_quotient_one    // divisor <= numerator < 2 * divisor
+        BNEZ    .Ludiv_quotient_one
 
 .Ludiv_normalize:
         MTS     s2, r4
@@ -197,63 +188,63 @@ __udivmodsi4:
         SLTU    r0, r1, r2
         ADD     r6, r6, r6
         BEQZ    .Ludiv_align
-        LDI     r1, 0
+        // The leading bit is set and at least one lower bit remains.
+        SUB     r4, r4, r2
+        MOV     r1, r6
 .Ludiv_loop:
+        SRLI    r2, r2, 1
+        SRLI    r6, r6, 1
         SLTU    r0, r4, r2
         BNEZ    .Ludiv_no_subtract
         SUB     r4, r4, r2
         OR      r1, r1, r6
 .Ludiv_no_subtract:
-        SRLI    r6, r6, 1
-        MOV     r0, r6
-        SRLI    r2, r2, 1
+        CMPI    r6, 1
         BNEZ    .Ludiv_loop
         MOV     r2, r4
         MFS     r4, s2
         MFS     r6, s7
         JMP8    .Ludiv_finish
 
-.Ludiv_quotient_zero:
-        MOV     r2, r1
-        LDI     r1, 0
+.Ludiv_divisor_one:
+        LDI     r2, 0
         JMP8    .Ludiv_finish
 .Ludiv_quotient_one:
         SUB     r2, r1, r2
         LDI     r1, 1
         JMP8    .Ludiv_finish
-.Ludiv_divisor_one:
-        LDI     r2, 0
+.Ludiv_quotient_zero:
+        MOV     r2, r1
+        LDI     r1, 0
 
 .Ludiv_finish:
         // R1 is the quotient and R2 the remainder on every path.
-        MFS     r0, s4
-        BEQZ    .Ludiv_return          // unsigned or positive quotient
-        // No sign correction is needed when both inputs were nonnegative.
-        // Equal negative signs need only the remainder negated.
-        ANDI    r0, 12
-        BEQZ    .Ludiv_quotient_sign_ready
-        CMPI    r0, 12
-        BEQZ    .Ludiv_negate_remainder
-        LDI     r0, 0
-        SUB     r1, r0, r1
-        MFS     r0, s4
-        ANDI    r0, 4
-        BEQZ    .Ludiv_quotient_sign_ready
-.Ludiv_negate_remainder:
-        LDI     r0, 0
-        SUB     r2, r0, r2
-.Ludiv_quotient_sign_ready:
-        MFS     r0, s4
-        ANDI    r0, 3
-        BEQZ    .Ludiv_return
-        ADDI    r0, -1
+        CMPI    r3, 1
+        BLTZ    .Ludiv_return
         BEQZ    .Ludiv_remainder
-        MOV     r0, r3
+        CMPI    r3, 2
+        BNEZ    .Ludiv_signed
+        MFS     r0, s4
         BEQZ    .Ludiv_return
-        ST      r2, [r3 + 0]
+        ST      r2, [r0 + 0]
 .Ludiv_return:
         RET     s3
 .Ludiv_remainder:
         MOV     r1, r2
         RET     s3
+
+.Ludiv_signed:
+        MOV     r0, r3
+        ANDI    r0, 4
+        BEQZ    .Ludiv_check_remainder
+        LDI     r0, 0
+        SUB     r1, r0, r1
+.Ludiv_check_remainder:
+        CMPI    r3, 8
+        BLTZ    .Ludiv_sign_ready
+        LDI     r0, 0
+        SUB     r2, r0, r2
+.Ludiv_sign_ready:
+        ANDI    r3, 3
+        JMP8    .Ludiv_finish
         .size __udivmodsi4, . - __udivmodsi4

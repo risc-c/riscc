@@ -5,12 +5,11 @@
 
 static int digit_value(int c)
 {
-    if (isdigit(c))
+    if (c >= '0' && c <= '9')
         return c - '0';
+    c |= 0x20;
     if (c >= 'a' && c <= 'z')
         return c - 'a' + 10;
-    if (c >= 'A' && c <= 'Z')
-        return c - 'A' + 10;
     return -1;
 }
 
@@ -20,7 +19,8 @@ static unsigned long parse_unsigned(const char *nptr, char **endptr, int base,
     const char *scan = nptr;
     const char *first;
     unsigned long value = 0;
-    unsigned long limit;
+    unsigned long cutoff;
+    int last_digit;
     int digit;
     int overflow = 0;
 
@@ -34,36 +34,22 @@ static unsigned long parse_unsigned(const char *nptr, char **endptr, int base,
         *negative = *scan == '-';
         ++scan;
     }
-    if (base == 0)
-    {
-        if (scan[0] == '0' && (scan[1] == 'x' || scan[1] == 'X') &&
-            digit_value((unsigned char)scan[2]) >= 0 &&
-            digit_value((unsigned char)scan[2]) < 16)
-        {
-            base = 16;
-            scan += 2;
-        }
-        else if (*scan == '0')
-        {
-            base = 8;
-        }
-        else
-        {
-            base = 10;
-        }
-    }
-    else if (base == 16 && scan[0] == '0' &&
+    if ((base == 0 || base == 16) && scan[0] == '0' &&
         (scan[1] == 'x' || scan[1] == 'X') &&
-        digit_value((unsigned char)scan[2]) >= 0 &&
-        digit_value((unsigned char)scan[2]) < 16)
+        (unsigned)digit_value((unsigned char)scan[2]) < 16u)
     {
+        base = 16;
         scan += 2;
     }
+    if (!base)
+        base = *scan == '0' ? 8 : 10;
     first = scan;
-    limit = ULONG_MAX;
+    /* Compute the largest safe prefix and final digit once per number. */
+    cutoff = ULONG_MAX / (unsigned long)base;
+    last_digit = (int)(ULONG_MAX % (unsigned long)base);
     while ((digit = digit_value((unsigned char)*scan)) >= 0 && digit < base)
     {
-        if (value > (limit - (unsigned long)digit) / (unsigned long)base)
+        if (value > cutoff || (value == cutoff && digit > last_digit))
             overflow = 1;
         else
             value = value * (unsigned long)base + (unsigned long)digit;

@@ -115,18 +115,6 @@
 #endif
         .endm
 
-        .macro SAVE_R5
-#ifdef __RISCC_NANO__
-        ST     r5, [r6 - 2]
-#endif
-        .endm
-
-        .macro RESTORE_R5
-#ifdef __RISCC_NANO__
-        LD     r5, [r6 - 2]
-#endif
-        .endm
-
         .macro FUNCTION name, native=0
         .section .text.\name,"ax",@progbits
         .p2align 1
@@ -138,10 +126,8 @@
 #ifndef __RISCC_MDU__
 #ifdef __RISCC_NANO__
         NANO_SAVE
-        SAVE_R5
 #else
         MTS     s2, r4
-        MTS     s7, r5
 #endif
 #endif
         .else
@@ -153,16 +139,14 @@
         .endif
         .endm
 
-        // Native helpers need only two preserved GPRs; wider helpers retain
-        // their existing scratch frame. Hardware division uses neither GPR.
+        // Native helpers need only one preserved GPR; wider helpers retain
+        // their existing scratch frame. Hardware division needs no saves.
         .macro NATIVE_RETURN
 #ifndef __RISCC_MDU__
 #ifdef __RISCC_NANO__
-        RESTORE_R5
         NANO_RETURN
 #else
         MFS     r4, s2
-        MFS     r5, s7
         RET     s3
 #endif
 #else
@@ -180,27 +164,35 @@
         BEQZ    .Lnative_done\@
         SLTU    r0, r1, r2
         BNEZ    .Lnative_done\@
+#ifdef __RISCC_NANO__
         LDI     r0, 1
         SUB     r0, r2, r0
+#else
+        CMPI    r2, 1
+#endif
         BEQZ    .Lnative_one\@
-        MOV     r3, r1
-        SRLI    r3, r3, 1
-        SLTU    r0, r3, r2
-        LDI     r5, 1
-        BNEZ    .Lnative_loop\@
+        SRLI    r4, r1, 1
+        SLTU    r0, r4, r2
+        LDI     r3, 1
+        BNEZ    .Lnative_first\@
 .Lnative_align\@:
         ADD     r2, r2, r2
-        SLTU    r0, r3, r2
-        ADD     r5, r5, r5
+        SLTU    r0, r4, r2
+        ADD     r3, r3, r3
         BEQZ    .Lnative_align\@
+.Lnative_first\@:
+        // The aligned divisor fits. Reuse the alignment limit as quotient.
+        LDI     r4, 0
+        JMP8    .Lnative_subtract\@
 .Lnative_loop\@:
         SLTU    r0, r1, r2
-        BNEZ    .Lnative_keep\@
+        BNEZ    .Lnative_next\@
+.Lnative_subtract\@:
         SUB     r1, r1, r2
-        OR      r4, r4, r5
-.Lnative_keep\@:
-        SRLI    r5, r5, 1
-        MOV     r0, r5
+        OR      r4, r4, r3
+.Lnative_next\@:
+        SRLI    r3, r3, 1
+        MOV     r0, r3
         SRLI    r2, r2, 1
         BNEZ    .Lnative_loop\@
         JMP8    .Lnative_done\@
@@ -377,26 +369,17 @@ __udivmodsi4:
 #endif
 
         OR      r0, r3, r4
-        BNEZ    .Ludivsi_nonzero
+        BEQZ    .Ludivsi_numerator_small // zero divisor also gives q=0, r=n
 
-        /* Project convention: division by zero gives q=0, r=numerator. */
-#ifdef __RISCC_NANO__
-        MOV     r3, r1
-        MOV     r4, r2
-#else
-        MOV     r5, r1
-        MOV     r6, r2
-#endif
-        LDI     r1, 0
-        LDI     r2, 0
-        JMP8    .Ludivsi_done
-
-.Ludivsi_nonzero:
         /* Common divisions by one need no restoring-loop iterations. */
         MOV     r0, r4
         BNEZ    .Ludivsi_compare
+#ifdef __RISCC_NANO__
         MOV     r0, r3
         ADDI    r0, -1
+#else
+        CMPI    r3, 1
+#endif
         BNEZ    .Ludivsi_compare
 #ifdef __RISCC_NANO__
         LDI     r3, 0
@@ -429,15 +412,33 @@ __udivmodsi4:
         JMP8    .Ludivsi_done
 
 .Ludivsi_loop_setup:
+        // If the high word is already below the divisor, it is the
+        // remainder after the first 16 rounds, with a zero high quotient.
+        SLTU    r0, r2, r3
+        OR      r0, r0, r4
+        BNEZ    .Ludivsi_low_word
 #ifdef __RISCC_NANO__
-        LDI     r3, 0                   /* remainder low */
-        LDI     r4, 0                   /* remainder high */
-        LDI     r0, 32
-        ST     r0, [r6 - 12]
+        LDI     r3, 0
 #else
-        LDI     r5, 0                   /* remainder low */
-        LDI     r6, 0                   /* remainder high */
+        LDI     r5, 0
+#endif
         LDI     r0, 32
+        JMP8    .Ludivsi_count
+.Ludivsi_low_word:
+#ifdef __RISCC_NANO__
+        MOV     r3, r2
+#else
+        MOV     r5, r2
+#endif
+        MOV     r2, r1
+        LDI     r1, 0
+        LDI     r0, 16
+.Ludivsi_count:
+#ifdef __RISCC_NANO__
+        LDI     r4, 0
+        ST      r0, [r6 - 12]
+#else
+        LDI     r6, 0
         MTS     s7, r0
 #endif
 
@@ -608,35 +609,27 @@ __divmodsi4:
         ABI_SAVE
 #endif
         LOAD_DIVISOR32
-        ST     r5, [SP - 18]
         ST     r0, [SP - 20]           /* result selection */
 #ifdef __RISCC_NANO__
+        ST     r5, [SP - 18]
         ST     r7, [r6 - 14]           /* incoming link */
 #else
         MFS     r0, s3
         ST     r0, [r7 - 14]           /* incoming link */
 #endif
 
-        /* bit 0: negate quotient; bit 1: negate remainder */
-        SIGN_BIT r2
-        MOV     r5, r0
-        ADD     r5, r5, r5
-        OR      r5, r5, r0
-        SIGN_BIT r4
-        XOR     r5, r5, r0
-        ST     r5, [SP - 16]
-
+        // The unsigned helpers preserve r5. Keep the signs there while
+        // taking magnitudes: bit 0 negates the quotient, bit 1 the remainder.
+        LDI     r5, 0
         MOV     r0, r2
-        BLTZ    .Ldivsi_negate_numerator
+        BGEZ    .Ldivsi_denominator_sign
+        NEGATE32 r1, r2, TMP
+        LDI     r5, 3
 .Ldivsi_denominator_sign:
         MOV     r0, r4
-        BLTZ    .Ldivsi_negate_denominator
-        JMP8    .Ldivsi_call
-.Ldivsi_negate_numerator:
-        NEGATE32 r1, r2, r5
-        JMP8    .Ldivsi_denominator_sign
-.Ldivsi_negate_denominator:
-        NEGATE32 r3, r4, r5
+        BGEZ    .Ldivsi_call
+        NEGATE32 r3, r4, TMP
+        XORI    r5, 1
 
 .Ldivsi_call:
         ST      r3, [SP + 0]
@@ -659,35 +652,35 @@ __divmodsi4:
         JMP8    .Ldivsi_fix_quotient
 
 .Ldivsi_fix_stored_remainder:
-        LD     r0, [SP - 16]
+        MOV     r0, r5
         ANDI    r0, 2
         BEQZ    .Ldivsi_fix_quotient
         LD     r0, [SP + DIV32_ARG4]
         BEQZ    .Ldivsi_fix_quotient
         LD     r3, [r0 + 0]
         LD     r4, [r0 + 2]
-        NEGATE32 r3, r4, r5
+        NEGATE32 r3, r4, TMP
         LD     r0, [SP + DIV32_ARG4]
         ST     r3, [r0 + 0]
         ST     r4, [r0 + 2]
         JMP8    .Ldivsi_fix_quotient
 
 .Ldivsi_fix_remainder:
-        LD     r0, [SP - 16]
+        MOV     r0, r5
         ANDI    r0, 2
         BEQZ    .Ldivsi_return
         NEGATE32 r1, r2, r5
         JMP8    .Ldivsi_return
 
 .Ldivsi_fix_quotient:
-        LD     r0, [SP - 16]
+        MOV     r0, r5
         ANDI    r0, 1
         BEQZ    .Ldivsi_return
         NEGATE32 r1, r2, r5
 
 .Ldivsi_return:
-        LD     r5, [SP - 18]
 #ifdef __RISCC_NANO__
+        LD     r5, [SP - 18]
         LD     r7, [r6 - 14]
         NANO_SIGNED_RETURN
 #else

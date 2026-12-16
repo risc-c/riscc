@@ -129,6 +129,9 @@ module riscc_fmax_top (
     riscc_fast #(.XLEN(32)) cpu (
 `elsif RISCC_FMAX_FAST
     riscc_fast cpu (
+`elsif RISCC_FMAX_NANO_RAM
+    // Both structural netlists are imported as riscc_nano.
+    riscc_nano cpu (
 `elsif RISCC_FMAX_NANO
     riscc_nano cpu (
 `elsif RISCC_FMAX_WIDE

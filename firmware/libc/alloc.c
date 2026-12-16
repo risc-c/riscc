@@ -23,11 +23,12 @@ static size_t block_size(size_t size)
     return size < sizeof(struct free_block) ? sizeof(struct free_block) : size;
 }
 
-void *malloc(size_t size)
+/* Keep the free-list walk out of both calloc and realloc. */
+__attribute__((noinline)) void *malloc(size_t size)
 {
     size_t wanted = block_size(size);
-    struct free_block *previous = (struct free_block *)0;
-    struct free_block *block = free_head;
+    struct free_block **link = &free_head;
+    struct free_block *block;
 
     if (!wanted)
     {
@@ -40,7 +41,7 @@ void *malloc(size_t size)
         errno = ENOMEM;
         return (void *)0;
     }
-    while (block)
+    while ((block = *link) != NULL)
     {
         while (block->next &&
             (uintptr_t)block + block->total == (uintptr_t)block->next)
@@ -57,24 +58,14 @@ void *malloc(size_t size)
                     (struct free_block *)((unsigned char *)block + wanted);
                 split->total = remainder;
                 split->next = block->next;
-                if (previous)
-                    previous->next = split;
-                else
-                    free_head = split;
+                *link = split;
                 block->total = wanted;
             }
-            else if (previous)
-            {
-                previous->next = block->next;
-            }
             else
-            {
-                free_head = block->next;
-            }
+                *link = block->next;
             return (unsigned char *)block + sizeof(size_t);
         }
-        previous = block;
-        block = block->next;
+        link = &block->next;
     }
     block = (struct free_block *)sbrk((ptrdiff_t)wanted);
     if (block == (struct free_block *)-1)
@@ -86,22 +77,15 @@ void *malloc(size_t size)
 void free(void *ptr)
 {
     struct free_block *block;
-    struct free_block *previous = (struct free_block *)0;
-    struct free_block *current = free_head;
+    struct free_block **link = &free_head;
 
     if (!ptr)
         return;
     block = (struct free_block *)((unsigned char *)ptr - sizeof(size_t));
-    while (current && (uintptr_t)current < (uintptr_t)block)
-    {
-        previous = current;
-        current = current->next;
-    }
-    block->next = current;
-    if (previous)
-        previous->next = block;
-    else
-        free_head = block;
+    while (*link && (uintptr_t)*link < (uintptr_t)block)
+        link = &(*link)->next;
+    block->next = *link;
+    *link = block;
 }
 
 void *calloc(size_t nmemb, size_t size)

@@ -7,110 +7,67 @@ systems. Its RISC-style instruction set is designed for compiled C and
 C++, and the family includes both 16- and 32-bit architectures. Implementations
 range from tiny bit-serial cores to a four-stage pipelined core.
 
-RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU,
-using 78 ECP5 LUT4 sites, 77 flip-flops and one EBR for the register file.
-Program and data memory are separate from the core.
-The 32-bit Serial Sys /1 core supports interrupts and preemptive RTOS operation
-in 165 LUT4 sites with a block-RAM register file.
+RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU.
+Cores with the Sys or Full profile support interrupts and can run a
+preemptive RTOS.
 
-The single-issue, in-order RC32 Cached core with MULHU has a core-only
-post-fit restricted Fmax of 209.82 MHz on Agilex 3. It measures 1.4070
-DMIPS/MHz with direct SRAM. Branch mispredictions in either direction cost
-one extra clock, with or without local SRAM.
+The project includes an LLVM/Clang toolchain, a compact C library and a
+firmware runtime. You can develop and test C and C++ programs in the
+instruction set simulator (ISS) without an FPGA, then run the same firmware
+on a board.
 
-This repository contains the ISA and C application binary interface (ABI)
-specifications, a C/C++ compiler based on LLVM/Clang, an assembler, an
-instruction set simulator (ISS), a compact freestanding C library and firmware
-runtime, register transfer level (RTL) cores, self-checking tests, field
-programmable gate array (FPGA) flows, and board demonstrations.
+RISC-C is free and open source under the [ISC License](LICENSE). You can
+use, copy, modify and distribute it for any purpose, including commercial
+use, as long as you retain the copyright and permission notices.
 
-RISC-C is free and open source under the [ISC License](LICENSE), with no
-restrictions on its use. All project tools can be built and the demonstrations
-can be run using only free and open-source software. The RISC-C demonstration
-also runs on the
+You can build all RISC-C tools and run the demonstrations using only free
+and open-source software. This extends to physical hardware: on the
 [Icepi Zero](https://github.com/cheyao/icepi-zero), an open-source hardware
-board.
+board, you can compile the firmware, build the FPGA bitstream and program
+the board without any proprietary tools.
 
-## Comparison with other cores
+## Performance and size
 
-### Performance summary
+### FPGA area and clock speed
 
-Higher is better. Embench and the three-suite geometric mean are normalized
-to Cortex-M4 (1.0000). See [RISC-C results](doc/HARDWARE.md#rc32-vs-cortex-m4)
-and [reference configurations](doc/HARDWARE.md#benchmark-performance-per-mhz).
+RISC-C Nano fits a complete 16-bit CPU, including its register file, into
+just **57 LUT4s and one EBR** on ECP5.
 
-| Core | Memory | Dhrystone DMIPS/MHz | CoreMark/MHz | Embench/MHz | Geomean (3 suites) |
-|---|---|---:|---:|---:|---:|
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Direct SRAM | 1.4070 | 3.6664 | 1.0557 | **1.0716** |
-| RISC-C RC32 Cached + MULHU | Direct SRAM | 1.4070 | 3.6082 | 1.0176 | 1.0530 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH | Caches | 0.9564 | 3.5332 | 0.7962 | 0.8472 |
-| RISC-C RC32 Full /32 | Direct SRAM | 0.4308 | 0.9100 | 0.2282 | 0.2724 |
-| VexRiscv full max perf (RV32IM) | Cached | 1.38 | 2.57 | — | — |
-| VexRiscv LiteX (RV32IMAC) | Cached, fast RAM | — | — | 0.977 | — |
-| PicoRV32 | Uncached | 0.305 | — | 0.290 | — |
-| Arm Cortex-M4 | Reference platform | 1.25 | 3.54 | 1.0000 | 1.0000 |
+At the other end of the range, the four-stage RC32 Cached core uses
+**839.3 ALMs** and reaches **206.27 MHz** on Agilex 3. With direct SRAM it
+delivers **3.6664 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
+VexRiscv full max perf (2.57).
 
-The geomean gives equal weight to Dhrystone, CoreMark and Embench:
-`((DMIPS/MHz ÷ 1.25) × (CoreMark/MHz ÷ 3.54) × Embench)^(1/3)`.
-Embench counts once as the geometric mean of 19 workloads. `—` means no
-verified result or an incomplete set of scores for that configuration.
-
-All RISC-C rows use LLVM 23.1.7, [tuned `-O3` for CoreMark](doc/PROGRAMMING.md#coremark)
-and `-O2` for Dhrystone and Embench. Optimized RISC-C builds use native
-[LLD direct-call relaxation](doc/PROGRAMMING.md#zero-page-calls). See [size-optimized RTL performance](doc/HARDWARE.md#size-optimized-throughput)
-for matched `-Os` and `-Oz` runs on RC32, VexRiscv and PicoRV32.
-
-### Binary-size summary
-
-**Lower is better.** Sizes are complete images in bytes, normalized to M4
-at the same optimization level. All targets use the same Clang and LLD
-23.1.7 binaries and common C library sources. Embench is the geometric mean of 19 images. The last column
-gives equal weight to the three suite size ratios relative to Cortex-M4
-(1.0000). See [build settings and
-reference sizes](doc/HARDWARE.md#benchmark-binary-size).
-
-**`-Os`**
-
-| Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
-|---|---:|---:|---:|---:|
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,728 | 6,880 | 4,794 | **0.9605** |
-| RISC-C RC32 + MULHU | 1,728 | 6,948 | 4,824 | 0.9657 |
-| RISC-C RC32 Full /32 | 1,728 | 6,996 | 5,023 | 0.9810 |
-| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,144 | 7,696 | 5,023 | 1.0882 |
-| Arm Cortex-M4 | 1,903 | 7,044 | 4,798 | 1.0000 |
-
-**`-Oz`**
-
-| Core / ISA build | Dhrystone | CoreMark | Embench | Geomean vs M4 (3 suites) |
-|---|---:|---:|---:|---:|
-| RISC-C RC32 + MULHU + ADDS + VSH | 1,708 | 6,932 | 4,861 | **1.0718** |
-| VexRiscv / PicoRV32, RV32IC+Zmmul | 2,008 | 7,360 | 5,085 | 1.1715 |
-| Arm Cortex-M4 | 1,631 | 6,516 | 4,399 | 1.0000 |
-
-All RISC-C rows use native JALZ relaxation. At `-Os`, RC32 with MULHU,
-ADDS and VSH is smaller than Cortex-M4 in each suite, by 3.95% overall.
-At `-Oz`, Cortex-M4 is smaller in each suite.
-
-### FPGA size and clock comparison
-
-Core-only results in each FPGA's native units; counts are not normalized
-across families.
-
-| Core | FPGA | Logic area | Fmax (MHz) |
+| Core | FPGA | [Logic area](doc/HARDWARE.md#fpga-size-and-clock-comparison) | Fmax (MHz) |
 |---|---|---:|---:|
-| RISC-C RC16 Nano (with RF) | ECP5 | 78 LUT4s + 1 EBR | 90.77 |
-| RISC-C RC16 Nano (with RF) | Agilex 3 | 72.3 ALMs | 293.69 |
-| RISC-C RC32 Min /1 (with RF) | Agilex 3 | 106.4 ALMs | 310.85 |
-| RISC-C RC32 Full /32 (with RF) | Agilex 3 | 226.5 ALMs | 219.44 |
-| RISC-C RC32 Cached + MULHU (with RF) | Agilex 3 | 760.5 ALMs | 209.82 |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Agilex 3 | 839.3 ALMs | 206.27 |
-| RISC-V [SERV minimal, excluding RF](https://serv.readthedocs.io/en/stable/datasheet.html#area) | Artix-7 | 125 LUTs | — |
-| RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Cyclone V | 1,166 ALMs | 141 |
-| RISC-V [VexRiscv full (RV32IM)](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) | Artix-7 | 1,840 LUTs | 199 |
-| RISC-V [PicoRV32 large](https://github.com/YosysHQ/picorv32#evaluation-timing-and-utilization-on-xilinx-7-series-fpgas) | Kintex-7 | 2,019 LUTs | — |
+| [RISC-C Nano ECP5](doc/HARDWARE.md#structural-ecp5-nano) | ECP5 | **57 LUT4s + 1 EBR** | 139.41 |
+| RISC-C Nano (portable) | ECP5 | 78 LUT4s + 1 EBR | 90.77 |
+| [SERV minimal](https://serv.readthedocs.io/en/stable/datasheet.html#area) (excluding register file) | iCE40 | 198 LUT4s | — |
+| SERV minimal (excluding register file) | Artix-7 | 125 LUT6 sites | — |
+| RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
+| RISC-C RC32 Cached + MULHU | Agilex 3 | 760.5 ALMs | 209.82 |
+| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 839.3 ALMs | 206.27 |
+| VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
+| VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
+| PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
 
-Area includes the register file (RF) unless noted. See
-[FPGA comparison details](doc/HARDWARE.md#fpga-size-and-clock-comparison).
+### Benchmark performance and binary size
+
+RISC-C combines compact code with high performance per clock. RC32 Cached
+outperforms the Cortex-M4 reference on all three benchmark suites while
+producing smaller binaries than both Arm Thumb-2 and compressed RISC-V
+at `-Os`.
+
+| Core | Dhrystone (DMIPS/MHz) | CoreMark/MHz | [Embench/MHz](doc/HARDWARE.md#benchmark-performance-per-mhz) (M4 = 1) | [Binary size (`-Os`)](doc/HARDWARE.md#binary-size-summary) vs M4 |
+|---|---:|---:|---:|---:|
+| [RISC-C RC32 Cached](doc/HARDWARE.md#rc32-vs-cortex-m4) (SRAM) | **1.4070** | **3.6664** | **1.0735** | **95.3%** |
+| Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% |
+| VexRiscv full max perf | 1.38 | 2.57 | — | — |
+| VexRiscv LiteX | — | — | 0.977 | 107.7% |
+| PicoRV32 | 0.305 | — | 0.290 | 107.7% |
+
+See the [Hardware manual](doc/HARDWARE.md) for additional configurations,
+benchmark results and measurement methodology.
 
 ## Getting started
 

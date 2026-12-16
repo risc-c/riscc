@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare ordinary and automatically placed JALZ images on both memory systems."""
+"""Benchmark native RISC-C images, optionally comparing experimental JALZ helpers."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -150,7 +150,7 @@ def simulate(image, width, suite, name, memory, agilex=False):
     return result['timed_cycles']
 
 
-def measure(root, case, agilex=False):
+def measure(root, case, agilex=False, experimental=False):
     width, opt, suite, name, args = case
     path = root / f'rc{width}-{opt}' / suite / name
     path.mkdir(parents=True, exist_ok=True)
@@ -158,29 +158,34 @@ def measure(root, case, agilex=False):
     script = (Path('test/compiler') / suite / 'link.ld' if suite in ('embench', 'coremark')
               else Path('firmware') / f'rc{width}' / 'unified.ld')
     libs = [fw / f'lib{lib}.a' for lib in ('c', 'm', 'bsp', 'irq', 'builtins')]
-    command = [sys.executable, 'tools/riscc_jalz.py', '--save-baseline', path / 'base.elf',
-               '--save-control', path / 'control.elf', '-o', path / 'result.elf', '--',
-               '-nostdlib', f'-Wl,--threads=1,--gc-sections,-T,{script}', fw / 'vectors.o',
-               fw / 'crt0.o', *args, *libs]
-    run = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         timeout=180)
-    (path / 'build.log').write_text(run.stdout)
-    if run.returncode:
-        raise RuntimeError(f'{path}: {run.stdout[-600:]}')
-    row = dict(width=width, opt=opt, suite=suite, name=name, plan=run.stdout.splitlines()[-1])
-    subprocess.run([TOOLS / 'llvm-objcopy', '-O', 'binary', path / 'control.elf',
-                    path / 'control.bin'], check=True)
-    row['control_size'] = (path / 'control.bin').stat().st_size
-    for variant in ('base', 'result'):
+    link = ['-nostdlib', f'-Wl,--threads=1,--gc-sections,-T,{script}', fw / 'vectors.o',
+            fw / 'crt0.o', *args, *libs]
+    row = dict(width=width, opt=opt, suite=suite, name=name)
+    variants = {'base': [TOOLS / 'clang', '--target=riscc-none-elf', '-fuse-ld=lld', *link]}
+    if experimental:
+        variants['result'] = [sys.executable, 'tools/riscc_jalz.py', '--llvm-bin', TOOLS]
+    for variant, command in variants.items():
         elf = path / (variant + '.elf')
+        command.extend(['-o', elf])
+        if variant == 'result':
+            command.extend(['--', *link])
+        run = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=180)
+        (path / (variant + '.log')).write_text(run.stdout)
+        if run.returncode:
+            raise RuntimeError(f'{path}: {run.stdout[-600:]}')
+        if variant == 'result':
+            row['plan'] = run.stdout.splitlines()[-1]
         image = path / variant / (name + '.bin')
         image.parent.mkdir(exist_ok=True)
         subprocess.run([TOOLS / 'llvm-objcopy', '-O', 'binary', elf, image], check=True)
         listing = subprocess.check_output([TOOLS / 'llvm-objdump', '-d', elf], text=True)
         (path / (variant + '.s')).write_text(listing)
-        symbols = subprocess.check_output([TOOLS / 'llvm-nm', elf], text=True)
-        targets = {int(addr, 16): name for addr, name in re.findall(
-            r'^(\w+) \w __riscc_jalz_((?:push|pop)3)$', symbols, re.MULTILINE)}
+        symbols = subprocess.check_output([TOOLS / 'llvm-nm', '-S', elf], text=True)
+        helpers = [(addr, symbol) for addr, size, symbol in re.findall(
+            r'^([0-9a-f]+) ([0-9a-f]+) [tTwW] (__riscc_frame_(?:push|pop)|'
+            r'OUTLINED_FUNCTION_\S+)$', symbols, re.M)
+            if int(size, 16) or not symbol.startswith('__riscc_frame_')]
         # llvm-objdump also decodes RC32 pool halfwords as instructions.
         pool, calls = set(), []
         for addr, op in re.findall(r'^\s*([0-9a-f]+): (?:[0-9a-f]{2} +)+\t([^\n]+)', listing, re.M):
@@ -195,7 +200,8 @@ def measure(root, case, agilex=False):
                 calls.append((pc, int(op.split()[1])))
         calls = [target for pc, target in calls if pc not in pool]
         row[variant] = dict(size=image.stat().st_size, jalz=len(calls),
-                            ladders={name: calls.count(addr) for addr, name in targets.items()})
+                            helpers={f'{symbol}@{addr}': calls.count(int(addr, 16))
+                                     for addr, symbol in helpers})
         for memory in (AGILEX_CORES if agilex else ('sram', 'cache')):
             row[variant][memory] = simulate(image, width, suite, name, memory, agilex)
     (path / 'result.json').write_text(json.dumps(row, indent=2) + '\n')
@@ -207,6 +213,8 @@ def main():
     parser.add_argument('--root', type=Path, default=Path('build/jalz-bench'))
     parser.add_argument('--jobs', type=int, default=6)
     parser.add_argument('--opts', nargs='+', choices=['Os', 'Oz', 'O2'], default=['Os', 'O2'])
+    parser.add_argument('--experimental', action='store_true',
+                        help='also run the experimental JALZ driver against the same native build')
     parser.add_argument('--runtime-lto', action='store_true',
                         help='include C runtime bitcode in size trials without changing application LTO')
     parser.add_argument('--agilex-base', action='store_true',
@@ -237,7 +245,8 @@ def main():
         for *_, compiler_args in cases:
             compiler_args.extend(['-mllvm', '-riscc-fast-dsp-shifts'])
     with ThreadPoolExecutor(args.jobs) as pool:
-        rows = list(pool.map(lambda case: measure(args.root, case, args.agilex_base), cases))
+        rows = list(pool.map(lambda case: measure(args.root, case, args.agilex_base,
+                                                 args.experimental), cases))
     (args.root / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
     groups = {}
     for row in rows:
@@ -246,12 +255,13 @@ def main():
         groups.setdefault((row['width'], row['opt'], row['suite']), []).append(row)
     for key, group in groups.items():
         print(*key, len(group), 'images')
-        ratio = statistics.geometric_mean(r['result']['size'] / r['control_size'] for r in group)
-        print(f'  size vs non-placement control: {ratio-1:+.2%}')
         cores = AGILEX_CORES if args.agilex_base else ('sram', 'cache')
         for metric in ('size', *cores):
-            before, after = [statistics.geometric_mean(r[v][metric] for r in group)
-                             for v in ('base', 'result')]
+            before = statistics.geometric_mean(r['base'][metric] for r in group)
+            if not args.experimental:
+                print(f'  {metric}: {before:.1f}')
+                continue
+            after = statistics.geometric_mean(r['result'][metric] for r in group)
             print(f'  {metric}: {before:.1f} -> {after:.1f} ({after/before-1:+.2%})')
             for row in group:
                 ratio = row['result'][metric] / row['base'][metric]

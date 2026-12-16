@@ -2,7 +2,7 @@
  * Pack a mainline-profile binary32 result.
  *
  * Inputs:
- *   r2:r1 = normalized significand with guard/round/sticky in bits 2:0
+ *   r2:r1 = significand with GRS in bits 2:0; normalized unless exponent = 1
  *   r3    = sign (0 or 0x8000)
  *   r4    = signed biased exponent
  * Result:
@@ -19,81 +19,50 @@
         .hidden __riscc_pack_sf
         .type __riscc_pack_sf,@function
 __riscc_pack_sf:
-        /* Exponents at zero or below become gradual underflow. */
-        MOV     r0, r4
-        BLTZ    .Lunderflow
-        BNEZ    .Lround
-.Lunderflow:
-        LDI     r5, 1
-        SUB     r5, r5, r4             /* shift = 1 - exponent */
-        CMPI    r5, 32
-        BLTZ    .Lunderflow_loop_test
-        OR      r0, r1, r2
-        LDI     r1, 0
-        LDI     r2, 0
-        BEQZ    .Lunderflow_shifted
-        LDI     r1, 1
-        JMP8    .Lunderflow_shifted
-
+        /* Add the hidden bit into exponent - 1. Subnormals use a zero
+         * base exponent; rounding into the next binade works either way. */
+        CMPI    r4, 1
+        BGEZ    .Lrange
+        CMPI    r4, -23              /* shift > 24: below half a subnormal ulp */
+        BLTZ    .Lzero
+        CMPI    r4, 1
 .Lunderflow_loop:
-        MOV     r6, r1
-        ANDI    r6, 1
+        MOV     r4, r1
+        ANDI    r4, 1
         FSR1    r1, r2
         SRLI    r2, r2, 1
-        OR      r1, r1, r6
-        ADDI    r5, -1
-.Lunderflow_loop_test:
-        MOV     r0, r5
+        OR      r1, r1, r4
+        ADDI    r0, 1
         BNEZ    .Lunderflow_loop
-.Lunderflow_shifted:
-        LDI     r4, 1
-
-.Lround:
-        /*
-         * Increment by one retained ulp when GRS > 100, or for the
-         * exactly-halfway case when the retained significand is odd.
-         */
-        MOV     r0, r1
-        ANDI    r0, 7
-        CMPI    r0, 4
-        BLTZ    .Lrounded
-        BNEZ    .Lround_up
-        MOV     r0, r1
-        ANDI    r0, 8
-        BEQZ    .Lrounded
-.Lround_up:
-        MOV     r5, r1
-        ADDI    r1, 8
-        SLTU    r0, r1, r5
-        ADD     r2, r2, r0
-
-.Lrounded:
-        /* 1.111... rounded to 10.000... advances the exponent. */
-        LUI     r5, 8
-        AND     r0, r2, r5
-        BEQZ    .Lrange
+        LDI     r4, 0
+        JMP8    .Lfinite
+.Lzero:
         LDI     r1, 0
-        LUI     r2, 4
-        ADDI    r4, 1
+        MOV     r2, r3
+        JMP8    .Lreturn
 
 .Lrange:
-        LDI     r5, 255
-        SLTU    r0, r4, r5
-        BNEZ    .Lsubnormal_test
+        MOV     r4, r0
+        LDI     r0, 254
+        SLTU    r0, r4, r0
+        BNEZ    .Lfinite
         LDI     r1, 0
         LDI16   r2, 0x7f80
         OR      r2, r2, r3
         JMP8    .Lreturn
 
-.Lsubnormal_test:
-        CMPI    r4, 1
-        BNEZ    .Lpack
-        LUI     r5, 4
-        AND     r0, r2, r5
-        BNEZ    .Lpack
-        LDI     r4, 0
+.Lfinite:
+        /* Add half an ulp before truncation, except at an even tie (low nibble 4). */
+        MOV     r0, r1
+        ANDI    r0, 15
+        CMPI    r0, 4
+        BEQZ    .Lrounded
+        MOV     r5, r1
+        ADDI    r1, 4
+        SLTU    r0, r1, r5
+        ADD     r2, r2, r0
 
-.Lpack:
+.Lrounded:
         /* Low result word: (extended >> 3). */
 #ifndef __RISCC_FULL__
         .rept 3
@@ -108,7 +77,7 @@ __riscc_pack_sf:
         SRLI    r2, r2, 3
 #endif
 
-        /* High result word: sign | exponent<<7 | fraction[22:16]. */
+        /* High result word: include the hidden bit and any rounding carry. */
 #ifndef __RISCC_FULL__
         .rept 7
         ADD     r4, r4, r4
@@ -116,8 +85,7 @@ __riscc_pack_sf:
 #else
         SLLI    r4, r4, 7
 #endif
-        ANDI    r2, 0x7f
-        OR      r2, r2, r4
+        ADD     r2, r2, r4
         OR      r2, r2, r3
 
 .Lreturn:

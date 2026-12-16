@@ -62,6 +62,10 @@ static volatile struct feature_float_case float_multiply_cases[] =
     {0x3fabcdeful, 0xbf987654ul, 0xbfcca35eul},
     {0x00812345ul, 0x3f812345ul, 0x00824921ul},
     {0x00800000ul, 0x3f000000ul, 0x00400000ul},
+    {0x00fffffeul, 0x3f000000ul, 0x007ffffful},
+    {0x00fffffful, 0x3f000000ul, 0x00800000ul},
+    {0x80000001ul, 0x3f000000ul, 0x80000000ul},
+    {0x00000001ul, 0x3f000001ul, 0x00000001ul},
     {0x00000001ul, 0x40000000ul, 0x00000002ul},
     {0x00000001ul, 0x3f000000ul, 0x00000000ul},
     {0x00000003ul, 0x3f000000ul, 0x00000002ul},
@@ -80,6 +84,8 @@ static volatile struct feature_float_case float_divide_cases[] =
     {0x3fabcdeful, 0xbf987654ul, 0xbf903d22ul},
     {0x3f800000ul, 0x40400000ul, 0x3eaaaaabul},
     {0x00800000ul, 0x40000000ul, 0x00400000ul},
+    {0x80fffffful, 0x40000000ul, 0x80800000ul},
+    {0x00000001ul, 0x40400000ul, 0x00000000ul},
     {0x00000001ul, 0x40000000ul, 0x00000000ul},
     {0x00000003ul, 0x40000000ul, 0x00000002ul},
     {0x7f7ffffful, 0x3f000000ul, 0x7f800000ul},
@@ -109,6 +115,14 @@ static float float_from_bits(u32 bits)
 
 static u16 test_float_edge_cases(void)
 {
+    static volatile s32 signed_inputs[] =
+        {-16777217l, -16777219l, -2147483647l - 1};
+    static volatile u32 unsigned_inputs[] =
+        {0, 0x80000080ul, 0x80000180ul, 0xfffffffful};
+    static volatile float float_inputs[] =
+        {-65536.75f, 65536.75f, -2147483648.0f, 4294967040.0f};
+    static volatile float zeros[] = {0.0f, -0.0f};
+    static volatile u32 nan_bits[] = {0x7fc00001ul, 0xffc00001ul};
     u16 index;
 #ifdef __RISCC_NANO__
     /*
@@ -152,6 +166,37 @@ static u16 test_float_edge_cases(void)
 
         if (float_bits(left / right) != float_divide_cases[index].expected)
             return 3;
+    }
+
+    /* Halfway magnitudes with even and odd retained significands. */
+    if (float_bits((float)signed_inputs[0]) != 0xcb800000ul ||
+        float_bits((float)signed_inputs[1]) != 0xcb800002ul ||
+        float_bits((float)signed_inputs[2]) != 0xcf000000ul)
+        return 4;
+    if (float_bits((float)unsigned_inputs[0]) != 0 ||
+        float_bits((float)unsigned_inputs[1]) != 0x4f000000ul ||
+        float_bits((float)unsigned_inputs[2]) != 0x4f000002ul ||
+        float_bits((float)unsigned_inputs[3]) != 0x4f800000ul)
+        return 5;
+    if ((s32)float_inputs[0] != -65536l || (u32)float_inputs[1] != 65536ul ||
+        (s32)float_inputs[2] != -2147483647l - 1 ||
+        (u32)float_inputs[3] != 0xffffff00ul)
+        return 6;
+
+    for (index = 0; index != 2; ++index)
+    {
+        float zero = zeros[index];
+        float other = zeros[1 - index];
+        float nan = float_from_bits(nan_bits[index]);
+        float finite = float_left;
+
+        if ((s32)zero || (u32)zero || zero != other || zero < other ||
+            zero > other || !(zero <= other) || !(zero >= other))
+            return 7;
+        if (nan == finite || !(nan != finite) || nan < finite ||
+            nan <= finite || nan > finite || nan >= finite ||
+            finite < nan || finite <= nan || finite > nan || finite >= nan)
+            return 8;
     }
     return 0;
 }

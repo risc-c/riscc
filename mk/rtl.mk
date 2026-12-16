@@ -484,7 +484,7 @@ build/test/$(call fast_family,$(3))/$(1)/$(2)/tb: $(TB_SRC) rtl/riscc_fast.v rtl
 	@mkdir -p $$(@D)
 	+$$(VERILATOR) -cc --exe --build $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module riscc_fast -GXLEN=$(3) --prefix Vriscc -Mdir $$(@D) \
-	  $$(FAST_MEMORY_DEFINES_$(1)) $$(FAST_DEFINES_$(2)) \
+	  $$(FAST_MEMORY_DEFINES_$(1)) $(if $(filter ecp5-block,$(1)),-DRISCC_ECP5,) $$(FAST_DEFINES_$(2)) \
 	  -CFLAGS "$$(TB_CXXFLAGS) -DRISCC_TB_MEM_PIPELINED $(if $(filter 32,$(3)),-DRISCC_TB_RC32)" -o tb \
 	  $$(abspath rtl/riscc_fast.v rtl/riscc_pipeline_shared.v) $$(abspath $(TB_SRC))
 

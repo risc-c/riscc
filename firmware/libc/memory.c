@@ -26,9 +26,8 @@ int memcmp(const void *left, const void *right, size_t count)
     const unsigned char *a = (const unsigned char *)left;
     const unsigned char *b = (const unsigned char *)right;
 
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
-    if ((((uintptr_t)a ^ (uintptr_t)b) & RISCC_WORD_ALIGN_MASK) ==
-        (uintptr_t)0)
+#ifdef RISCC_WORD_SIZE
+    if (RISCC_WORD_ALIGNED((uintptr_t)a ^ (uintptr_t)b))
     {
         while (count && !RISCC_WORD_ALIGNED(a))
         {
@@ -38,8 +37,10 @@ int memcmp(const void *left, const void *right, size_t count)
             ++b;
             --count;
         }
-        const riscc_word_t *aw = (const riscc_word_t *)a;
-        const riscc_word_t *bw = (const riscc_word_t *)b;
+        /* A short prefix can exhaust count before alignment. Convert the
+         * address via uintptr_t and only access words for a full remainder. */
+        const riscc_word_t *aw = (const riscc_word_t *)(uintptr_t)a;
+        const riscc_word_t *bw = (const riscc_word_t *)(uintptr_t)b;
         while (count >= RISCC_WORD_SIZE)
         {
             const riscc_word_t left_word = *aw;
@@ -69,25 +70,25 @@ int memcmp(const void *left, const void *right, size_t count)
     return 0;
 }
 
-void *memcpy(void *restrict destination, const void *restrict source,
-    size_t count)
+static inline void *copy_forward(void *destination, const void *source,
+    size_t count, int unroll)
 {
-    unsigned char *out = (unsigned char *)destination;
-    const unsigned char *in = (const unsigned char *)source;
+    unsigned char *out = destination;
+    const unsigned char *in = source;
+    (void)unroll;
 
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
-    if ((((uintptr_t)out ^ (uintptr_t)in) & RISCC_WORD_ALIGN_MASK) ==
-        (uintptr_t)0)
+#ifdef RISCC_WORD_SIZE
+    if (RISCC_WORD_ALIGNED((uintptr_t)out ^ (uintptr_t)in))
     {
         while (count && !RISCC_WORD_ALIGNED(out))
         {
             *out++ = *in++;
             --count;
         }
-        riscc_word_t *out_words = (riscc_word_t *)out;
-        const riscc_word_t *in_words = (const riscc_word_t *)in;
+        riscc_word_t *out_words = (riscc_word_t *)(uintptr_t)out;
+        const riscc_word_t *in_words = (const riscc_word_t *)(uintptr_t)in;
 #if defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
-        while (count >= 2 * RISCC_WORD_SIZE)
+        while (unroll && count >= 2 * RISCC_WORD_SIZE)
         {
             *out_words++ = *in_words++;
             *out_words++ = *in_words++;
@@ -109,62 +110,59 @@ void *memcpy(void *restrict destination, const void *restrict source,
     return destination;
 }
 
+static void *move_forward(void *destination, const void *source, size_t count)
+{
+    return copy_forward(destination, source, count, 0);
+}
+
+#if defined(__OPTIMIZE_SIZE__) && defined(RISCC_WORD_SIZE)
+/* Give memcpy the same entry point without imposing restrict on memmove. */
+void *memcpy(void *restrict, const void *restrict, size_t)
+    __attribute__((alias("move_forward")));
+#else
+void *memcpy(void *restrict destination, const void *restrict source,
+    size_t count)
+{
+    return copy_forward(destination, source, count, 1);
+}
+#endif
+
 void *memmove(void *destination, const void *source, size_t count)
 {
-    unsigned char *out = (unsigned char *)destination;
-    const unsigned char *in = (const unsigned char *)source;
+    unsigned char *out = destination;
+    const unsigned char *in = source;
+
     if ((uintptr_t)out < (uintptr_t)in)
-    {
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
-        if ((((uintptr_t)out ^ (uintptr_t)in) & RISCC_WORD_ALIGN_MASK) ==
-            (uintptr_t)0)
-        {
-            while (count && !RISCC_WORD_ALIGNED(out))
-            {
-                *out++ = *in++;
-                --count;
-            }
-            riscc_word_t *out_words = (riscc_word_t *)out;
-            const riscc_word_t *in_words = (const riscc_word_t *)in;
-            while (count >= RISCC_WORD_SIZE)
-            {
-                *out_words++ = *in_words++;
-                count -= RISCC_WORD_SIZE;
-            }
-            out = (unsigned char *)out_words;
-            in = (const unsigned char *)in_words;
-        }
+#if defined(__OPTIMIZE_SIZE__) && defined(RISCC_WORD_SIZE) && defined(__clang__)
+        [[clang::musttail]]
 #endif
-        while (count--)
-            *out++ = *in++;
-    }
-    else if (out != in)
+        return move_forward(out, in, count);
+    if (out == in)
+        return destination;
+
+    out += count;
+    in += count;
+#ifdef RISCC_WORD_SIZE
+    if (RISCC_WORD_ALIGNED((uintptr_t)out ^ (uintptr_t)in))
     {
-        out += count;
-        in += count;
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
-        if ((((uintptr_t)out ^ (uintptr_t)in) & RISCC_WORD_ALIGN_MASK) ==
-            (uintptr_t)0)
+        while (count && !RISCC_WORD_ALIGNED(out))
         {
-            while (count && !RISCC_WORD_ALIGNED(out))
-            {
-                *--out = *--in;
-                --count;
-            }
-            riscc_word_t *out_words = (riscc_word_t *)out;
-            const riscc_word_t *in_words = (const riscc_word_t *)in;
-            while (count >= RISCC_WORD_SIZE)
-            {
-                *--out_words = *--in_words;
-                count -= RISCC_WORD_SIZE;
-            }
-            out = (unsigned char *)out_words;
-            in = (const unsigned char *)in_words;
-        }
-#endif
-        while (count--)
             *--out = *--in;
+            --count;
+        }
+        riscc_word_t *out_words = (riscc_word_t *)(uintptr_t)out;
+        const riscc_word_t *in_words = (const riscc_word_t *)(uintptr_t)in;
+        while (count >= RISCC_WORD_SIZE)
+        {
+            *--out_words = *--in_words;
+            count -= RISCC_WORD_SIZE;
+        }
+        out = (unsigned char *)out_words;
+        in = (const unsigned char *)in_words;
     }
+#endif
+    while (count--)
+        *--out = *--in;
     return destination;
 }
 
@@ -172,7 +170,7 @@ void *memset(void *destination, int value, size_t count)
 {
     unsigned char *out = (unsigned char *)destination;
 
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
+#ifdef RISCC_WORD_SIZE
     while (count && !RISCC_WORD_ALIGNED(out))
     {
         *out++ = (unsigned char)value;

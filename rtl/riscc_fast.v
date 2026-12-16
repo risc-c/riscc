@@ -234,8 +234,13 @@ module riscc_fast #(
     wire run_x = in_run & x_valid_q;
     // IRQ enters before a RUN instruction starts, never between data beats.
     // Waiting for an ACK also holds the architectural instruction boundary.
+`ifdef RISCC_ECP5
+    // Qualify the request at issue to shorten the LUT4 address and RF paths.
+    wire take_irq = interrupt_request_q;
+`else
     reg irq_window_q;
     wire take_irq = irq_window_q && interrupt_request_q && interrupt_enable_q;
+`endif
     wire normal_x = run_x & ~take_irq;
 
     // Branch/LDPC encode the sign in bit 0, native word offsets in bit 1.
@@ -448,6 +453,10 @@ module riscc_fast #(
     // Keep a stalled redirect's target and link operands in Execute.
     assign x_finish = x_complete && (!redirect || !mem_stall);
 
+`ifdef RISCC_ECP5
+    // Include a retiring CLI/STI in the decision for its successor.
+    wire issue_ie = run_x && x_ie_write ? x_ddd[2] : interrupt_enable_q;
+`else
     // Register the pre-execution boundary off the IRQ-to-adder path. Only a
     // stalled redirect or first data command can retain an open window;
     // a stalled second beat must not reopen it.
@@ -456,6 +465,7 @@ module riscc_fast #(
         else if (core_advance)
             irq_window_q <= d_issue || (irq_window_q && mem_stall &&
                                         (redirect || x_memory));
+`endif
 
     wire x_slot_available = !x_valid_q || run_slot_ready || shift_finish || mul_commit;
     // Each issuing instruction must accept its successor's fetch, keeping
@@ -589,7 +599,12 @@ module riscc_fast #(
             f_pc_q <= RESET_PC[XLEN-2:0] - 1'b1;
             interrupt_request_q <= 0;
         end else if (core_advance) begin
+`ifdef RISCC_ECP5
+            // Hold a stalled IRQ redirect even if the source withdraws it.
+            if (!mem_stall) interrupt_request_q <= d_issue && irq && issue_ie;
+`else
             if (!mem_stb || !mem_stall) interrupt_request_q <= irq;
+`endif
             bus_pending_q <= command_accept && (bus_pending_q || !mem_ack);
             if (fetch_accept) f_pc_q <= mem_addr;
         end

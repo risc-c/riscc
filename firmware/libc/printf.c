@@ -187,14 +187,9 @@ emit:
     }
 }
 
-struct file_sink
-{
-    FILE *stream;
-};
-
 static void file_put(void *context, int character)
 {
-    fputc(character, ((struct file_sink *)context)->stream);
+    fputc(character, context);
 }
 
 struct string_sink
@@ -208,8 +203,8 @@ static void string_put(void *context, int character)
     *sink->next++ = (char)character;
 }
 
-/* Reserve the terminator once for the compact callback. At speed levels,
- * keep size invariant so inlining can skip stores for count-only calls. */
+/* Reserve the terminator once. At speed levels, keep the limit invariant
+ * so inlining can skip stores for count-only calls. */
 struct bounded_sink
 {
 #if defined(__OPTIMIZE_SIZE__)
@@ -217,7 +212,7 @@ struct bounded_sink
     size_t remaining;
 #else
     char *string;
-    size_t size;
+    size_t limit;
     size_t stored;
 #endif
 };
@@ -232,15 +227,14 @@ static void bounded_put(void *context, int character)
         --sink->remaining;
     }
 #else
-    if (sink->size && sink->stored + 1u < sink->size)
+    if (sink->stored < sink->limit)
         sink->string[sink->stored++] = (char)character;
 #endif
 }
 
 int vfprintf(FILE *stream, const char *format, va_list arguments)
 {
-    struct file_sink sink = {stream};
-    return vformat(file_put, &sink, format, arguments);
+    return vformat(file_put, stream, format, arguments);
 }
 
 int fprintf(FILE *stream, const char *format, ...)
@@ -295,7 +289,7 @@ int vsnprintf(char *string, size_t size, const char *format,
     if (size)
         *sink.next = '\0';
 #else
-    struct bounded_sink sink = {string, size, 0};
+    struct bounded_sink sink = {string, size ? size - 1 : 0, 0};
     int result = vformat(bounded_put, &sink, format, arguments);
     if (size)
         string[sink.stored] = '\0';

@@ -61,6 +61,8 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
         defines.append("-DRISCC_FAST_SOFT_MUL")
     if block_rf:
         defines.append("-DRISCC_FAST_BLOCK_RF")
+    else:
+        defines.append("-DRISCC_ECP5")
     compile_command = [
         verilator, "--binary", "--timing", "-Wno-fatal",
         "-Wno-WIDTH", "-Wno-INITIALDLY",

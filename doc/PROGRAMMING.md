@@ -406,6 +406,12 @@ recovery.
 
 The linker includes only the sections your program uses. See
 [optimization settings](#optimization-settings) to select a library build.
+At `-Os` and `-Oz`, signed and unsigned 32-bit conversions to and from
+binary32 share their magnitude calculations. Ordered binary32 comparisons
+share one implementation; reversing the operands and negating the result
+selects the opposite NaN convention. Sys and Full also share the forward
+copy loop between `memcpy` and `memmove`. This does not make overlapping
+`memcpy` calls valid. Speed builds keep separate paths for these operations.
 Board demos use a separate compact runtime.
 
 ### C library headers
@@ -534,13 +540,13 @@ instead.
 
 ### Replacing executable code
 
-Make replacement instructions visible to instruction fetch using the platform's
-memory-ordering rules, then execute `IFLUSH` from unmodified code before jumping
-to them. `IFLUSH` invalidates the local instruction cache and BTB; it is not a
-store barrier and need not discard instructions already prefetched. It preserves
-registers, flags, and interrupt enable. Keep affected code unreachable, including
-from interrupt handlers, until this sequence completes. Initial loading after
-reset needs no maintenance if no stale instruction state exists.
+Keep the code being replaced unreachable, including from interrupt handlers.
+Make the writes visible to instruction fetch using the platform's memory-ordering
+rules, then execute `IFLUSH` from unmodified code. `IFLUSH` is not a store barrier.
+It invalidates the local instruction cache, BTB, prefetched instructions and
+folded branches without changing registers or interrupt enable. The core
+fetches the next instruction afresh. Initial loading after reset needs no
+maintenance if no stale instruction state exists.
 
 ```asm
         ; Store the replacement instructions.
@@ -709,10 +715,25 @@ With `-ffunction-sections`, LLD can also prioritize functions with many
 static call sites in the input group immediately following
 `HIDDEN(__riscc_jalz_candidates = .);` in the supplied scripts. Only a
 function with an ELF size covering its entire section can move. This keeps
-fall-through fragments such as shift staircases together. Custom scripts without that boundary keep their
-section order. RC32 shortens pairs of calls between aligned literal words;
-a lone call retains its ordinary encoding. Debug or unwind address metadata
-disables shortening. `--no-relax` disables linker selection, not explicit calls.
+fall-through fragments such as shift staircases together. Custom scripts
+without that boundary keep their section order. RC32 shortens pairs of calls
+between aligned literal words; a lone call retains its ordinary encoding.
+LLD needs at least two pairs to one target to reorder the page. Other targets
+with one pair can fill spare space in input order to preserve literal sharing.
+Calls to different targets can still pair once both entries are in range.
+Debug or unwind address metadata disables shortening. `--no-relax` disables linker selection, not explicit calls.
+
+At `-Os` or `-Oz` on RC16 and RC32 mainline, LLVM also marks functions
+that already stack R4–R6 and their return address. LLD counts live sites
+across objects. Three prologues can pay for a 10-byte helper, and two
+returns can pay for a 12-byte helper. The prologue copies S3 or S7 to R0
+before JALZ overwrites S7. The helper allocates four slots and saves R5,
+R4 and R0; the caller stores R6. The return helper restores all four slots
+and jumps through R0. Each replacement removes a multiple of four bytes,
+keeping RC32 literal pools aligned. A full zero page or `--no-relax` leaves
+the inline code intact. No additional stack slots or rebuild are needed.
+Custom scripts should collect `*(.text.zentry.*)` between explicit entries
+and `__riscc_jalz_candidates`.
 
 To request placement explicitly, put a private function in `.text.jalz.*`:
 
@@ -737,9 +758,21 @@ checks linked calls on the ISS and RTL, with and without LTO on every profile.
 
 ### Automatic JALZ placement (experimental)
 
-Beyond native direct-call relaxation, `tools/riscc_jalz.py` runs a survey
-link, then rebuilds with a single zero-page budget for the image. Pass the output ELF before `--` and normal
-Clang source and link arguments after it. For example, from the project root:
+Ordinary builds already share stacked frames. `tools/riscc_jalz.py` compares
+that baseline with two optional size experiments, separately and together:
+
+- **Restacking** lets LLVM move cached saves to the stack. The same LLD
+  relaxation selects helpers in all builds. This trial can increase stack
+  use and memory traffic even when the image shrinks. Use `--no-restack`
+  to keep the normal register-save policy.
+- **Outlining** lets LLVM share repeated straight-line code when S7 is free.
+  An S3-linked leaf needs no extra frame for the call. In loops the minimum
+  length is 16 instructions at `-Os` or eight at `-Oz`. Use `--no-regions`
+  to skip this trial.
+
+The driver keeps the smallest flat binary, preferring the original on ties.
+It skips overflowing trials, not explicit range errors in the original link.
+It does not measure cycles. Pass normal Clang arguments after `--`:
 
 ```sh
 python3 tools/riscc_jalz.py -o build/compact.elf -- \
@@ -748,47 +781,16 @@ python3 tools/riscc_jalz.py -o build/compact.elf -- \
   firmware/vectors.S firmware/rc32/crt0.S test/compiler/jalz_auto.c
 ```
 
-The experimental driver uses the unstripped survey ELF to price
-three alternatives. Pass sources together, or use LTO for cross-file
-optimization. Precompiled native objects occupy space but are not rewritten.
-
-1. **Direct calls.** Count calls to uniquely named live private functions.
-   Place the set that shortens the most calls, allowing the last body to
-   extend past byte 511. Only the entry must be reachable. Public S3 calls
-   and indirect calls keep their ABI. Custom linker scripts must define
-   `__riscc_jalz_start` after explicit `.text.jalz*` entries, then collect
-   `.text.zentry.*` before `.text.zlast`.
-2. **Full frames.** On mainline, functions saving R4–R6 can share one pair
-   of helpers across objects. The prologue copies S3 or S7 to R0; the push
-   helper stacks those four words. The pop helper restores the registers
-   and returns through the saved address. This can move register saves onto
-   the stack. Use `--no-restack` for limited stacks. At `-Os`, loop callees
-   must have enough estimated work to amortize the extra transfers.
-3. **Repeated regions.** LLVM's Machine Outliner can share straight-line
-   code when S7 is free. In loops it requires at least 16 instructions at
-   `-Os` or eight at `-Oz`. Use `--no-regions` to skip this trial.
-
-The driver compares direct placement with and without frames and regions.
-If a combined plan overflows, it can retry the helpers without moving the
-callees. Only a strictly smaller flat binary wins. Explicit range errors
-remain errors. `--save-baseline FILE` keeps the original survey ELF;
-`--save-control FILE` keeps the best link without experimental placement.
-Both links include normal LLD relaxation. At `-Oz`, if the image
-contains a software unsigned divider, the driver also tries reciprocal
-multiplication before placement. This can remove the divider entirely, but
-can cost bytes if another caller still needs it.
-
-The driver optimizes bytes, **not measured cycles**. Moving code can change
-cache conflicts even without adding instructions. Check the target workload
-on Cached before enabling it in a speed-sensitive build.
-
 To compare all suites after `make -j16 llvm-riscc`, run
 `python3 -B tools/bench_jalz.py --jobs 8` from the repository root. Use
 `--opts Os Oz` for both size modes instead of the default `Os O2`. This
-builds the runtimes and RTL fixtures, compares ordinary and automatic images
-on direct SRAM and caches, and records sizes, call counts and cycles in
-`build/jalz-bench/results.json`. The matrix covers RC16 and RC32 Dhrystone
-and eight local kernels, plus RC32 CoreMark and all 19 Embench workloads.
+builds the runtimes and RTL fixtures and measures ordinary Clang/LLD links
+on direct SRAM and caches. `build/jalz-bench/results.json` records size,
+compact call counts, helper symbols and cycles under `base`. Add `--experimental`
+to measure a second image under `result`. `plan` reports requested options;
+check `helpers` for surviving calls and `result.log` for rejected trials.
+The matrix covers RC16 and RC32 Dhrystone and eight local kernels, plus
+RC32 CoreMark and all 19 Embench workloads.
 For a matched Agilex 3 base-ISA comparison, use `--agilex-base`. This runs
 Dhrystone and the eight local kernels at both widths on Fast DSP, Fast fabric
 multiply and Cached with SRAM or caches. All four run the same Full binary
@@ -801,7 +803,7 @@ bitcode in a separate `runtime-lto/` build tree. Assembly objects remain
 native. Application compilation boundaries stay unchanged: whole-program
 LTO across the Embench harness can eliminate timed work. Compare against
 the matching runtime control as well as native archives, since LTO changes
-which library code is linked even without automatic placement.
+which library code is linked even without experimental helpers.
 CoreMark uses application LTO for size and tuned `-O3` for speed; the
 100-iteration runs check CRCs and timing, not official throughput scores.
 

@@ -6,8 +6,8 @@
 #define RISCC_COMPACT_SHIFT_INCLUDED
 
         .macro RISCC_PAIR_SHIFT step, funnel=0
-        SRLI    r0, r2, 1
-        BEQZ    .Lpair_odd\@
+        CMPI    r2, 2
+        BLTZ    .Lpair_odd\@
 .Lpair_loop\@:
         .if \funnel
         \step   r1, r1
@@ -15,12 +15,12 @@
         .else
         \step   r1, r1, 2
         .endif
-        ADDI    r0, -1
-        BNEZ    .Lpair_loop\@
+        ADDI    r0, -2
+        BGEZ    .Lpair_loop\@
 .Lpair_odd\@:
-        MOV     r0, r2
-        ANDI    r0, 1
-        BEQZ    .Lpair_done\@
+        /* The exhausted count is -2 for even counts, -1 for odd. */
+        ADDI    r0, 1
+        BNEZ    .Lpair_done\@
         .if \funnel
         \step   r1, r1
         .else

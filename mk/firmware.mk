@@ -100,6 +100,10 @@ SOFT_FLOAT_MODULES := fp_mode \
 	fixdfsi fixdfdi fixunsdfsi fixunsdfdi \
 	floatsisf floatdisf floatunsisf floatundisf \
 	floatsidf floatdidf floatunsidf floatundidf
+ifneq ($(filter -Os -Oz,$(RISCC_LIB_OPT)),)
+SOFT_FLOAT_MODULES := $(filter-out comparesf2 fixsfsi fixunssfsi floatsisf floatunsisf,\
+	$(SOFT_FLOAT_MODULES)) compare float_to_int int_to_float
+endif
 SOFT_FLOAT_ASM_MODULES := addsf3 mulsf3 divsf3
 SOFT_FLOAT_OBJS := $(addprefix \
 	$(RISCC_FIRMWARE_BUILD)/builtins/softfloat/, \
@@ -225,11 +229,17 @@ $(SOFT_FLOAT_PACK_OBJ): \
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
 
+SOFT_FLOAT_HEADERS := $(wildcard $(COMPILER_RT_BUILTINS)/fp_*.h \
+	$(COMPILER_RT_BUILTINS)/fp_*.inc $(COMPILER_RT_BUILTINS)/int_*.h)
+
 $(RISCC_FIRMWARE_BUILD)/builtins/softfloat/%.o: \
-		$(COMPILER_RT_BUILTINS)/%.c \
-		$(wildcard $(COMPILER_RT_BUILTINS)/fp_*.h) \
-		$(wildcard $(COMPILER_RT_BUILTINS)/fp_*.inc) \
-		$(wildcard $(COMPILER_RT_BUILTINS)/int_*.h) $(RISCC_CLANG)
+		firmware/builtins/softfloat/%.c $(SOFT_FLOAT_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) \
+	  -I$(COMPILER_RT_BUILTINS) -c $< -o $@
+
+$(RISCC_FIRMWARE_BUILD)/builtins/softfloat/%.o: \
+		$(COMPILER_RT_BUILTINS)/%.c $(SOFT_FLOAT_HEADERS) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) \
 	  -I$(COMPILER_RT_BUILTINS) -c $< -o $@

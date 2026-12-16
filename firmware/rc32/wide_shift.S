@@ -1,4 +1,5 @@
-/* RC32 64-bit shifts. The low and high words remain in r1:r2. */
+/* RC32 64-bit shifts. The low and high words remain in r1:r2.
+ * Once r0 holds the count, r3 is free for cross-word bits. */
 
         .macro RC32_FUNCTION name
         .section .text.\name,"ax",@progbits
@@ -24,22 +25,19 @@
         BEQZ    .Lashldi_done
         ADDI    r0, -8
         BLTZ    .Lashldi_short
-        JMP8    .Lashldi_save
+        JMP8    .Lashldi_byte
 .Lashldi_subword:
         ADDI    r0, 24
-.Lashldi_save:
-        MTS     s2, r4
 .Lashldi_byte:
-        SRLI    r4, r1, 8
-        SRLI    r4, r4, 8
-        SRLI    r4, r4, 8
+        SRLI    r3, r1, 8
+        SRLI    r3, r3, 8
+        SRLI    r3, r3, 8
         SLLI    r2, r2, 8
-        OR      r2, r2, r4
+        OR      r2, r2, r3
         SLLI    r1, r1, 8
         ADDI    r0, -8
         BGEZ    .Lashldi_byte
         ADDI    r0, 8
-        MFS     r4, s2
         BEQZ    .Lashldi_done
         JMP8    .Lashldi_loop
 .Lashldi_short:
@@ -67,22 +65,19 @@
         BEQZ    .Llshrdi_done
         ADDI    r0, -8
         BLTZ    .Llshrdi_short
-        JMP8    .Llshrdi_save
+        JMP8    .Llshrdi_byte
 .Llshrdi_subword:
         ADDI    r0, 24
-.Llshrdi_save:
-        MTS     s2, r4
 .Llshrdi_byte:
-        SLLI    r4, r2, 8
-        SLLI    r4, r4, 8
-        SLLI    r4, r4, 8
+        SLLI    r3, r2, 8
+        SLLI    r3, r3, 8
+        SLLI    r3, r3, 8
         SRLI    r1, r1, 8
-        OR      r1, r1, r4
+        OR      r1, r1, r3
         SRLI    r2, r2, 8
         ADDI    r0, -8
         BGEZ    .Llshrdi_byte
         ADDI    r0, 8
-        MFS     r4, s2
         BEQZ    .Llshrdi_done
         JMP8    .Llshrdi_loop
 .Llshrdi_short:
@@ -112,22 +107,19 @@
         BEQZ    .Lashrdi_done
         ADDI    r0, -8
         BLTZ    .Lashrdi_short
-        JMP8    .Lashrdi_save
+        JMP8    .Lashrdi_byte
 .Lashrdi_subword:
         ADDI    r0, 24
-.Lashrdi_save:
-        MTS     s2, r4
 .Lashrdi_byte:
-        SLLI    r4, r2, 8
-        SLLI    r4, r4, 8
-        SLLI    r4, r4, 8
+        SLLI    r3, r2, 8
+        SLLI    r3, r3, 8
+        SLLI    r3, r3, 8
         SRLI    r1, r1, 8
-        OR      r1, r1, r4
+        OR      r1, r1, r3
         SRAI    r2, r2, 8
         ADDI    r0, -8
         BGEZ    .Lashrdi_byte
         ADDI    r0, 8
-        MFS     r4, s2
         BEQZ    .Lashrdi_done
         JMP8    .Lashrdi_loop
 .Lashrdi_short:

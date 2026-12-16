@@ -1402,7 +1402,7 @@ def replay_command(args, config, seed, core=None):
 def trace_supported(family, core):
     if core in ("wide16", "wide32"):
         return (family, core) in (("rc16", "wide16"), ("rc32", "wide32"))
-    return (family == "nano" and core in ("nano", "nano-ecp5")) or (
+    return (family == "nano" and core in ("nano", "nano-ecp5", "nano-ecp5-ram")) or (
         family == "rc16" and core in (
             "rc16-1", "rc16-2", "rc16-4", "rc16-8", "rc16-16",
             "rc16-mulh", "rc16-muldiv") or
@@ -1770,7 +1770,7 @@ def build_tb(core, family, config, outdir):
                 "-GPROFILE=%d" % profile]
     elif family == "nano":
         d = os.path.join(outdir, "v_trace_" + core)
-        top = "riscc_nano_ecp5" if core == "nano-ecp5" else "riscc_nano"
+        top = "riscc_" + core.replace("-", "_")
         rtl = os.path.join(RTL, top + ".v")
         defs = []
     elif core.startswith(("cached-", "cached32-")):
@@ -1797,7 +1797,7 @@ def build_tb(core, family, config, outdir):
         d = os.path.join(outdir, "v_state_%s" % core)
         top = "riscc_fast"
         rtl = os.path.join(RTL, "riscc_fast.v")
-        defs = [] if "agilex" in core else ["-DRISCC_FAST_BLOCK_RF"]
+        defs = [] if "agilex" in core else ["-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"]
         defs.append("-GXLEN=%d" % (32 if core.startswith("fast32-") else 16))
         if core.endswith("soft"):
             defs.append("-DRISCC_FAST_SOFT_MUL")
@@ -1810,7 +1810,9 @@ def build_tb(core, family, config, outdir):
     trace_rtl = os.path.join(RTL, "test")
     rtl_dependencies = [rtl]
     rtl_sources = [rtl]
-    if core == "nano-ecp5":
+    if core == "nano-ecp5-ram":
+        defs.append("-DRISCC_TB_NANO_RAM")
+    if core in ("nano-ecp5", "nano-ecp5-ram"):
         cells = os.environ.get("ECP5_CELLS", "/usr/share/yosys/ecp5/cells_sim.v")
         defs += ["-DNO_INCLUDES", "-I" + os.path.dirname(cells)]
         rtl_sources.append(cells)
@@ -1853,7 +1855,8 @@ def build_tb(core, family, config, outdir):
         (" -DRISCC_TB_MEM_PIPELINED"
          if family == "fast" or core.startswith(("fast32-", "cached-", "cached32-")) else
          " -DRISCC_TB_MEM_HANDSHAKE" if family in ("rc16", "rc32") else "") +
-        (" -DRISCC_TB_MEM_OE_N" if family == "nano" else "") +
+        (" -DRISCC_TB_NANO_RAM -DRISCC_TB_MEM_HANDSHAKE" if core == "nano-ecp5-ram" else
+         " -DRISCC_TB_MEM_OE_N" if family == "nano" else "") +
         (" -DRISCC_TB_RC32" if family == "rc32" or core.startswith(("fast32-", "cached32-")) else "") +
         (" -DRISCC_TB_TRACE_DRAIN=0" if family == "rc16" or core == "wide32" else ""),
         "-o", "tb",

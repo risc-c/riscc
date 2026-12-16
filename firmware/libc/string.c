@@ -28,7 +28,7 @@ char *strchr(const char *string, int character)
 
 int strcmp(const char *left, const char *right)
 {
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
+#ifdef RISCC_WORD_SIZE
     if (RISCC_WORD_ALIGNED(left) && RISCC_WORD_ALIGNED(right))
     {
         const riscc_word_t *left_words = (const riscc_word_t *)left;
@@ -39,14 +39,27 @@ int strcmp(const char *left, const char *right)
 #endif
         for (;;)
         {
-            riscc_word_t a = *left_words++;
-            riscc_word_t b = *right_words++;
+            const riscc_word_t a = *left_words++;
+            const riscc_word_t b = *right_words++;
+#if defined(__OPTIMIZE_SIZE__)
+            // Resolve a differing word with the existing byte loop, which
+            // also stops at a shared NUL before any differing padding.
+            if (a != b)
+            {
+                left = (const char *)(left_words - 1);
+                right = (const char *)(right_words - 1);
+                break;
+            }
+            if (RISCC_WORD_HAS_ZERO(a))
+                return 0;
+#else
             // The NUL check covers the second load's latency. Without a
             // terminator, only the first differing byte needs comparison.
             if (RISCC_WORD_HAS_ZERO(a))
                 return a == b ? 0 : riscc_word_compare(a, b, 1);
             if (a != b)
                 return riscc_word_compare(a, b, 0);
+#endif
         }
     }
 #endif
@@ -69,7 +82,7 @@ char *strcpy(char *dest, const char *src)
 {
     char *result = dest;
 
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
+#if defined(RISCC_WORD_SIZE) && !defined(__OPTIMIZE_SIZE__)
     if ((((uintptr_t)dest ^ (uintptr_t)src) & RISCC_WORD_ALIGN_MASK) ==
         (uintptr_t)0)
     {
@@ -137,8 +150,9 @@ size_t strlen(const char *string)
 {
     const char *start = string;
 
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
-    while (!RISCC_WORD_ALIGNED(string))
+#ifdef RISCC_WORD_SIZE
+    size_t prefix = -(uintptr_t)string & RISCC_WORD_ALIGN_MASK;
+    while (prefix--)
     {
         if (!*string)
             return (size_t)(string - start);
@@ -146,15 +160,23 @@ size_t strlen(const char *string)
     }
     for (;;)
     {
-        const riscc_word_t value = *(const riscc_word_t *)string;
+        riscc_word_t value = *(const riscc_word_t *)string;
         if (RISCC_WORD_HAS_ZERO(value))
+        {
+            // RISC-C stores the first byte in the low end of the word.
+            while ((unsigned char)value)
+            {
+                ++string;
+                value >>= 8;
+            }
             break;
+        }
         string += RISCC_WORD_SIZE;
     }
-#endif
-
+#else
     while (*string)
         ++string;
+#endif
     return (size_t)(string - start);
 }
 
@@ -174,7 +196,7 @@ char *strncat(char *dest, const char *src, size_t count)
 
 int strncmp(const char *left, const char *right, size_t count)
 {
-#if !defined(__RISCC_NANO__) && !defined(__RISCC_MIN__)
+#if defined(RISCC_WORD_SIZE) && !defined(__OPTIMIZE_SIZE__)
     if (count >= RISCC_WORD_SIZE && RISCC_WORD_ALIGNED(left) &&
         RISCC_WORD_ALIGNED(right))
     {
@@ -269,7 +291,7 @@ char *strstr(const char *haystack, const char *needle)
     {
         const char *a = haystack;
         const char *b = needle;
-        while (*a && *b && *a == *b)
+        while (*b && *a == *b)
         {
             ++a;
             ++b;

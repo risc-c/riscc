@@ -35,9 +35,8 @@ __muldi3:
         MOV     r3, r1
         FSL1    r2, r1
         ADD     r1, r1, r1
-        MOV     r0, r1
         ADD     r1, r1, r3
-        SLTU    r0, r1, r0
+        SLTU    r0, r1, r3
         MFS     r3, s2
         ADD     r2, r2, r3
         ADD     r2, r2, r0
@@ -68,9 +67,8 @@ __muldi3:
         MOV     r0, r5
         ANDI    r0, 1
         BEQZ    .Lmuldi_no_add
-        MOV     r0, r3
         ADD     r3, r3, r1
-        SLTU    r0, r3, r0
+        SLTU    r0, r3, r1
         ADD     r4, r4, r2
         ADD     r4, r4, r0
 .Lmuldi_no_add:

@@ -82,10 +82,10 @@ PIPELINE_TARGET_MHZ := 67
 # Fast: measure both RF areas, but use LUTRAM for the 67 MHz datapath.
 # Columns: block RF, LUTRAM RF, timed LUTRAM, heap timing weight, optional alpha.
 # An optional suffix sets the ABC9 cut limit for that flow.
-FAST_RECIPE_fast_dsp    := flow-4   flow    flow     200 0.05
-FAST_RECIPE_fast_soft   := flow2-4  flow-4  flow2-6  200
-FAST_RECIPE_fast32_dsp  := flow2-4  flow-12 flow2-4  200 0.2
-FAST_RECIPE_fast32_soft := flow2-12 flow2-6 flow2-12 100
+FAST_RECIPE_fast_dsp    := flow-4   flow-6  flow-6   100
+FAST_RECIPE_fast_soft   := flow2-4  flow-12 flow2-6  200
+FAST_RECIPE_fast32_dsp  := flow2-4  flow-4  flow2-4  200 0.2
+FAST_RECIPE_fast32_soft := flow2-12 flow2-6 flow2-6  100
 FAST_COLUMN_block := 1
 FAST_COLUMN_lutram := 2
 FAST_COLUMN_timed := 3

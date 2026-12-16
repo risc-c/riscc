@@ -29,22 +29,6 @@ def check(tools, sim, width, profile, lto):
     execute(tools, sim, width, profile, elf)
 
 
-def automatic(tools, width, profile, name, *options, lto=False, opt='-Os'):
-    out = Path('build/test/jalz-compiler') / f'{width}-{profile}'
-    firmware = Path('firmware') / ('nano' if profile == 'nano' else f'rc{width}')
-    elf = out / (name + ('-lto.elf' if lto else '.elf'))
-    sources = [f'test/compiler/jalz_{name}.c']
-    if name == 'frames':
-        sources.append('test/compiler/jalz_frames_main.c')
-    subprocess.run([
-        sys.executable, 'tools/riscc_jalz.py', '--llvm-bin', tools, *options, '-o', elf, '--',
-        f'-mcpu={profile}', *(['-mrc32'] if width == 32 else []), *(['-flto'] if lto else []),
-        '-ffreestanding', opt, '-nostdlib', '-mllvm', '-verify-machineinstrs',
-        '-Wl,--threads=1,--gc-sections', f'-Wl,-T,{firmware}/unified.ld',
-        'firmware/vectors.S', firmware / 'crt0.S', *sources], check=True)
-    return elf
-
-
 def compact_calls(tools, elf):
     # The first entry may be printed under a linker-defined alias.
     listing = subprocess.check_output([tools / 'llvm-objdump', '-d', elf], text=True)
@@ -83,18 +67,41 @@ def execute(tools, sim, width, profile, elf, limit=1000):
     subprocess.run([tb, image, '--max-cycles', str(limit * 10)], check=True)
 
 
-def check_frames(tools, sim, width):
-    elf = automatic(tools, width, 'full', 'frames', '--no-regions')
-    calls = compact_calls(tools, elf)
-    helpers = {name: count for name, count in calls.items()
-               if name.startswith(('__riscc_jalz_push', '__riscc_jalz_pop'))}
-    if helpers != {'__riscc_jalz_push3': 2, '__riscc_jalz_pop3': 2}:
-        raise RuntimeError(f'{elf}: expected one shared full frame pair, got {helpers}')
-    execute(tools, sim, width, 'full', elf)
+def check_native_frames(tools, sim, width, profile):
+    out = Path('build/test/jalz-compiler') / f'{width}-{profile}'
+    firmware = Path('firmware') / f'rc{width}'
+    script = firmware / 'unified.ld'
+    full = out / 'full-page.ld'
+    full.write_text(script.read_text().replace('*(.text.zentry.*)',
+                                                '. = ALIGN(512); *(.text.zentry.*)'))
+    for mode, size in [('small', 24), ('large', 512), ('fixed', 24), ('full-page', 24)]:
+        elf = out / f'native-frames-{mode}.elf'
+        subprocess.run([tools / 'clang', '--target=riscc-none-elf', f'-mcpu={profile}',
+                        *(['-mrc32'] if width == 32 else []), '-Oz', '-ffreestanding',
+                        '-ffunction-sections', '-nostdlib', '-fuse-ld=lld',
+                        '-mllvm', '-verify-machineinstrs', f'-DLOCAL_BYTES={size}',
+                        '-Wl,--threads=1,--gc-sections',
+                        *(['-Wl,--no-relax'] if mode == 'fixed' else []),
+                        f'-Wl,-T,{full if mode == "full-page" else script}',
+                        'firmware/vectors.S', firmware / 'crt0.S', 'test/compiler/jalz_frames.c',
+                        'test/compiler/jalz_frames_main.c', '-o', elf], check=True)
+        calls = compact_calls(tools, elf)
+        expected = 3 if mode in ('small', 'large') else 0
+        for helper in ('__riscc_frame_push', '__riscc_frame_pop'):
+            if calls.get(helper, 0) != expected:
+                raise RuntimeError(f'{elf}: expected {expected} calls to {helper}')
+        execute(tools, sim, width, profile, elf)
 
 
 def check_regions(tools, sim, width):
-    elf = automatic(tools, width, 'full', 'regions', opt='-Oz')
+    elf = Path('build/test/jalz-compiler') / f'{width}-full/regions.elf'
+    firmware = Path('firmware') / f'rc{width}'
+    subprocess.run([
+        sys.executable, 'tools/riscc_jalz.py', '--llvm-bin', tools, '-o', elf, '--',
+        '-mcpu=full', *(['-mrc32'] if width == 32 else []), '-Oz', '-ffreestanding',
+        '-nostdlib', '-mllvm', '-verify-machineinstrs', '-Wl,--threads=1,--gc-sections',
+        f'-Wl,-T,{firmware}/unified.ld', 'firmware/vectors.S', firmware / 'crt0.S',
+        'test/compiler/jalz_regions.c'], check=True)
     calls = compact_calls(tools, elf)
     if not any(count >= 5 for name, count in calls.items() if name.startswith('OUTLINED_FUNCTION_')):
         raise RuntimeError(f'{elf}: missing shared LLVM region: {calls}')
@@ -102,19 +109,16 @@ def check_regions(tools, sim, width):
 
 
 def check_overflow(tools):
-    # Model a custom layout with an unexpected alignment constraint between
-    # the survey boundary and the automatic entries. Explicit errors must
-    # still fail the first link, even when automatic overflow can fall back.
+    # Force helpers beyond the page. A failed trial must keep the original
+    # link, but an out-of-range explicit call must fail the initial link.
     out = Path('build/test/jalz-compiler/16-full')
     script = out / 'overflow.ld'
     original = Path('firmware/rc16/unified.ld').read_text()
     for explicit in (False, True):
-        section = '*(.text.jalz .text.jalz.*)' if explicit else 'HIDDEN(__riscc_jalz_start = .);'
-        padding = '. = ALIGN(512);'
-        replacement = padding + section if explicit else section + padding
-        script.write_text(original.replace(section, replacement))
+        section = '*(.text.jalz .text.jalz.*)' if explicit else '*(.text.zentry.*)'
+        script.write_text(original.replace(section, '. = ALIGN(512);' + section))
         elf = out / 'overflow.elf'
-        source = 'jalz_functional.c' if explicit else 'jalz_auto.c'
+        source = 'jalz_functional.c' if explicit else 'jalz_regions.c'
         result = subprocess.run([
             sys.executable, 'tools/riscc_jalz.py', '--llvm-bin', tools, '-o', elf, '--',
             '-mcpu=full', '-Os', '-ffreestanding', '-nostdlib', '-Wl,--threads=1',
@@ -125,6 +129,8 @@ def check_overflow(tools):
                 raise RuntimeError(f'expected explicit range error: {result.stderr}')
         else:
             result.check_returncode()
+            if 'page overflow' not in result.stdout:
+                raise RuntimeError(f'expected helper overflow: {result.stdout}')
             listing = subprocess.check_output([tools / 'llvm-objdump', '-d', elf], text=True)
             if '\tjalz\t' in listing:
                 raise RuntimeError('automatic overflow did not fall back')
@@ -173,6 +179,6 @@ if __name__ == '__main__':
             for lto in (False, True):
                 check(args.llvm_bin, args.sim, width, profile, lto)
                 check_auto(args.llvm_bin, args.sim, width, profile, lto)
-        check_frames(args.llvm_bin, args.sim, width)
+            check_native_frames(args.llvm_bin, args.sim, width, profile)
         check_regions(args.llvm_bin, args.sim, width)
     check_overflow(args.llvm_bin)

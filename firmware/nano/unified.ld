@@ -27,9 +27,7 @@ SECTIONS
     /* Keep the compact reset jump in range before placing zero-page callees. */
     *(.text._start)
     *(.text.jalz .text.jalz.*)
-    HIDDEN(__riscc_jalz_start = .);
     *(.text.zentry.*)
-    *(.text.zlast)
     HIDDEN(__riscc_jalz_candidates = .);
     *(.text .text.*)
   } > RAM

@@ -21,6 +21,21 @@
 #define RISCC_ROTL_LAST 15
 #endif
 
+#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__)
+        // Handle the upper count bit once, leaving a 0..15 loop or ladder.
+        .macro RISCC_ROTL_HALF
+        CMPI    r2, 16
+        BLTZ    .Lriscc_rotl_no_half\@
+        MOV     r2, r0
+        SLLI    r0, r1, 8
+        SLLI    r0, r0, 8
+        SRLI    r1, r1, 8
+        SRLI    r1, r1, 8
+        OR      r1, r1, r0
+.Lriscc_rotl_no_half\@:
+        .endm
+#endif
+
         .section .text.RISCC_ROTL_NAME,"ax",@progbits
         .p2align RISCC_ROTL_ALIGN
         .global RISCC_ROTL_NAME
@@ -28,18 +43,7 @@
         .type RISCC_ROTL_NAME,@function
 RISCC_ROTL_NAME:
 #if defined(__RISCC_RC32__) && defined(__RISCC_FULL__)
-        // Rotate the upper count bit with wide immediate shifts, leaving
-        // at most fifteen one-bit loop steps. RC16 keeps its smaller loop:
-        // its shorter count range does not repay the extra dispatch on Wide.
-        SRLI    r0, r2, 4
-        BEQZ    .Lriscc_rotl_no_half
-        SLLI    r0, r1, 8
-        SLLI    r0, r0, 8
-        SRLI    r1, r1, 8
-        SRLI    r1, r1, 8
-        OR      r1, r1, r0
-        ANDI    r2, 15
-.Lriscc_rotl_no_half:
+        RISCC_ROTL_HALF
 #endif
         RISCC_PAIR_SHIFT FSL1, 1
         .size RISCC_ROTL_NAME, . - RISCC_ROTL_NAME
@@ -51,19 +55,7 @@ RISCC_ROTL_NAME:
         .type RISCC_ROTL_FAST_NAME,@function
 RISCC_ROTL_FAST_NAME:
 #if defined(__RISCC_RC32__) && defined(__RISCC_FULL__)
-        // Rotating by sixteen needs five wide-shift/OR instructions.
-        // Handle that bit first, leaving a shorter 0..15-bit ladder. The
-        // analogous RC16 split saves too few steps to pay for dispatch.
-        MOV     r0, r2
-        ANDI    r0, 16
-        BEQZ    .Lriscc_rotl_fast_no_half
-        SLLI    r0, r1, 8
-        SLLI    r0, r0, 8
-        SRLI    r1, r1, 8
-        SRLI    r1, r1, 8
-        OR      r1, r1, r0
-.Lriscc_rotl_fast_no_half:
-        ANDI    r2, 15
+        RISCC_ROTL_HALF
 #endif
 #ifdef __RISCC_RC32__
         LDPC    r0, .Lriscc_rotl_fast_literal
