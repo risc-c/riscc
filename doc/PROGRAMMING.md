@@ -231,8 +231,8 @@ The profiler models a warm replay of the first call, including callees.
 It requires at least four fewer misses and a 2% reduction in instructions
 plus weighted misses (11 per miss on RC16, 19 on RC32). Ties on misses favor
 smaller images, then earlier candidates. The JSON `selected` path identifies
-the winner. Validate on independent inputs before deploying; see the
-[measured tradeoffs](HARDWARE.md#rc32-vs-cortex-m4).
+the winner. Before deploying, measure the selected layout on RTL with
+inputs that were not used for training.
 
 RC32 calls need no code-model option. On Sys and Full, the linker can replace
 `LDPC` plus `JALR` with `JALL` or `JMPL` for targets up to `0x1ffffe`.
@@ -591,7 +591,8 @@ for results, memory configurations and cross-platform comparisons.
 
 The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu`. Use
 `RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` for the full-feature Cached
-results in the [comparison table](HARDWARE.md#rc32-vs-cortex-m4). An empty
+results. Follow the [published benchmark recipes](HARDWARE.md#reproduce-the-published-benchmarks)
+for the optimization levels and iteration counts. An empty
 feature list selects the base ISA; to measure the Full /32 core rather than
 Cached, use `coremark-full32` or `embench-full32`.
 The lower-level `*-build32`, `*-iss32` and `*-rtl32` targets use
@@ -672,27 +673,14 @@ make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
   COREMARK_MAX_INSNS=2000000000 COREMARK_TIMEOUT=900 coremark
 ```
 
-**Tuned `-O3`.** The published throughput build trades a larger image for
-more inlining and loop optimizations. This command selects the Cached core
-with MULHU, ADDS and VSH. For MULHU alone, set `RISCC_BENCHMARK_FEATURES=mulhu`
-and use different application and runtime directories to avoid reusing objects.
+For the [published tuned `-O3` run](HARDWARE.md#reproduce-the-published-benchmarks),
+use the same flags for the application and runtime, in separate build
+directories from plain `-O3`.
 
-```sh
-make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
-  RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
-  COREMARK_BUILD=build/coremark/rc32/fast-mulhu-adds-vsh \
-  RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-fast-mulhu-adds-vsh \
-  RISCC_CFLAGS="-O3 -fno-pic -fno-pie -fno-unwind-tables \
-    -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
-    -mllvm -inline-threshold=500 -mllvm -enable-loop-flatten \
-    -mllvm -greedy-reverse-local-assignment -mllvm -tail-dup-size=8 \
-    -mllvm -join-globalcopies=false" \
-  COREMARK_MAX_CYCLES=2000000000 COREMARK_MAX_INSNS=2000000000 \
-  COREMARK_TIMEOUT=900 coremark
-```
+#### Application-only LTO
 
-**Application-only LTO.** The binary-size comparison uses `-Os` and keeps
-the runtime outside LTO. Pass the RC32 and MULHU features to the linker:
+This MULHU-only example keeps the runtime outside LTO. For the published
+MULHU + ADDS + VSH sizes, use the [size recipe](HARDWARE.md#reproduce-the-published-benchmarks).
 
 ```sh
 make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \

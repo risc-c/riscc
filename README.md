@@ -36,7 +36,7 @@ just **57 LUT4s and one EBR** on ECP5.
 At the other end of the range, the four-stage RC32 Cached core uses
 **839.3 ALMs** and reaches **206.27 MHz** on Agilex 3. With direct SRAM it
 delivers **3.6664 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
-VexRiscv full max perf (2.57).
+[VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
 
 | Core | FPGA | [Logic area](doc/HARDWARE.md#fpga-size-and-clock-comparison) | Fmax (MHz) |
 |---|---|---:|---:|
@@ -58,16 +58,22 @@ outperforms the Cortex-M4 reference on all three benchmark suites while
 producing smaller binaries than both Arm Thumb-2 and compressed RISC-V
 at `-Os`.
 
-| Core | Dhrystone (DMIPS/MHz) | CoreMark/MHz | [Embench/MHz](doc/HARDWARE.md#benchmark-performance-per-mhz) (M4 = 1) | [Binary size (`-Os`)](doc/HARDWARE.md#binary-size-summary) vs M4 |
-|---|---:|---:|---:|---:|
-| [RISC-C RC32 Cached](doc/HARDWARE.md#rc32-vs-cortex-m4) (SRAM) | **1.4070** | **3.6664** | **1.0735** | **95.3%** |
-| Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% |
-| VexRiscv full max perf | 1.38 | 2.57 | — | — |
-| VexRiscv LiteX | — | — | 0.977 | 107.7% |
-| PicoRV32 | 0.305 | — | 0.290 | 107.7% |
+| Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
+|---|---:|---:|---:|---:|---:|
+| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4070** | **3.6664** | **1.0735** | **75.9%** | **95.3%** |
+| Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
+| VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
+| VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
+| PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-See the [Hardware manual](doc/HARDWARE.md) for additional configurations,
-benchmark results and measurement methodology.
+Speed builds use `-O2` for Dhrystone, tuned `-O3` for CoreMark and `-O3` for
+Embench. Sizes compare matched Clang 23.1.7 builds. Throughput figures come
+from different memory systems and include published Arm and VexRiscv full
+max perf scores, not a common SoC test.
+
+[Reproduce the RC32 results](doc/HARDWARE.md#reproduce-the-published-benchmarks)
+or see the [Hardware manual](doc/HARDWARE.md) for additional configurations
+and measurement methodology.
 
 ## Getting started
 

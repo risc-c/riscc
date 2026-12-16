@@ -31,7 +31,7 @@ separate development track, not a prerequisite for release.
 
 ### Backend priorities
 
-- [ ] *HIGH* Compare plain `-O2`, plain `-O3` and the [tuned CoreMark flags](doc/PROGRAMMING.md#coremark)
+- [ ] *HIGH* Compare plain `-O2`, plain `-O3` and the [tuned CoreMark flags](doc/HARDWARE.md#reproduce-the-published-benchmarks)
   individually and together. Change defaults only for gains that generalize.
 - [ ] Reduce hot spills and moves across calls. Improve shifts, rotates,
   multiword arithmetic, branch scheduling, switches and reductions.
@@ -109,15 +109,16 @@ separate development track, not a prerequisite for release.
 ## Benchmarking
 
 - [ ] Automate cross-ISA and compiler-revision comparisons against the
-  [recorded results](doc/HARDWARE.md#rc32-vs-cortex-m4). Include `-O3`, RC16
+  [recorded results](doc/HARDWARE.md#benchmark-performance-per-mhz). Include `-O3`, RC16
   controls and real firmware. Separate SRAM and cached RTL cycles from size,
   peak stack and compile time. Report regressions and outlier sensitivity.
 - [ ] Add instruction, branch/call, memory and interrupt microbenchmarks.
   Verify per-PC profiles against uninstrumented runs.
-- [ ] Compare RISC-C, VexRiscv, PicoRV32 and SERV on the same FPGA using a
-  common LiteX SoC, memory and peripherals. Report core and system resources
-  separately, including register files and RAM, alongside Fmax, throughput,
-  firmware size and compiler settings.
+- [ ] Once RISC-C has a LiteX port, rerun Dhrystone, CoreMark and Embench
+  for RISC-C, VexRiscv, PicoRV32 and SERV on the same FPGA and LiteX SoC.
+  Match memory, peripherals, compiler version, flags and workloads. Publish
+  reproducible build and timing commands, firmware sizes and Fmax. Report
+  core and system resources separately, including register files and RAM.
 
 ## RC32X toolchain and runtime
 
