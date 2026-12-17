@@ -1,7 +1,9 @@
 #ifndef RISCC_LIBC_TEST_H
 #define RISCC_LIBC_TEST_H
 
-#define RESULT_WORD (*(volatile unsigned short *)0xfffeu)
+#include <riscc/platform.h>
+
+#define RESULT_WORD RISCC_MMIO_WORD(RISCC_TEST_RESULT)
 
 static void pass(void) __attribute__((noreturn));
 static void fail(unsigned int code) __attribute__((noreturn));

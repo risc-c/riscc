@@ -1,5 +1,7 @@
 /* Functional compiler test for native register-count shifts and funnels. */
 
+#include "result.h"
+
 typedef unsigned int word_t;
 typedef __UINT16_TYPE__ result_t;
 
@@ -11,7 +13,6 @@ typedef __UINT16_TYPE__ result_t;
 # define SHIFT_MASK 15u
 #endif
 
-#define RESULT_WORD (*(volatile result_t *)0xfffeu)
 #define CASES 8u
 #define OPS 8u
 #define COUNT_CASES (SHIFT_BITS + 4u)

@@ -1,9 +1,10 @@
 #include <limits.h>
 #include <math.h>
+#include <riscc/platform.h>
 
 #include "test.h"
 
-#define RESULT (*(volatile u16 *)0xfffeu)
+#define RESULT RISCC_MMIO_WORD(RISCC_TEST_RESULT)
 
 static void fail(u16 code)
 {

@@ -40,7 +40,7 @@ fail:
 
 finish:
         LIT     r6, .Lresult_port
-        STH     r7, [r6]
+        ST      r7, [r6+0]
         HALT
 
         .p2align 2
@@ -67,4 +67,4 @@ finish:
 .Lfail_code:
         .long   0x00000bad
 .Lresult_port:
-        .long   0x0000fffe
+        .long   0xfffffffc

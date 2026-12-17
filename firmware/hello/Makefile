@@ -1,5 +1,4 @@
-# Complete RISC-C firmware example.  It consumes a prebuilt SDK and uses only
-# its variable definitions; it does not invoke another Makefile.
+# Complete RISC-C firmware example using a prebuilt SDK.
 
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 RISCC_ROOT ?= $(abspath $(MAKEFILE_DIR)/../..)
@@ -11,16 +10,18 @@ BUILD ?= $(RISCC_ROOT)/build/$(APP)
 ASM := $(BUILD)/$(APP).s
 APP_OBJ := $(BUILD)/$(APP).o
 ELF := $(BUILD)/$(APP).elf
-RISCC_CONFIG := $(RISCC_ROOT)/firmware/riscc.mk
+RISCC_CFLAGS += $(APP_OPT)
 
 .PHONY: all clean
 all: $(BUILD)/$(APP).bin $(ASM)
 
-$(APP_OBJ): $(APP_SRC) $(RISCC_CONFIG) $(RISCC_CLANG)
+include $(RISCC_ROOT)/firmware/application.mk
+
+$(APP_OBJ): $(APP_SRC) $(RISCC_CONFIG) $(MAKEFILE_LIST) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(RISCC_CFLAGS) -c $< -o $@
 
-$(ASM): $(APP_SRC) $(RISCC_CONFIG) $(RISCC_CLANG)
+$(ASM): $(APP_SRC) $(RISCC_CONFIG) $(MAKEFILE_LIST) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(RISCC_CFLAGS) -S $< -o $@
 

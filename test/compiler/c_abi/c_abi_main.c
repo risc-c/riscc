@@ -1,6 +1,5 @@
 #include "c_abi.h"
-
-#define RESULT_WORD (*(volatile u16 *)0xfffeu)
+#include "../result.h"
 
 union float_bits
 {

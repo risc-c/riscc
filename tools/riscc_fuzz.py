@@ -55,6 +55,8 @@ RC32_WIN = 0xFC00         # 4-byte aligned RC32 data window
 RC32_WIN_WORDS = 16
 TEST_IRQ = 0xFFFA         # I/O page: write trigger, read acknowledge
 RESULT = 0xFFFE           # I/O page: result register
+RC32_TEST_IRQ = 0xFFFFFFF4
+RC32_RESULT = 0xFFFFFFFC
 IRQ_MARKER = 0x7EF0       # end of externally interruptible fuzz body
 FAILBASE = 0x0B00         # fail codes 0x0B01.. per checked item
 
@@ -1125,8 +1127,8 @@ class RC32Gen:
 
     def store_result(self, value):
         return (self.literal_value("r7", value) +
-                self.literal_value("r6", RESULT) +
-                ["    sth   r7, [r6]", "    halt"])
+                self.literal_value("r6", RC32_RESULT) +
+                ["    st    r7, [r6+0]", "    halt"])
 
     def check_reg(self, reg, value, code):
         ok = self.new_label("check_ok")
@@ -1154,8 +1156,8 @@ class RC32Gen:
                 ".irq_handler:",
                 "    mts   s1, r0",
                 "    mts   s2, r1",
-            ] + self.literal_value("r1", TEST_IRQ) + [
-                "    ldh   r0, [r1]",
+            ] + self.literal_value("r1", RC32_TEST_IRQ) + [
+                "    ld    r0, [r1+0]",
                 "    mfs   r1, s2",
                 "    mfs   r0, s1",
                 "    reti  s0",
@@ -1480,11 +1482,11 @@ def parse_fast_state(stdout, dump_base=None, dump_len=0):
             if stripped.startswith("[0x"):
                 parts = stripped.replace("[", "").replace("]", "").replace("=", "").split()
                 if len(parts) == 2:
-                    dumped[int(parts[0], 0) & 0x7fff] = int(parts[1], 0)
+                    dumped[int(parts[0], 0)] = int(parts[1], 0)
     if "outcome" not in state or "result" not in state:
         raise RuntimeError("C++ ISS did not print state")
     if dump_base is not None:
-        state["mem"] = [dumped[(dump_base + i) & 0x7fff] for i in range(dump_len)]
+        state["mem"] = [dumped[dump_base + i] for i in range(dump_len)]
     return state
 
 

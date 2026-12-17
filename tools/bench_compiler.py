@@ -45,7 +45,7 @@ def native_memh(image: Path) -> Path:
 def run_core(core_name: str, testbench: Path, image: Path, memh: Path | None,
              max_cycles: int, timeout: float, native: bool,
              mulhu: bool = False, adds: bool = False,
-             vsh: bool = False) -> tuple[dict, str]:
+             vsh: bool = False, xlen: int = 16) -> tuple[dict, str]:
     if not testbench.is_file() or not testbench.stat().st_mode & 0o111:
         raise FileNotFoundError(f"missing or non-executable RTL testbench: {testbench}")
     command = ([str(testbench), f"+IMAGE={memh}", f"+MAX_CYCLES={max_cycles}"
@@ -53,8 +53,9 @@ def run_core(core_name: str, testbench: Path, image: Path, memh: Path | None,
                                   str(max_cycles)])
     timed = image.stem == "dhrystone"
     if timed:
-        command += (["+REPORT_WRITE=fffc"] if native else
-                    ["--report-write", "0xfffc"])
+        marker = 0xfffffff8 if xlen == 32 else 0xfffc
+        command += ([f"+REPORT_WRITE={marker:x}"] if native else
+                    ["--report-write", hex(marker)])
     result = {"core": core_name, "image": str(image), "testbench": str(testbench)}
     output = ""
     try:
@@ -180,7 +181,7 @@ def main() -> int:
                     try:
                         result, output = run_core(
                             core_name, testbench, image, memh, args.max_cycles,
-                            args.timeout, native, args.mulhu, args.adds, args.vsh,
+                            args.timeout, native, args.mulhu, args.adds, args.vsh, args.xlen,
                         )
                     except FileNotFoundError as exc:
                         print(exc, file=sys.stderr)

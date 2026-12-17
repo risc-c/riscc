@@ -15,7 +15,11 @@ int main(void)
 {
     volatile uint32_t *word = (volatile uint32_t *)0x4000u;
     volatile uint8_t *bytes = (volatile uint8_t *)word;
-    volatile uint16_t *clock = (volatile uint16_t *)0xffffffe0u;
+    volatile uint16_t *clock = (volatile uint16_t *)0xffffffd0u;
+    volatile uint32_t *uart = (volatile uint32_t *)0xffffffe0u;
+    volatile uint32_t *ram = (volatile uint32_t *)0xffd0u;
+    for (unsigned i = 0; i < 12; ++i)
+        ram[i] = 0x12340000u + i;
     *word = 0x76543210u;
     bytes[1] = 0xa5;
     bytes[2] = 0x5a;
@@ -25,12 +29,13 @@ int main(void)
             for (volatile unsigned delay = 0; delay < 17; ++delay)
                 __asm__ volatile ("" ::: "memory");
         }
-    unsigned ok = *word == 0x765aa510u &&
-        *(volatile uint16_t *)0xfff2u == 1;
-    *(volatile uint16_t *)0xfff0u = 'O';
-    *(volatile uint16_t *)0xfff0u = 'K';
-    *(volatile uint16_t *)0xfff0u = '\n';
-    *(volatile uint16_t *)0xfffeu = ok ? 0x600du : 0xbad0u;
+    unsigned ok = *word == 0x765aa510u && uart[1] == 1;
+    *uart = 'O';
+    *uart = 'K';
+    *uart = '\n';
+    for (unsigned i = 0; i < 12; ++i)
+        ok &= ram[i] == 0x12340000u + i;
+    *(volatile uint32_t *)0xfffffffcu = ok ? 0x600du : 0xbad0u;
     for (;;) ;
 }
 '''
@@ -63,6 +68,7 @@ def main():
     command = [str(args.compiler), *flags, '-fuse-ld=lld', '-nostdlib',
                '-Wl,--gc-sections', '-Wl,--threads=1',
                '-Wl,-T,' + str(ROOT / 'test/compiler/coremark/link.ld'),
+               '-Wl,--defsym=__stack_top=0xffd0',  # Keep the RAM probes above the stack.
                *objects, '-o', str(elf)]
     commands.append(command)
     subprocess.run(command, cwd=ROOT, env=env, check=True, capture_output=True, text=True)
@@ -88,7 +94,7 @@ def main():
             snapshot = (base + reads[start][0]) & ((1 << 64) - 1)
             for offset in range(4):
                 cycle, address, value = reads[start + offset]
-                assert address == 0xffffffe0 + 2 * offset
+                assert address == 0xffffffd0 + 2 * offset
                 assert value == ((snapshot >> (16 * offset)) & 0xffff), (bits, reads, offset)
                 if offset:
                     assert cycle > reads[start + offset - 1][0]

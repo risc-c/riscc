@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <riscc/interrupt.h>
+#include <riscc/platform.h>
 
 volatile uint32_t irq_count;
 
@@ -8,10 +9,7 @@ void irq_smoke_clobber_s(void);
 /* This non-leaf path must use the IRQ-private r7 stack. */
 static __attribute__((noinline)) void irq_acknowledge(void)
 {
-    volatile uint16_t *const irq_ack =
-        (volatile uint16_t *)(uintptr_t)UINT32_C(0xfffa);
-
-    (void)*irq_ack;
+    (void)RISCC_MMIO_WORD(RISCC_TEST_IRQ);
 }
 
 void irq_smoke_handler(void)

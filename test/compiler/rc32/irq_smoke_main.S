@@ -37,7 +37,7 @@ main:
         LDPC    r5, .Lirq_cause
         MFS     r6, S7
         LDI     r7, 0x77
-        STH     r4, [r5]          // Testbench IRQ raise register.
+        ST      r4, [r5]          // Testbench IRQ raise register.
 
         // Save every resumed GPR before reclaiming r7 as the stack pointer.
         ST      r0, [r6+0]
@@ -116,16 +116,16 @@ main:
         JALL    S3, riscc_irq_disable
         LDPC    r0, .Lpass_code
         LDPC    r1, .Lirq_cause
-        ADDI    r1, 4
-        STH     r0, [r1]
+        ADDI    r1, 8
+        ST      r0, [r1]
 .Ldone:
         JMP8    .Ldone
 
 .Lfail:
         LDPC    r0, .Lfail_code
         LDPC    r1, .Lirq_cause
-        ADDI    r1, 4
-        STH     r0, [r1]
+        ADDI    r1, 8
+        ST      r0, [r1]
 .Lfail_halt:
         JMP8    .Lfail_halt
         .size main, . - main
@@ -133,7 +133,7 @@ main:
         // Literal pool is outside every executed main path.
         .p2align 2
 .Lirq_cause:
-        .long   0x0000fffa
+        .long   0xfffffff4
 .Lirq_count:
         .long   irq_count
 .Lpass_code:

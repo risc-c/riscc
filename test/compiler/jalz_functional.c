@@ -1,3 +1,5 @@
+#include "result.h"
+
 // Exercise a real call even when LTO internalizes both functions.
 
 #ifndef __RISCC_JALZ__
@@ -19,6 +21,6 @@ static unsigned zero_page_add(unsigned value)
 
 int main(void)
 {
-    *(volatile unsigned short *)0xfffe = zero_page_add(input) + 1;
+    RESULT_WORD = zero_page_add(input) + 1;
     return 0;
 }

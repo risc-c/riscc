@@ -1,9 +1,9 @@
 /* Functional compiler test for the optional mixed-bank add instruction. */
 
+#include "result.h"
+
 typedef unsigned int word_t;
 typedef __UINT16_TYPE__ result_t;
-
-#define RESULT_WORD (*(volatile result_t *)0xfffeu)
 
 /* These are deliberately volatile: the compiler must keep the values as
  * runtime inputs while treating each local copy as loop-invariant. */

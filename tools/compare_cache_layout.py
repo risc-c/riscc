@@ -214,7 +214,8 @@ Require >=4 fewer misses and >=2% savings in instructions + misses * weight
 (weight 11 for RC16, 19 for RC32); break candidate ties by size then input order.
 
 Supply equivalent flat binaries linked at zero, no interrupts, writing 0x600d
-at 0xfffe on success. Each runs independently; the tool cannot prove equivalence.
+at 0xfffe (RC16) or 0xfffffffc (RC32) on success. Each runs independently;
+the tool cannot prove equivalence.
 Without training, stream the full C++ ISS trace (best for short runs). Start
 cold, or use --window-load to count between two loads, keeping warm tags.
 JSON reports estimated 2 KiB direct-mapped I/D misses, not RTL cycles. No

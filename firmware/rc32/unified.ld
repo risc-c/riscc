@@ -106,7 +106,7 @@ SECTIONS
   __image_end = .;
   __heap_start = __image_end;
   __ram_end = ORIGIN(RAM) + LENGTH(RAM);
-  __io_start = DEFINED(__riscc_io_start) ? __riscc_io_start : 0xfff0;
+  __io_start = DEFINED(__riscc_io_start) ? __riscc_io_start : 0xffffffe0;
   __usable_end = __ram_end < __io_start ? __ram_end : __io_start;
   __stack_top = __usable_end & ~3;
   __heap_end = __stack_top;

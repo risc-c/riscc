@@ -1,4 +1,5 @@
 #include "cpp_test.h"
+#include "../result.h"
 
 namespace
 {
@@ -6,8 +7,7 @@ constexpr cpp_pair constant_pair = {0x0102u, 0x0304u};
 
 [[noreturn]] void fail(unsigned short code)
 {
-    *reinterpret_cast<volatile unsigned short *>(0xfffeu) =
-        static_cast<unsigned short>(0xc000u | code);
+    RESULT_WORD = static_cast<unsigned short>(0xc000u | code);
     for (;;)
         asm volatile("" ::: "memory");
 }
@@ -39,6 +39,6 @@ int main()
     if (accumulator.value() != 0xa295u)
         fail(5);
 
-    *reinterpret_cast<volatile unsigned short *>(0xfffeu) = 0x600du;
+    RESULT_WORD = 0x600du;
     return 0;
 }

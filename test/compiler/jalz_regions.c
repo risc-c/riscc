@@ -1,3 +1,5 @@
+#include "result.h"
+
 // Force ordered, observable work with several live inputs.
 // Compare the unrolled leaf with a loop, including unsigned wraparound.
 static volatile unsigned state[4] = { 7, 11, 13, 17 };
@@ -33,6 +35,6 @@ int main(void)
     unsigned ok = result == 17 + reference[3] + a + b + c;
     for (unsigned i = 0; i < 4; ++i)
         ok &= state[i] == reference[i];
-    *(volatile unsigned short *)0xfffe = ok ? 0x600d : 0xbad;
+    RESULT_WORD = ok ? 0x600d : 0xbad;
     return 0;
 }

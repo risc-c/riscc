@@ -85,7 +85,11 @@ int main(int argc, char **argv)
     top.eval();
     std::puts("BENCHMARK_CONFIG core=rc32-full32 xlen=32 profile=2 mdu=0 memory_bits=16 rf=sync");
 
-    constexpr uint32_t clock_first = 0x7ffffff0;
+    constexpr uint32_t clock_first = 0xffffffd0u >> 1;
+    constexpr uint32_t uart_data = 0xffffffe0u >> 1;
+    constexpr uint32_t uart_state = 0xffffffe4u >> 1;
+    constexpr uint32_t marker = 0xfffffff8u >> 1;
+    constexpr uint32_t result = 0xfffffffcu >> 1;
     uint64_t snapshot = 0;
     for (uint64_t cycle = 0; cycle < max_cycles && !Verilated::gotFinish(); ++cycle) {
         top.rst = cycle < 4;
@@ -101,7 +105,10 @@ int main(int argc, char **argv)
         const uint16_t data = top.mem_wdata;
         const bool clock_read = !write && address >= clock_first && address < clock_first + 4;
         if (request) {
-            if (!clock_read && address >= memory.size()) {
+            const bool uart = address == uart_data || address == uart_data + 1 ||
+                              address == uart_state || address == uart_state + 1;
+            const bool test_write = write && address >= marker;
+            if (address >= memory.size() && !clock_read && !uart && !test_write) {
                 std::fprintf(stderr, "Address outside SRAM/MMIO: 0x%08llx\n",
                     static_cast<unsigned long long>(byte_address));
                 return 1;
@@ -115,8 +122,8 @@ int main(int argc, char **argv)
                         std::printf("CLOCK_READ cycle=%llu address=0x%08llx value=0x%04x\n",
                             static_cast<unsigned long long>(cycle),
                             static_cast<unsigned long long>(byte_address), response);
-                } else if (address == 0x7ff9) response = 1; // UART TX ready
-                else response = memory[address];
+                } else if (address == uart_state) response = 1; // UART TX ready
+                else if (address < memory.size()) response = memory[address];
             }
             top.mem_rdata = ((mask & 1) ? (response & 0x00ff) : 0) |
                             ((mask & 2) ? (response & 0xff00) : 0);
@@ -132,18 +139,23 @@ int main(int argc, char **argv)
         top.clk = 1;
         top.eval();
         if (request && write && !top.rst) {
-            uint16_t &word = memory[address];
-            if (mask & 1) word = (word & 0xff00) | (data & 0x00ff);
-            if (mask & 2) word = (word & 0x00ff) | (data & 0xff00);
-            if (byte_address == report_write)
+            if (address < memory.size()) {
+                uint16_t &word = memory[address];
+                if (mask & 1) word = (word & 0xff00) | (data & 0x00ff);
+                if (mask & 2) word = (word & 0x00ff) | (data & 0xff00);
+                if (byte_address == report_write)
+                    std::printf("MARKER cycle=%llu value=%u\n",
+                        static_cast<unsigned long long>(cycle), static_cast<unsigned>(word));
+            } else if (address == marker && byte_address == report_write) {
                 std::printf("MARKER cycle=%llu value=%u\n",
-                    static_cast<unsigned long long>(cycle), static_cast<unsigned>(word));
-            if (address == 0x7ff8 && (mask & 1)) std::putchar(data & 0xff);
-            if (address == 0x7fff) {
+                    static_cast<unsigned long long>(cycle), static_cast<unsigned>(data));
+            } else if (address == uart_data && (mask & 1)) {
+                std::putchar(data & 0xff);
+            } else if (address == result && mask == 3) {
                 std::printf("BENCHMARK_DONE core=rc32-full32 cycles=%llu result=0x%04x\n",
-                    static_cast<unsigned long long>(cycle), word);
+                    static_cast<unsigned long long>(cycle), data);
                 top.final();
-                return word == 0x600d ? 0 : 1;
+                return data == 0x600d ? 0 : 1;
             }
         }
         top.clk = 0;

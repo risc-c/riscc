@@ -80,7 +80,9 @@ def vectors(bits: int):
 HEADER = r"""
 #include <math.h>
 #include <stdint.h>
-#ifndef __RISCC__
+#ifdef __RISCC__
+#include <riscc/platform.h>
+#else
 #include <stdio.h>
 #endif
 #define LENGTH(a) (sizeof(a) / sizeof *(a))
@@ -88,7 +90,7 @@ HEADER = r"""
 
 FOOTER = r"""
 #ifdef __RISCC__
-    *(volatile uint16_t *)0xfffeu = 0x600d;
+    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = 0x600d;
 #else
     return fwrite(results, sizeof(*results), k, stdout) != COUNT;
 #endif

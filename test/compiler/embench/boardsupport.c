@@ -15,8 +15,8 @@ static uint64_t start_ticks, stop_ticks;
 /* Reading low snapshots both halves in the existing benchmark RTL fixture. */
 static uint64_t read_cycles(void)
 {
-    uint32_t low = *(volatile uint32_t *)0xffffffe0u;
-    uint32_t high = *(volatile uint32_t *)0xffffffe4u;
+    uint32_t low = *(volatile uint32_t *)0xffffffd0u;
+    uint32_t high = *(volatile uint32_t *)0xffffffd4u;
     return ((uint64_t)high << 32) | low;
 }
 
@@ -38,7 +38,7 @@ void stop_trigger(void)
 
 int putchar(int character)
 {
-    *(volatile uint16_t *)0xfff0u = (unsigned char)character;
+    *(volatile uint32_t *)0xffffffe0u = (unsigned char)character;
     return (unsigned char)character;
 }
 
@@ -52,7 +52,7 @@ static void finish(int status)
            (unsigned long)(ticks >> 32), (unsigned long)ticks,
            (unsigned)GLOBAL_SCALE_FACTOR, (unsigned)WARMUP_HEAT,
            (unsigned)status);
-    *(volatile uint16_t *)0xfffeu = status ? 0xbad0u : 0x600du;
+    *(volatile uint32_t *)0xfffffffcu = status ? 0xbad0u : 0x600du;
     for (;;)
         ;
 }

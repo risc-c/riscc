@@ -13,7 +13,7 @@ low_link:       .long after_entry
 high_link:      .long (after_sub - start) + 0x81230000
 check_address:  .long check_long
 long_link:      .long after_long_sub + 0x001f0000
-result_address: .long 0x0000fffe
+result_address: .long 0xfffffffc
 pass_value:     .long 0x600d
 fail_value:     .long 0x0bad
 
@@ -60,5 +60,5 @@ fail:
         LDPC    r7, fail_value
 finish:
         LDPC    r6, result_address
-        STH     r7, [r6]
+        ST      r7, [r6+0]
         HALT

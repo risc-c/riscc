@@ -12,7 +12,7 @@
 .text
         .p2align 2
 .Lirq_ack_port:
-        .long   0x0000FFFA
+        .long   0xFFFFFFF4
 .Lirq_flag:
         .long   0x00007E00
 .Ldata_address:
@@ -30,14 +30,14 @@
 .Lpass_code:
         .long   0x0000600D
 .Lresult_port:
-        .long   0x0000FFFE
+        .long   0xFFFFFFFC
 
 irq_handler:
         MTS     S1, r0
         MTS     S2, r1
         MTS     S3, r2
         LIT     r2, .Lirq_ack_port
-        LDH     r1, [r2]
+        LD      r1, [r2+0]
         LIT     r2, .Lirq_flag
         LDI     r1, 1
         ST      r1, [r2+0]
@@ -175,5 +175,5 @@ wait_irq:
 
         LIT     r7, .Lpass_code
         LIT     r6, .Lresult_port
-        STH     r7, [r6]
+        ST      r7, [r6+0]
         HALT

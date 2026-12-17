@@ -52,7 +52,11 @@ def make_image(path: Path, xlen: int, vsh: int) -> list[tuple[str, int, int]]:
                       immediate(7, 0, index), marker])
         words.extend([instruction] * REPEAT)
         words.append(marker)
-    constant(6, 0xFFFE)
+    if xlen == 32:
+        # LDI r6, 0; ADDI r6, -4 (the constant helper only builds 16 bits).
+        words.extend([immediate(6, 0, 0), immediate(6, 2, 0xFC)])
+    else:
+        constant(6, 0xFFFE)
     constant(7, 0x600D)
     words.extend([marker, 0xA7FE])
     path.write_text(''.join(f'{word:04x}\n' for word in words))

@@ -86,31 +86,30 @@ module riscc_coremark_tb #(
             i_rdata <= memory[i_addr[14:0]];
         end
         if (!rst && cyc && stb) begin
-            if (addr >= 16384 && !(!we &&
-                    (addr == 30'h3ffffff8 || addr == 30'h3ffffff9)))
-                $fatal(1, "data address outside SRAM/MMIO");
-            rdata <= {memory[{addr[13:0], 1'b1}], memory[{addr[13:0], 1'b0}]};
-            if (!we) begin
-                if (addr == 30'h3ffffff8) begin // 0xffffffe0: snapshot low
-                    snapshot <= counter;
-                    rdata <= counter[31:0];
-                end else if (addr == 30'h3ffffff9) // 0xffffffe4: snapshot high
-                    rdata <= snapshot[63:32];
-                else if (addr == 30'h3ffc) // 0xfff0/2: UART TX always ready
-                    rdata <= 32'h00010000;
-            end else begin
-                if (addr == 30'h3ffc && sel[0]) $write("%c", wdata[7:0]);
-                if (addr == 30'h3fff && (&sel[3:2])) begin
-                    if (wdata[31:16] != 16'h600d)
-                        $fatal(1, "CoreMark port detected errors: %h", wdata[31:16]);
-                    $display("COREMARK_DONE cached=%0d cycles=%0d", CACHED, cycles);
-                    $finish;
+            if (addr < 16384) begin
+                rdata <= {memory[{addr[13:0], 1'b1}], memory[{addr[13:0], 1'b0}]};
+                if (we) begin
+                    if (sel[0]) memory[{addr[13:0], 1'b0}][7:0] <= wdata[7:0];
+                    if (sel[1]) memory[{addr[13:0], 1'b0}][15:8] <= wdata[15:8];
+                    if (sel[2]) memory[{addr[13:0], 1'b1}][7:0] <= wdata[23:16];
+                    if (sel[3]) memory[{addr[13:0], 1'b1}][15:8] <= wdata[31:24];
                 end
-                if (sel[0]) memory[{addr[13:0], 1'b0}][7:0] <= wdata[7:0];
-                if (sel[1]) memory[{addr[13:0], 1'b0}][15:8] <= wdata[15:8];
-                if (sel[2]) memory[{addr[13:0], 1'b1}][7:0] <= wdata[23:16];
-                if (sel[3]) memory[{addr[13:0], 1'b1}][15:8] <= wdata[31:24];
-            end
+            end else if (!we && {addr, 2'b00} == 32'hffffffd0) begin
+                snapshot <= counter;
+                rdata <= counter[31:0];
+            end else if (!we && {addr, 2'b00} == 32'hffffffd4) begin
+                rdata <= snapshot[63:32];
+            end else if ({addr, 2'b00} == 32'hffffffe0) begin
+                rdata <= 0;
+                if (we && sel[0]) $write("%c", wdata[7:0]);
+            end else if ({addr, 2'b00} == 32'hffffffe4) begin
+                rdata <= 1; // UART TX always ready
+            end else if (we && {addr, 2'b00} == 32'hfffffffc && (&sel[1:0])) begin
+                if (wdata[15:0] != 16'h600d)
+                    $fatal(1, "CoreMark port detected errors: %h", wdata[15:0]);
+                $display("COREMARK_DONE cached=%0d cycles=%0d", CACHED, cycles);
+                $finish;
+            end else $fatal(1, "data address outside SRAM/MMIO");
         end
     end
 endmodule

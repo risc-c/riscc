@@ -52,7 +52,7 @@ SECTIONS
   } > RAM
 
   __image_end = .;
-  __stack_top = 0xfff0;
+  __stack_top = ORIGIN(RAM) + LENGTH(RAM);
   ASSERT(__image_end <= __stack_top,
          "RC32 compiler test image exceeds RAM")
 

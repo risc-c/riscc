@@ -31,7 +31,7 @@ SECTIONS
     } > RAM
     __image_end = .;
     __heap_start = .;
-    __stack_top = 0xfff0;
+    __stack_top = ORIGIN(RAM) + LENGTH(RAM);
     __heap_end = __stack_top;
     ASSERT(__image_end <= __stack_top - 4096,
            "Embench data leaves less than 4 KiB of stack")

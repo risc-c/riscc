@@ -212,8 +212,14 @@ test-rc32: $(RISCC_SIM) llvm-riscc \
 	  --jobs $(FUZZ_JOBS) --cores $(RC32_FUZZ_CORE_ARG) \
 	  --outdir build/test/rc32
 
+# Reuse the runtimes from the application tests before switching configurations
+# in one output directory. RC16 Full and the two library variants are additional.
 test-applications: test-rc16-application test-nano-application \
-	test-rc32-application
+		test-rc32-application build/test/rc16/native/full/16/tb
+	+$(MAKE) --no-print-directory RISCC_XLEN=16 PROFILE=full firmware
+	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mulhu firmware
+	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_LIB_OPT=-O2 firmware
+	MAKEFLAGS= $(PYTHON) test/application/check_build.py $(RISCC_SIM)
 
 test-rc16-application: $(RISCC_SIM) \
 		build/test/rc16/native/min/16/tb \
@@ -248,7 +254,11 @@ test-nano-application: $(RISCC_SIM) $(NANO_FIRMWARE_TB)
 	  --max-cycles 100000000
 	@echo "Nano riscc.mk application ISS/RTL PASS"
 
-test-rc32-application: $(RISCC_SIM) \
+build/test/application/mmio.bin: test/application/mmio.asm test/flat.ld \
+		$(RISCC_MC) $(RISCC_LLD) $(RISCC_OBJCOPY)
+	$(call ASSEMBLE_IMAGE,$<,min,--mattr=+rc32,,test/flat.ld)
+
+test-rc32-application: $(RISCC_SIM) build/test/application/mmio.bin \
 		$(foreach profile,$(RC32_PROFILES),build/test/rc32/$(profile)/16/tb)
 	@for profile in $(RC32_PROFILES); do \
 	  $(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=$$profile firmware || exit; \
@@ -260,6 +270,10 @@ test-rc32-application: $(RISCC_SIM) \
 	  sim_flags="--rc32"; \
 	  test "$$profile" = sys && sim_flags="--rc32-sys"; \
 	  test "$$profile" = full && sim_flags="--rc32-full"; \
+	  $(RISCC_SIM) build/test/application/mmio.bin $$sim_flags --require-result \
+	    --max-insns 1000 || exit; \
+	  build/test/rc32/$$profile/16/tb build/test/application/mmio.bin \
+	    --max-cycles 100000 || exit; \
 	  $(RISCC_SIM) $$image $$sim_flags --require-result \
 	    --max-insns 5000000 || exit; \
 	  build/test/rc32/$$profile/16/tb $$image \

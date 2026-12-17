@@ -455,7 +455,9 @@ def validate_image(row: dict, unicorn_path: Path | None) -> str:
     emulator.mem_write(0, data)
 
     state = {"timer": 0, "output": bytearray(), "status": None}
-    timer_low, timer_high, uart, status = 0xffffffe0, 0xffffffe4, 0xfff0, 0xfffe
+    timer_low, timer_high = 0xffffffd0, 0xffffffd4
+    uart, status = 0xffffffe0, 0xfffffffc
+    emulator.mem_write(0xffffffe4, struct.pack("<I", 1))  # UART TX ready
 
     def read_hook(uc, _access, address, _size, _value, _user):
         if address == timer_low:
@@ -474,7 +476,7 @@ def validate_image(row: dict, unicorn_path: Path | None) -> str:
             uc.emu_stop()
 
     emulator.hook_add(UC_HOOK_MEM_READ, read_hook, begin=timer_low, end=timer_high + 3)
-    emulator.hook_add(UC_HOOK_MEM_WRITE, write_hook, begin=uart, end=status + 1)
+    emulator.hook_add(UC_HOOK_MEM_WRITE, write_hook, begin=uart, end=status + 3)
     if target.startswith("cortex-"):
         initial_sp, reset = struct.unpack_from("<II", data)
         if initial_sp != 0xfff0 or not reset & 1:

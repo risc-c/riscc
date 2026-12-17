@@ -219,7 +219,7 @@ def run(args: argparse.Namespace) -> dict:
         image = args.build_dir / benchmark / "embench.bin"
         elf = args.build_dir / benchmark / "embench.elf"
         data = image.read_bytes()
-        if len(data) > 0xFFF0:
+        if len(data) > 0x10000:
             raise ValueError(f"image exceeds fixture SRAM: {image}")
         memh = image.with_suffix(".memh")
         memh.write_text(

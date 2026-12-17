@@ -2,15 +2,16 @@
 #define RISCC_COMPILER_BENCH_H
 
 #include <stdint.h>
+#include <riscc/platform.h>
 
 #define BENCH_NOINLINE __attribute__((noinline))
-#define BENCH_RESULT (*(volatile uint16_t *)0xfffeu)
+#define BENCH_RESULT RISCC_MMIO_WORD(RISCC_TEST_RESULT)
 
 // Simulation timing markers: iteration count starts the interval; zero ends it.
 static inline void bench_mark(uint16_t iterations)
 {
     __asm__ volatile ("" ::: "memory");
-    *(volatile uint16_t *)0xfffcu = iterations;
+    RISCC_MMIO_WORD(RISCC_TEST_MARKER) = iterations;
     __asm__ volatile ("" ::: "memory");
 }
 

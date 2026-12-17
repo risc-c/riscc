@@ -694,8 +694,9 @@ SDRAM. Their difference measures cache lookup, refill and port contention,
 not the benefit of caching slow memory.
 
 The CoreMark fixture exposes a simulated 64-bit cycle counter: reading
-`0xffffffe0` snapshots the counter and returns its low half; `0xffffffe4`
-returns the high half. These addresses serve the UART on the boards.
+`0xffffffd0` snapshots the counter and returns its low half; `0xffffffd4`
+returns the high half. The fixture UART uses the board addresses
+`0xffffffe0` (data) and `0xffffffe4` (status).
 
 ### Comparison with other cores
 

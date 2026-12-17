@@ -283,18 +283,18 @@ fir_inner:
 done:
         LDPC r7, .Lpass_code
         LDPC r6, .Lresult_port
-        STH r7, [r6]
+        ST  r7, [r6+0]
         HALT
 fail:
         LDPC r6, .Lfail_base
         ADD r7, r7, r6
         LDPC r6, .Lresult_port
-        STH r7, [r6]
+        ST  r7, [r6+0]
         HALT
         .p2align 2
 .Lpass_code:   .long 0x600D
 .Lfail_base:   .long 0x0BA0
-.Lresult_port: .long 0xFFFE
+.Lresult_port: .long 0xFFFFFFFC
 
 .data
 src_str:      .asciz "Hello, RISC-C16!"

@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <riscc/platform.h>
 #ifdef __RISCC_SYS__
 #include <riscc/interrupt.h>
 #endif
@@ -27,9 +28,7 @@ static volatile uint32_t irq_mix;
 
 static __attribute__((noinline)) void application_irq_handler(void)
 {
-    volatile uint16_t *const irq_cause =
-        (volatile uint16_t *)(uintptr_t)UINT32_C(0xfffa);
-    uint32_t cause = *irq_cause;
+    uint32_t cause = RISCC_MMIO_WORD(RISCC_TEST_IRQ);
     uint32_t left = UINT32_C(0x12345678) + cause;
     uint32_t right = UINT32_C(0x0f0f0f0f) ^ cause;
 
@@ -40,7 +39,7 @@ static __attribute__((noinline)) void application_irq_handler(void)
 
 static void fail(uint16_t code)
 {
-    *(volatile uint16_t *)(uintptr_t)UINT32_C(0xfffe) = code;
+    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = code;
     for (;;)
         __asm__ volatile("" ::: "memory");
 }
@@ -95,7 +94,7 @@ int main(void)
 
 #ifdef __RISCC_SYS__
     riscc_irq_set_handler(application_irq_handler);
-    *(volatile uint16_t *)(uintptr_t)UINT32_C(0xfffa) = 1;
+    RISCC_MMIO_WORD(RISCC_TEST_IRQ) = 1;
     riscc_irq_enable();
     while (!irq_count)
         __asm__ volatile("" ::: "memory");
@@ -105,6 +104,6 @@ int main(void)
 #endif
 
     free(copy);
-    *(volatile uint16_t *)(uintptr_t)UINT32_C(0xfffe) = UINT16_C(0x600d);
+    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = UINT16_C(0x600d);
     return 0;
 }

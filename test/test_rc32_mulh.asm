@@ -56,7 +56,7 @@ fail:
         LDPC    r7, fail_value
 finish:
         LDPC    r6, result_address
-        STH     r7, [r6]
+        ST      r7, [r6+0]
         HALT
 
         .p2align 2
@@ -69,4 +69,4 @@ high_square:    .long 0xfffffffe
 sign_bit:       .long 0x80000000
 pass_value:     .long 0x600d
 fail_value:     .long 0x0bad
-result_address: .long 0xfffe
+result_address: .long 0xfffffffc

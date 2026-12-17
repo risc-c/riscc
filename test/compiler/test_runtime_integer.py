@@ -82,6 +82,7 @@ def oracle(bits, a, b, count, native, full):
 # must not be able to hide a wrong result. The paired ABI is little-endian.
 PROBE = r"""
 #include <stdint.h>
+#include <riscc/platform.h>
 typedef uintBITS_t U;
 typedef intBITS_t S;
 extern U __mulTAG3(U,U), __udivTAG3(U,U), __umodTAG3(U,U), __udivmodTAG4(U,U,U*);
@@ -119,7 +120,7 @@ int main(void) {
 #endif
 #endif
     }
-    *(volatile uint16_t *)0xfffeu = out == results + COUNT ? 0x600d : 0xbad;
+    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = out == results + COUNT ? 0x600d : 0xbad;
     return 0;
 }
 """

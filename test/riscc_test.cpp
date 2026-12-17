@@ -7,22 +7,17 @@
 // Memory model: 32K x 16 synchronous single-port RAM (1-cycle read latency,
 // like a synchronous FPGA RAM). Loads a little-endian binary image at word 0.
 //
-// I/O page: the top 16 bytes (0xFFF0..0xFFFF, words 0x7FF8..0x7FFF) are
-// word-wide I/O registers, out of reach of code/data that grow from 0.
-// Current map (mirrored by both ISSes):
-//   0xFFF0                 UART data: write TX, read RX
-//   0xFFF2                 UART state: write enables, read status
-//   0xFFFA (word 0x7FFD)  test IRQ: write raises; read returns cause and acks
-//   0xFFFE (word 0x7FFF)  result word: 0x600D pass, anything else fail
+// The final eight native words are MMIO. Decode before mirroring RAM so
+// RC32 MMIO never touches the top of the low 64 KiB window.
 // Usage: tb <image.bin> [max_cycles] [--max-cycles N] [--irq-at N]
 //           [--trace] [--dump-written] [--uart-expect-line TEXT]
 //           [--mem-stall-seed N] [--stop-at-write BYTE_ADDR]
 //           [--report-write BYTE_ADDR] [--report-stalls]
-// --irq-at raises one IRQ at cycle N (deterministic IRQ tests without the
-// store-to-0xFFFA trigger). A read from 0xFFFA acknowledges it. Exit status
-// follows the result word.
+// --irq-at raises one IRQ at cycle N. Reading the test IRQ port acknowledges
+// it. Exit status follows the result word (0x600D means pass).
 // --uart-expect-line supplies an always-ready TX UART and succeeds when the
-// emitted line matches TEXT.
+// emitted line matches TEXT. RC32 uses the SDK's 32-bit UART registers at
+// 0xFFFFFFE0 (data) and 0xFFFFFFE4 (status) instead of the RC16 pair.
 // --trace requires a RISCC_TRACE/RISCC_TB_TRACE build and prints one
 // architectural TRACE line per committed instruction.
 
@@ -46,6 +41,40 @@
 
 static uint16_t mem[32768];
 static uint8_t mem_written[32768];
+
+// All testbench buses use halfword addresses, including split RC32 accesses.
+#ifdef RISCC_TB_RC32
+static constexpr uint32_t io_base = 0xffffffe0u >> 1;
+static constexpr uint32_t stride = 2;
+#else
+static constexpr uint32_t io_base = 0xfff0u >> 1;
+static constexpr uint32_t stride = 1;
+#endif
+static constexpr uint32_t uart_data_addr = io_base;
+static constexpr uint32_t uart_state_addr = io_base + stride;
+static constexpr uint32_t timer_addr = io_base + 2 * stride;
+static constexpr uint32_t irq_state_addr = io_base + 3 * stride;
+static constexpr uint32_t test_irq_addr = io_base + 5 * stride;
+static constexpr uint32_t result_addr = io_base + 7 * stride;
+
+// The generic fixture models a 50 MHz clock and a 1 kHz one-shot timer.
+static uint16_t ticks, countdown;
+static bool timer_pending, timer_enabled;
+static uint16_t result, irq_write;
+static bool irq_written;
+
+static uint16_t read_fixture(uint32_t addr, bool uart_enabled)
+{
+    if (addr == uart_state_addr && (uart_enabled || stride == 2))
+        return 1;
+    if (addr == timer_addr)
+        return ticks;
+    if (addr == irq_state_addr)
+        return timer_pending ? 2 : 0;
+    if (addr == result_addr)
+        return result;
+    return stride == 2 && addr >= io_base ? 0 : mem[addr & 0x7FFF];
+}
 
 #ifdef RISCC_TB_NANO_RAM
 // Load the local portion of the same flat image and include EBR stores in
@@ -233,7 +262,12 @@ int main(int argc, char **argv)
             irq_at_fired = 1;
             external_irq_pending = 1;
         }
-        top->irq = irq;
+        if (cyc > 4 && (cyc - 4) % 50000 == 0) {
+            ++ticks;
+            if (countdown && --countdown == 0)
+                timer_pending = true;
+        }
+        top->irq = irq || (timer_enabled && timer_pending);
 
         uint32_t addr = 0;
         int      we = 0;
@@ -275,12 +309,9 @@ int main(int argc, char **argv)
             immediate_accept = 1;
             if (!we) {
                 const int response_irq_read = !top->rst &&
-                    (addr & 0x7FFF) == 0x7FFD;
-                const int response_uart_state =
-                    uart_expect_line && !top->rst &&
-                    (addr & 0x7FFF) == 0x7FF9;
+                    addr == test_irq_addr;
                 const uint16_t response = response_irq_read ? (irq ? 1 : 0) :
-                    (response_uart_state ? 1 : mem[addr & 0x7FFF]);
+                    read_fixture(addr, uart_expect_line && !top->rst);
                 pending_rdata =
                     ((wmask & 1) ? (response & 0x00FF) : 0) |
                     ((wmask & 2) ? (response & 0xFF00) : 0);
@@ -322,12 +353,9 @@ int main(int argc, char **argv)
             // their response is delayed until the ACK edge.
             if (!we && !immediate_accept) {
                 const int response_irq_read = !top->rst &&
-                    (addr & 0x7FFF) == 0x7FFD;
-                const int response_uart_state =
-                    uart_expect_line && !top->rst &&
-                    (addr & 0x7FFF) == 0x7FF9;
+                    addr == test_irq_addr;
                 const uint16_t response = response_irq_read ? (irq ? 1 : 0) :
-                    (response_uart_state ? 1 : mem[addr & 0x7FFF]);
+                    read_fixture(addr, uart_expect_line && !top->rst);
                 pending_rdata =
                     ((wmask & 1) ? (response & 0x00FF) : 0) |
                     ((wmask & 2) ? (response & 0xFF00) : 0);
@@ -397,12 +425,9 @@ int main(int argc, char **argv)
 
         if (mem_pending && mem_wait == 0) {
             const int response_irq_read = !we && !top->rst &&
-                (addr & 0x7FFF) == 0x7FFD;
-            const int response_uart_state =
-                uart_expect_line && !we && !top->rst &&
-                (addr & 0x7FFF) == 0x7FF9;
+                addr == test_irq_addr;
             const uint16_t response = response_irq_read ? (irq ? 1 : 0) :
-                (response_uart_state ? 1 : mem[addr & 0x7FFF]);
+                read_fixture(addr, uart_expect_line && !we && !top->rst);
             top->mem_rdata =
                 ((wmask & 1) ? (response & 0x00FF) : 0) |
                 ((wmask & 2) ? (response & 0xFF00) : 0);
@@ -423,12 +448,7 @@ int main(int argc, char **argv)
 
         // Sample the core's memory request during the current (pre-edge) cycle
         addr = top->mem_addr;
-#ifdef RISCC_TB_RC32
-        // The generic fixture owns a 64 KiB physical RAM window.  RC32's
-        // architectural address can be wider, so alias its low window before
-        // testing the common result and IRQ MMIO locations.
-        addr &= 0x7fff;
-#endif
+
         we = top->mem_we;
         wdata = top->mem_wdata;
         wmask = top->mem_wmask;
@@ -447,8 +467,8 @@ int main(int argc, char **argv)
 
         // Synchronous memory commits at the posedge
         const int test_irq_read = request_accepted &&
-            !we && !top->rst && fixture_addr == 0x7FFD;
-        const uint16_t test_irq_cause = top->irq ? 1 : 0;
+            !we && !top->rst && addr == test_irq_addr;
+        const uint16_t test_irq_cause = irq ? 1 : 0;
         if (test_irq_read) {
             if (external_irq_pending) {
                 external_irq_pending = 0;
@@ -459,22 +479,33 @@ int main(int argc, char **argv)
 
         if (request_accepted && we && !top->rst)
         {
-            uint16_t old = mem[fixture_addr];
+            const bool ram = stride == 1 || addr < io_base;
+            uint16_t old = ram ? mem[fixture_addr] : 0;
             uint16_t nw  = old;
             if (wmask & 1) nw = (uint16_t)((nw & 0xFF00) | (wdata & 0x00FF));
             if (wmask & 2) nw = (uint16_t)((nw & 0x00FF) | (wdata & 0xFF00));
-            mem[fixture_addr] = nw;
-            mem_written[fixture_addr] = 1;
-            if (fixture_addr == 0x7FFD) irq = 1; // byte 0xFFFA: raise irq
-            if (fixture_addr == 0x7FFF) done = 1; // byte 0xFFFE: result word
-            if (stop_at_write >= 0 && fixture_addr ==
-                    ((static_cast<uint64_t>(stop_at_write) >> 1) & 0x7fff))
+            if (addr == timer_addr) {
+                countdown = nw;
+                timer_pending = false;
+            } else if (addr == irq_state_addr) {
+                timer_enabled = (nw & 2) != 0;
+            } else if (addr == test_irq_addr) {
+                irq = 1;
+                irq_written = true;
+                irq_write = nw;
+            } else if (addr == result_addr) {
+                result = nw;
+                done = 1;
+            } else if (ram) {
+                mem[fixture_addr] = nw;
+                mem_written[fixture_addr] = 1;
+            }
+            if (stop_at_write >= 0 && addr == (static_cast<uint64_t>(stop_at_write) >> 1))
                 marker_done = 1;
-            if (report_at_write >= 0 && fixture_addr ==
-                    ((static_cast<uint64_t>(report_at_write) >> 1) & 0x7fff))
+            if (report_at_write >= 0 && addr == (static_cast<uint64_t>(report_at_write) >> 1))
                 printf("MARKER cycle=%llu value=%u\n",
                     (unsigned long long)cyc, unsigned(nw));
-            if (uart_expect_line && fixture_addr == 0x7FF8 && (wmask & 1))
+            if (uart_expect_line && addr == uart_data_addr && (wmask & 1))
             {
                 const char ch = char(wdata & 0xFF);
                 putchar(ch);
@@ -504,10 +535,8 @@ int main(int argc, char **argv)
 #endif
 #else
         if (request_complete && !we) {
-            const int uart_state_read =
-                uart_expect_line && !top->rst && fixture_addr == 0x7FF9;
             rdata = test_irq_read ? test_irq_cause :
-                (uart_state_read ? 1 : mem[addr & 0x7FFF]);
+                read_fixture(addr, uart_expect_line && !top->rst);
         }
 #endif
 
@@ -531,7 +560,6 @@ int main(int argc, char **argv)
             done_trace_age++;
     }
 
-    uint16_t result = mem[0x7FFF];   // byte address 0xFFFE
     if (uart_expect_line)
     {
         if (!uart_done)
@@ -562,7 +590,10 @@ int main(int argc, char **argv)
     {
         for (size_t i = 0; i < sizeof mem / sizeof mem[0]; i++)
             if (mem_written[i])
-            printf("MEM 0x%04X 0x%04X\n", (unsigned)i, (unsigned)mem[i]);
+                printf("MEM 0x%04X 0x%04X\n", (unsigned)i, (unsigned)mem[i]);
+        if (irq_written)
+            printf("MEM 0x%04X 0x%04X\n", test_irq_addr, unsigned(irq_write));
+        printf("MEM 0x%04X 0x%04X\n", result_addr, unsigned(result));
     }
     printf("done after %llu cycles, result=0x%04X: %s\n",
         (unsigned long long)cyc, result,

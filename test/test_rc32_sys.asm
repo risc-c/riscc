@@ -15,8 +15,8 @@
 
 irq_vector:
         LDI     r2, 0
-        ADDI    r2, -6
-        LDH     r3, [r2]
+        ADDI    r2, -12
+        LD      r3, [r2+0]
         LDI     r1, 1
         CLI
         STI
@@ -62,9 +62,9 @@ irq_wait_high:
         ; The RTL testbench injects a held external IRQ.  Give the atomic ISS
         ; the equivalent pending level through the shared test MMIO register.
         LDI     r2, 0
-        ADDI    r2, -6
+        ADDI    r2, -12
         LDI     r1, 1
-        STH     r1, [r2]
+        ST      r1, [r2+0]
 .endif
         STI
 loop:
@@ -81,8 +81,8 @@ loop:
         ADD     r1, r1, r1
         ORI     r1, 0x0d
         LDI     r7, 0
-        ADDI    r7, -2
-        .short  0xcf5a             ; STH r1, [r7]
+        ADDI    r7, -4
+        ST      r1, [r7+0]
 
 fail:
         HALT

@@ -25,8 +25,8 @@ static volatile unsigned errors, short_run;
  * snapshot, so timer rollover cannot tear a read. These are not ISA CSRs. */
 static CORE_TICKS read_cycles(void)
 {
-    uint32_t low = *(volatile uint32_t *)0xffffffe0u;
-    uint32_t high = *(volatile uint32_t *)0xffffffe4u;
+    uint32_t low = *(volatile uint32_t *)0xffffffd0u;
+    uint32_t high = *(volatile uint32_t *)0xffffffd4u;
     return ((CORE_TICKS)high << 32) | low;
 }
 
@@ -61,11 +61,10 @@ void portable_init(core_portable *port, int *argc, char *argv[])
     port->portable_id = 1;
 }
 
-/* The fixture's TX is always ready. The RC32 ISS accepts these writes as
- * ordinary memory; its terminal status still checks the upstream CRC tests. */
+/* The fixture always accepts TX writes. */
 int putchar(int character)
 {
-    *(volatile uint16_t *)0xfff0u = (unsigned char)character;
+    *(volatile uint32_t *)0xffffffe0u = (unsigned char)character;
     return (unsigned char)character;
 }
 
@@ -100,7 +99,7 @@ void portable_fini(core_portable *port)
            (unsigned long)(ticks >> 32), (unsigned long)ticks,
            (unsigned long)seed4_volatile, (unsigned long)COREMARK_CLOCK_HZ,
            short_run, errors);
-    *(volatile uint16_t *)0xfffeu = errors ? 0xbad0u : 0x600du;
+    *(volatile uint32_t *)0xfffffffcu = errors ? 0xbad0u : 0x600du;
     for (;;)
         ;
 }

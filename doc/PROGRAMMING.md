@@ -51,6 +51,16 @@ build/test/rc16/native/full/16/tb build/hello/hello.bin \
   --max-cycles 1000000 --uart-expect-line 'Hello, RISC-C!'
 ```
 
+To switch the same output directory to RC32 Full, build its runtime first:
+
+```sh
+make -j16 RISCC_XLEN=32 PROFILE=full firmware build/test/rc32/full/16/tb
+make -C firmware/hello RISCC_XLEN=32 PROFILE=full
+build/tools/riscc_sim build/hello/hello.bin --rc32-full --uart
+build/test/rc32/full/16/tb build/hello/hello.bin \
+  --max-cycles 1000000 --uart-expect-line 'Hello, RISC-C!'
+```
+
 ### Start a new application
 
 Copy [`firmware/hello`](../firmware/hello/) and replace `hello.c`. For an
@@ -121,7 +131,8 @@ build/tools/riscc_sim build/application-rc32-mulhu/application.bin \
 ### Optimization settings
 
 The application fragment defaults to `-Oz` for Nano/Min and `-Os` for Sys/Full.
-Append `-O2` or `-O3` to `RISCC_CFLAGS` for speed-oriented builds. Libraries
+Append `-O2` or `-O3` to `RISCC_CFLAGS` for speed-oriented builds, or pass
+`APP_OPT=-O2` to the Hello World Makefile. Libraries
 have a separate `RISCC_LIB_OPT` setting, defaulting to `-Oz`; changing application
 flags does not rebuild or change prebuilt libraries.
 
@@ -136,18 +147,25 @@ before including `firmware/riscc.mk`.
 
 ### Application Makefiles
 
-The shared Makefile fragment defines variables, not build rules. For example:
+`riscc.mk` defines variables, not build rules. To reuse an output directory
+across targets, include `application.mk` after the default goal and depend on
+`$(RISCC_CONFIG)` when compiling objects and assembly listings. The stamp
+changes when the effective flags or runtime selection change. For example:
 
 ```make
 RISCC_ROOT := /path/to/riscc
 include $(RISCC_ROOT)/firmware/riscc.mk
 
+BUILD := .
+APP := program
 OBJ := program.o
 ELF := program.elf
 
 all: program.bin
 
-$(OBJ): program.c
+include $(RISCC_ROOT)/firmware/application.mk
+
+$(OBJ): program.c $(RISCC_CONFIG) $(MAKEFILE_LIST)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(RISCC_CFLAGS) -c $< -o $@
 
 $(ELF): $(OBJ) $(RISCC_LINKER_SCRIPT) $(RISCC_STARTFILES) $(RISCC_LIBRARIES)
@@ -225,8 +243,8 @@ data. It preserves object order within each group and never sorts archive
 members. Keep any sections that depend on fall-through out of the application
 list. Use the standard linker script selectors for text, rodata, data and bss.
 
-Each distinct image must pass a full ISS run (`0x600d` at `0xfffe`). The
-training symbol must survive linking and be called with a link register.
+Each distinct image must pass a full ISS run (`0x600d` in the test result
+register). The training symbol must survive linking and be called with a link register.
 The profiler models a warm replay of the first call, including callees.
 It requires at least four fewer misses and a 2% reduction in instructions
 plus weighted misses (11 per miss on RC16, 19 on RC32). Ties on misses favor
@@ -358,9 +376,10 @@ and `--fast-soft` estimate RC16 Fast timing with DSP and fabric multiplication. 
 RTL simulation whenever exact cycle behavior matters.
 
 The ISS stops when the program halts, exceeds its instruction limit, or writes
-the test result register. Address `0xfffe` is a testbench convention, not an
-application `exit()` service. Generic RC32 modes model the architectural
-core and test fixture; add `--board-rc32` for the board UART, timer, and framebuffer.
+the test result register. This register (`0xfffe` on RC16, `0xfffffffc` on
+RC32) is a testbench convention, not an application `exit()` service.
+`--uart` works on every profile; `--board-rc32` selects
+the board memory map, timer and framebuffer instead of the test fixture.
 
 ## 5. Runtime and platform reference
 
@@ -384,8 +403,10 @@ The linker scripts are:
 - [`firmware/rc32/unified.ld`](../firmware/rc32/unified.ld); and
 - [`firmware/nano/unified.ld`](../firmware/nano/unified.ld).
 
-They place code and data in one byte-addressed memory. By default the address
-space is 64 KiB and the high MMIO area starts at `0xfff0`. The RC32 board demos
+They place code and data in one byte-addressed memory. The default RAM window
+is 64 KiB. RC16 reserves the final 16 bytes for MMIO. RC32 uses all 64 KiB of
+low RAM, with the initial stack pointer at `0x10000` and peripheral registers
+starting at `0xffffffe0`. The RC32 board demos
 use 16 KiB of low SRAM and place devices in the top 64 KiB. A platform can set
 `__riscc_ram_length` and `__riscc_io_start` from its link to describe a
 different memory map.
@@ -485,30 +506,28 @@ provide its own `getchar`, `putchar`, `puts`, `clock`, and `time` services and
 set `RISCC_BSP_LIBRARY` before including `firmware/riscc.mk`.
 
 Use the names in [`<riscc/platform.h>`](../firmware/include/riscc/platform.h).
-The **generic simulator** uses the following byte addresses:
+The last eight native words of the address space have the same slot layout
+on every profile. Use `RISCC_MMIO_WORD` for aligned 16-bit accesses on RC16
+and 32-bit accesses on RC32. Register values occupy the low bits.
 
-| Byte address | Interface |
-|---:|---|
-| `0xfff0` | UART data: write TX byte; read and consume RX byte |
-| `0xfff2` | UART status and IRQ-enable bits |
-| `0xfff4` | One-shot timer on write; free-running 1 kHz counter on read |
-| `0xfff6` | Timer/UART interrupt pending bits on read and enable mask on write |
-| `0xfff8` | Board LED output |
-| `0xfffa` | Test IRQ injection/acknowledgement; ISS and generic RTL tests only |
-| `0xfffe` | Test result; ISS and generic RTL tests only |
+| RC16 byte address | RC32 byte address | Interface |
+|---:|---:|---|
+| `0xfff0` | `0xffffffe0` | UART data: write TX byte; read and consume RX byte |
+| `0xfff2` | `0xffffffe4` | UART status on read, IRQ enables on write |
+| `0xfff4` | `0xffffffe8` | Timer: write one-shot delay, read free-running 16-bit ticks |
+| `0xfff6` | `0xffffffec` | Read pending IRQs or write enables: UART bit 0, timer bit 1 |
+| `0xfff8` | `0xfffffff0` | Board LED output |
+| `0xfffa` | `0xfffffff4` | Test IRQ: write to raise, read to acknowledge |
+| `0xfffc` | `0xfffffff8` | Reserved for benchmark timing markers |
+| `0xfffe` | `0xfffffffc` | Test result: write `0x600d` to pass |
+
+The last three slots are fixture-only, not board devices. Generic timers run
+at 1 kHz; Sys and Full support interrupts. Rebuild older RC32 test images:
+low addresses such as `0xfff4` and `0xfffe` now access RAM, not peripherals.
 
 The **RC32 board demos** define `RISCC_BOARD_DEMO`. Use `--rc32-full --board-rc32`
-for the same map in the ISS. Access these registers as aligned 32-bit words;
-peripheral values occupy the low bits. There is no test IRQ or result register.
-
-| Byte address | Interface |
-|---:|---|
-| `0xfffff800..0xfffffbff` | Write-only palette, 256 words of `0x00RRGGBB` |
-| `0xffffffe0` | UART data: write TX byte; read and consume RX byte |
-| `0xffffffe4` | UART status and IRQ-enable bits |
-| `0xffffffe8` | Write a nonzero delay in frames to arm the timer; read the free-running 16-bit frame counter |
-| `0xffffffec` | Read pending interrupts or write the enable mask: UART bit 0, timer bit 1 |
-| `0xfffffff0` | Board LED output |
+for the board memory map and 60 Hz frame timer in the ISS. The board-only
+write-only palette occupies `0xfffff800..0xfffffbff`.
 
 The framebuffer at `RISCC_FRAMEBUFFER_BASE` (`0x10000000`) stores one palette
 index per pixel. The row stride is `RISCC_FRAMEBUFFER_WIDTH` (640 bytes).

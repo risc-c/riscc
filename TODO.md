@@ -5,12 +5,7 @@ separate development track, not a prerequisite for release.
 
 ## SDK and simulator
 
-- [ ] *HIGH* Prevent stale application builds when changing XLEN, profile,
-  extensions or optimization flags. Test switching targets in the same build
-  directory and check the resulting ELF flags.
-- [ ] *HIGH* Make the RC32 SDK console work in the ISS. Match UART addresses
-  and access widths across the BSP, linker script and simulated platform.
-  Run Hello World on the ISS and RTL for every supported profile.
+
 - [ ] Load ELF files directly in the ISS. Select the target from ELF metadata,
   show symbols in traces and distinguish literal pools from instructions.
 - [ ] Add breakpoints, single stepping, register and memory inspection, then

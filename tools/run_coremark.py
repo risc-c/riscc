@@ -289,7 +289,7 @@ def run(args: argparse.Namespace) -> dict:
     for mode in CRCS:
         image = args.build_dir / mode / "coremark.bin"
         data = image.read_bytes()
-        if len(data) > 0xfff0:
+        if len(data) > 0x10000:
             raise ValueError(f"image exceeds fixture SRAM: {image}")
         memh = image.with_suffix(".memh")
         memh.write_text(

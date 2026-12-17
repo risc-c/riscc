@@ -15,8 +15,8 @@ module riscc_cached_test_top #(
     parameter integer MULH = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0,
-    // The C++ fixture maps MMIO in byte addresses with bit 15 set on both
-    // RC16 and RC32 configurations.
+    // Keep the upper half of the 64 KiB test window uncached for memory
+    // comparisons. Native top-of-address-space MMIO also sets bit 15.
     parameter integer DCACHE_UNCACHED_BIT = 15
 ) (
     input  wire             clk,

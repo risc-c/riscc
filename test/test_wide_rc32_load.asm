@@ -97,8 +97,8 @@
 irq_handler:
         MTS     S1, r0
         MTS     S2, r1
-        LIT     r1, 0xFFFA
-        LDH     r0, [r1]
+        LIT     r1, 0xFFFFFFF4
+        LD      r0, [r1+0]
         MFS     r1, S2
         MFS     r0, S1
         RETI    S0
@@ -141,6 +141,6 @@ aliases_done:
 .endif
         CONST   r7, 0x600D
 finish:
-        LIT     r6, 0xFFFE
-        STH     r7, [r6]
+        LIT     r6, 0xFFFFFFFC
+        ST      r7, [r6+0]
         HALT

@@ -26,20 +26,21 @@
 namespace
 {
 
-// The top sixteen words are permanently reserved for board I/O and test
-// control. The ISS models the shared board timer/IRQ subset as well as its
-// test-only control registers.
+// The top eight native words are I/O slots. RC16 constants below are
+// halfword indices; the RC32 decoder uses full byte addresses.
 constexpr uint16_t TIMER_W = 0x7ffa;      // byte 0xfff4: read ticks, write delay
 constexpr uint16_t IRQ_STATE_W = 0x7ffb;  // byte 0xfff6: read pending, write enables
 constexpr uint16_t UART_DATA_W = 0x7ff8;  // byte 0xfff0: write TX, read RX
 constexpr uint16_t UART_STATE_W = 0x7ff9; // byte 0xfff2: read status, write IRQ enables
 constexpr uint16_t TEST_IRQ_W = 0x7ffd;   // byte 0xfffa: read ack, write raise
 constexpr uint16_t RESULT_W = 0x7fff;     // byte 0xfffe: test result
-constexpr uint32_t BOARD_UART_DATA = 0xffffffe0u;
-constexpr uint32_t BOARD_UART_STATE = 0xffffffe4u;
-constexpr uint32_t BOARD_TIMER = 0xffffffe8u;
-constexpr uint32_t BOARD_IRQ_STATE = 0xffffffecu;
-constexpr uint32_t BOARD_LED = 0xfffffff0u;
+constexpr uint32_t RC32_UART_DATA = 0xffffffe0u;
+constexpr uint32_t RC32_UART_STATE = 0xffffffe4u;
+constexpr uint32_t RC32_TIMER = 0xffffffe8u;
+constexpr uint32_t RC32_IRQ_STATE = 0xffffffecu;
+constexpr uint32_t RC32_LED = 0xfffffff0u;
+constexpr uint32_t RC32_TEST_IRQ = 0xfffffff4u;
+constexpr uint32_t RC32_TEST_RESULT = 0xfffffffcu;
 constexpr uint32_t BOARD_PALETTE_BASE = 0xfffff800u;
 constexpr uint32_t BOARD_PALETTE_END = BOARD_PALETTE_BASE + 256u * 4u;
 constexpr uint16_t RESET_PC = 0x0000;
@@ -999,6 +1000,7 @@ struct RC32Sim
     uint64_t cycles = 3;
     uint64_t trace_steps = 0;
 
+    uint16_t result = 0;
     Sim peripherals;
     uint64_t peripheral_cycles = 3;
 
@@ -1015,31 +1017,16 @@ struct RC32Sim
         }
     }
 
-    bool fixture_io(uint32_t baddr) const
-    {
-        return !opts.board_rc32 && static_cast<uint16_t>(baddr) >= 0xfff0;
-    }
-
-    uint32_t halfword_address(uint32_t baddr) const
-    {
-        return fixture_io(baddr) ?
-            static_cast<uint32_t>(static_cast<uint16_t>(baddr) >> 1) :
-            (baddr >> 1);
-    }
-
     bool board_memory(uint32_t baddr) const
     {
         const uint32_t sdram_end = opts.fb_icepi ? 0x12000000u : 0x14000000u;
         return baddr < 16384 || (baddr >= 0x10000000u && baddr < sdram_end);
     }
 
-    bool board_mmio_word(uint32_t baddr) const
+    bool mmio_word(uint32_t baddr) const
     {
-        return baddr == BOARD_UART_DATA || baddr == BOARD_UART_STATE ||
-               baddr == BOARD_TIMER || baddr == BOARD_IRQ_STATE ||
-               baddr == BOARD_LED ||
-               (baddr >= BOARD_PALETTE_BASE && baddr < BOARD_PALETTE_END &&
-                (baddr & 3u) == 0u);
+        return (baddr >= RC32_UART_DATA && baddr <= RC32_LED) ||
+               (opts.board_rc32 ? board_palette_word(baddr) : baddr >= RC32_TEST_IRQ);
     }
 
     bool board_palette_word(uint32_t baddr) const
@@ -1048,37 +1035,45 @@ struct RC32Sim
                (baddr & 3u) == 0u;
     }
 
-    uint32_t load_board_word(uint32_t baddr)
+    uint32_t load_mmio_word(uint32_t baddr)
     {
         if (board_palette_word(baddr))
             return 0;
 
         switch (baddr)
         {
-        case BOARD_UART_DATA:
+        case RC32_UART_DATA:
             {
                 const uint32_t value = peripherals.uart_rx_data;
                 peripherals.uart_rx_ready = false;
                 peripherals.uart_rx_overflow = false;
                 return value;
             }
-        case BOARD_UART_STATE:
+        case RC32_UART_STATE:
             return static_cast<uint32_t>(
                 (peripherals.uart_rx_overflow ? 4 : 0) |
                 (peripherals.uart_rx_ready ? 2 : 0) |
                 (peripherals.uart_tx_ready ? 1 : 0));
-        case BOARD_TIMER:
+        case RC32_TIMER:
             return peripherals.ticks;
-        case BOARD_IRQ_STATE:
+        case RC32_IRQ_STATE:
             return peripherals.peripheral_pending();
-        case BOARD_LED:
+        case RC32_TEST_IRQ:
+        {
+            const uint32_t cause = irq_line ? 1 : 0;
+            irq_line = false;
+            return cause;
+        }
+        case RC32_TEST_RESULT:
+            return result;
+        case RC32_LED:
             return 0;
         default:
             return 0;
         }
     }
 
-    void store_board_word(uint32_t baddr, uint32_t value)
+    void store_mmio_word(uint32_t baddr, uint32_t value)
     {
         if (board_palette_word(baddr))
         {
@@ -1092,7 +1087,7 @@ struct RC32Sim
 
         switch (baddr)
         {
-        case BOARD_UART_DATA:
+        case RC32_UART_DATA:
             if (opts.uart_enabled())
             {
                 std::putchar(static_cast<unsigned char>(value));
@@ -1100,50 +1095,44 @@ struct RC32Sim
                 peripherals.uart_tx_ready = true;
             }
             return;
-        case BOARD_UART_STATE:
+        case RC32_UART_STATE:
             if (opts.uart_enabled())
                 peripherals.uart_irq_en = static_cast<uint8_t>(value & 3);
             return;
-        case BOARD_TIMER:
+        case RC32_TIMER:
             peripherals.timer_count = static_cast<uint16_t>(value);
             peripherals.timer_pending = false;
             return;
-        case BOARD_IRQ_STATE:
+        case RC32_IRQ_STATE:
             peripherals.irq_enable = static_cast<uint8_t>(value & 3);
             return;
-        case BOARD_LED:
+        case RC32_TEST_IRQ:
+            irq_line = true;
+            break;
+        case RC32_TEST_RESULT:
+            result = static_cast<uint16_t>(value);
+            done = true;
+            break;
+        case RC32_LED:
             return;
         default:
             return;
         }
+        // Record test-port writes in the same halfword format as RAM dumps.
+        mem[baddr >> 1] = static_cast<uint16_t>(value);
+        mem_written[baddr >> 1] = true;
     }
 
     uint16_t load_half(uint32_t baddr)
     {
         if (baddr & 1)
             throw std::runtime_error("unaligned RC32 halfword load");
-        if (opts.board_rc32)
-        {
-            const uint32_t word_addr = baddr & ~uint32_t(3);
-            if (board_mmio_word(word_addr))
-            {
-                if (board_palette_word(word_addr))
-                    return 0;
-                if (baddr != word_addr)
-                    return 0;
-                return static_cast<uint16_t>(load_board_word(word_addr));
-            }
-            if (!board_memory(baddr))
-                return 0;
-        }
-        const uint32_t waddr = halfword_address(baddr);
-        if (!opts.board_rc32 && waddr == TEST_IRQ_W)
-        {
-            const uint16_t cause = irq_line ? 1 : 0;
-            irq_line = false;
-            return cause;
-        }
-        auto it = mem.find(waddr);
+        const uint32_t word_addr = baddr & ~uint32_t(3);
+        if (mmio_word(word_addr))
+            return baddr == word_addr ? static_cast<uint16_t>(load_mmio_word(word_addr)) : 0;
+        if (opts.board_rc32 && !board_memory(baddr))
+            return 0;
+        auto it = mem.find(baddr >> 1);
         return it == mem.end() ? 0 : it->second;
     }
 
@@ -1151,35 +1140,25 @@ struct RC32Sim
     {
         if (baddr & 1)
             throw std::runtime_error("unaligned RC32 halfword store");
-        if (opts.board_rc32)
+        const uint32_t word_addr = baddr & ~uint32_t(3);
+        if (mmio_word(word_addr))
         {
-            const uint32_t word_addr = baddr & ~uint32_t(3);
-            if (board_mmio_word(word_addr))
-            {
-                if (board_palette_word(word_addr))
-                    return;
-                if (baddr == word_addr)
-                    store_board_word(word_addr, value);
-                return;
-            }
-            if (!board_memory(baddr))
-                return;
+            if (baddr == word_addr && !board_palette_word(word_addr))
+                store_mmio_word(word_addr, value);
+            return;
         }
-        const uint32_t waddr = halfword_address(baddr);
-        mem[waddr] = value;
-        mem_written[waddr] = true;
-        if (!opts.board_rc32 && waddr == TEST_IRQ_W)
-            irq_line = true;
-        if (!opts.board_rc32 && waddr == RESULT_W)
-            done = true;
+        if (opts.board_rc32 && !board_memory(baddr))
+            return;
+        mem[baddr >> 1] = value;
+        mem_written[baddr >> 1] = true;
     }
 
     uint32_t load_word(uint32_t baddr)
     {
         if (baddr & 3)
             throw std::runtime_error("unaligned RC32 word load");
-        if (opts.board_rc32 && board_mmio_word(baddr))
-            return load_board_word(baddr);
+        if (mmio_word(baddr))
+            return load_mmio_word(baddr);
         return static_cast<uint32_t>(load_half(baddr)) |
                (static_cast<uint32_t>(load_half(baddr + 2)) << 16);
     }
@@ -1188,9 +1167,9 @@ struct RC32Sim
     {
         if (baddr & 3)
             throw std::runtime_error("unaligned RC32 word store");
-        if (opts.board_rc32 && board_mmio_word(baddr))
+        if (mmio_word(baddr))
         {
-            store_board_word(baddr, value);
+            store_mmio_word(baddr, value);
             return;
         }
         store_half(baddr, static_cast<uint16_t>(value));
@@ -1201,12 +1180,12 @@ struct RC32Sim
     {
         uint32_t value;
         const uint32_t word_addr = baddr & ~uint32_t(3);
-        if (opts.board_rc32 && board_mmio_word(word_addr))
+        if (mmio_word(word_addr))
         {
             // Only the low UART byte consumes RX; other registers have no
             // read side effects and may expose bits in the second byte.
-            value = word_addr == BOARD_UART_DATA && baddr != word_addr ? 0 :
-                (load_board_word(word_addr) >> ((baddr & 3) * 8)) & 0xff;
+            value = word_addr == RC32_UART_DATA && baddr != word_addr ? 0 :
+                (load_mmio_word(word_addr) >> ((baddr & 3) * 8)) & 0xff;
         }
         else
         {
@@ -1222,12 +1201,12 @@ struct RC32Sim
     {
         const uint32_t half_addr = baddr & ~uint32_t(1);
         const uint32_t word_addr = baddr & ~uint32_t(3);
-        if (opts.board_rc32 && board_mmio_word(word_addr))
+        if (mmio_word(word_addr))
         {
             if (board_palette_word(word_addr))
                 return;
             if (baddr == word_addr)
-                store_board_word(word_addr, value & 0xff);
+                store_mmio_word(word_addr, value & 0xff);
             return;
         }
         const uint16_t old = load_half(half_addr);
@@ -1263,16 +1242,12 @@ struct RC32Sim
 
     void step()
     {
-        if (opts.board_rc32)
-        {
-            peripherals.advance_cycles(cycles - peripheral_cycles);
-            peripheral_cycles = cycles;
-            peripherals.service_uart();
-        }
+        peripherals.advance_cycles(cycles - peripheral_cycles);
+        peripheral_cycles = cycles;
+        peripherals.service_uart();
         const uint32_t pc_before = pc;
         const uint16_t ir = load_half(pc);
-        if (opts.rc32_sys && ie && (irq_line ||
-                (opts.board_rc32 && peripherals.peripheral_irq())))
+        if (opts.rc32_sys && ie && (irq_line || peripherals.peripheral_irq()))
         {
             s[0] = pc;
             ie = false;
@@ -1970,8 +1945,8 @@ int main(int argc, char **argv)
 
         if (opts.rc32)
         {
-            if (!opts.board_rc32 && (opts.fb_window || !opts.fb_dump_png.empty() || opts.uart))
-                throw std::runtime_error("framebuffer and UART models are not available in RC32 mode");
+            if (!opts.board_rc32 && (opts.fb_window || !opts.fb_dump_png.empty()))
+                throw std::runtime_error("RC32 framebuffer requires --board-rc32");
 
             RC32Sim sim(image, opts);
             const FramebufferLayout fb_layout = framebuffer_layout(opts);
@@ -1984,7 +1959,7 @@ int main(int argc, char **argv)
                 run_rc32_sim(sim, opts.max_insns);
             if (!opts.fb_dump_png.empty())
                 write_framebuffer_png(sim, fb_layout, opts.fb_dump_png);
-            const uint16_t result = sim.load_half(static_cast<uint32_t>(RESULT_W) << 1);
+            const uint16_t result = sim.result;
             const bool normal_halt = !opts.require_result &&
                 outcome == "HALT" && result == 0;
             const bool pass = result == 0x600d || normal_halt || window_closed;

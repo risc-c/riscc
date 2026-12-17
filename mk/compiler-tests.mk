@@ -417,7 +417,7 @@ define RC32_COMPILER_RULES
 $$(addprefix $$(RC32_COMPILER_BUILD)/$(1)/, \
 	$$(addsuffix .o,$$(RC32_COMPILER_MODULES))): \
 		$$(RC32_COMPILER_BUILD)/$(1)/%.o: test/compiler/rc32/%.c \
-		test/compiler/rc32/test.h $$(COMPILER_SHARED_HEADERS) \
+		test/compiler/rc32/test.h firmware/include/riscc/platform.h $$(COMPILER_SHARED_HEADERS) \
 		$$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RC32_COMPILER_TARGET_FLAGS) \
@@ -504,7 +504,7 @@ $(foreach profile,$(RC32_COMPILER_PROFILES), \
 	compiler-rc32-irq-sys compiler-rc32-irq-full
 
 $(RC32_COMPILER_IRQ).o: test/compiler/rc32/irq_smoke.c \
-		firmware/include/riscc/interrupt.h $(RISCC_CLANG)
+		firmware/include/riscc/interrupt.h firmware/include/riscc/platform.h $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RC32_COMPILER_TARGET_FLAGS) $(RC32_COMPILER_CFLAGS) \
 	  -Ifirmware/include -c $< -o $@
@@ -526,10 +526,11 @@ $(RC32_COMPILER_IRQ).bin: $(RC32_COMPILER_IRQ).elf $(RISCC_OBJCOPY)
 	$(RISCC_OBJCOPY) -O binary $< $@
 
 compiler-rc32-irq-profile: $(RC32_COMPILER_IRQ).bin $(RISCC_SIM) \
-		$(RC32_COMPILER_TB)
+		$(RC32_COMPILER_TB) $(COMPILER_BUILD)/libc/o2/timer.bin
 	$(RISCC_SIM) $(RC32_COMPILER_IRQ).bin $(RC32_SIM_FLAGS_$(PROFILE)) \
 	  $(COMPILER_SIM_FEATURE_FLAGS) --max-insns $(COMPILER_MAX_INSNS)
 	$(RC32_COMPILER_TB) $(RC32_COMPILER_IRQ).bin --max-cycles 10000000
+	$(RC32_COMPILER_TB) $(COMPILER_BUILD)/libc/o2/timer.bin --max-cycles 1000000
 
 define RC32_COMPILER_IRQ_PROFILE_RULE
 compiler-rc32-irq-$(1): llvm-riscc
@@ -567,7 +568,7 @@ define C_ABI_COMPILER_RULES
 $$(call c_abi_compiler_objects,$(1)): \
 		$$(C_ABI_COMPILER_BUILD)/$(1)/%.o: \
 		$$(C_ABI_COMPILER_SOURCE_DIR)/%.c \
-		$$(C_ABI_COMPILER_SOURCE_DIR)/c_abi.h $$(RISCC_CLANG)
+		$$(C_ABI_COMPILER_SOURCE_DIR)/c_abi.h test/compiler/result.h $$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RISCC_TARGET_FLAGS) $$(CFLAGS_NO_OPT) \
 	  $$(OPT_FLAGS_$(1)) -std=c11 -I$$(C_ABI_COMPILER_SOURCE_DIR) \
@@ -658,7 +659,7 @@ define CPP_COMPILER_RULES
 $$(call cpp_compiler_objects,$(1)): \
 		$$(CPP_COMPILER_BUILD)/$(1)/%.o: \
 		$$(CPP_COMPILER_SOURCE_DIR)/%.cpp \
-		$$(CPP_COMPILER_SOURCE_DIR)/cpp_test.h $$(RISCC_CLANG)
+		$$(CPP_COMPILER_SOURCE_DIR)/cpp_test.h test/compiler/result.h $$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RISCC_TARGET_FLAGS) \
 	  $$(filter-out -O%,$$(RISCC_CXXFLAGS)) $$(OPT_FLAGS_$(1)) \
@@ -765,7 +766,7 @@ $$(COMPILER_BUILD)/benchmarks/$(1)/dhrystone.elf: \
 
 $$(COMPILER_BUILD)/benchmarks/$(1)/%.o: \
 		test/compiler/bench/%.c test/compiler/bench/bench.h \
-		$$(COMPILER_RULES) $$(RISCC_CLANG)
+		firmware/include/riscc/platform.h $$(COMPILER_RULES) $$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RISCC_TARGET_FLAGS) $$(CFLAGS_NO_OPT) \
 	  $$(OPT_FLAGS_$(1)) -std=c11 -Itest/compiler/bench \
@@ -1226,4 +1227,5 @@ test-compiler-rc32-min test-compiler-rc32-sys \
 	  PROFILE=$(patsubst test-compiler-rc32-%,%,$@) \
 	  compiler-rc32-profile compiler-c-abi-profile compiler-cpp-profile \
 	  $(if $(filter test-compiler-rc32-full,$@),compiler-float-rounding) \
-	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile)
+	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile \
+	    $(foreach opt,$(OPT_LEVELS),compiler-libc-run-$(opt)-timer))

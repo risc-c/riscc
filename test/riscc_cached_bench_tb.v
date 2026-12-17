@@ -24,6 +24,13 @@ module riscc_cached_bench_tb #(
     reg ack = 0;
     reg [31:0] rdata = 0;
     wire commit, result_issued;
+    // The last word holds the result at byte 0xfffe (RC16) or 0xfffffffc (RC32).
+    function automatic is_result(input [XLEN-3:0] word_addr, input [3:0] mask);
+        is_result = (&word_addr) && (XLEN == 32 ? (&mask[1:0]) : (&mask[3:2]));
+    endfunction
+    wire result_write = is_result(addr, sel);
+    wire ram_access = 32'(addr) < 32'd16384;
+    wire [15:0] result_data = XLEN == 32 ? wdata[15:0] : wdata[31:16];
     reg result_issued_q = 0;
     wire [XLEN-2:0] i_addr;
     wire i_cyc, i_stb;
@@ -37,8 +44,7 @@ module riscc_cached_bench_tb #(
         );
         assign commit = dut.cpu.x_finish;
         assign result_issued = dut.cpu.dmem_stb && !dut.cpu.dmem_stall &&
-            dut.cpu.dmem_we && dut.cpu.dmem_addr[13:0] == 14'h3fff &&
-            (&dut.cpu.dmem_wmask[3:2]);
+            dut.cpu.dmem_we && is_result(dut.cpu.dmem_addr, dut.cpu.dmem_wmask);
         assign i_addr = 0;
         assign i_cyc = 0;
         assign i_stb = 0;
@@ -58,8 +64,7 @@ module riscc_cached_bench_tb #(
             .dmem_cyc(cyc), .dmem_stb(stb), .dmem_stall(1'b0), .dmem_ack(ack)
         );
         assign commit = dut.x_finish;
-        assign result_issued = cyc && stb && we && addr[13:0] == 14'h3fff &&
-            (&sel[3:2]);
+        assign result_issued = cyc && stb && we && result_write;
         assign i_refill = 1'b0;
         assign d_refill = 1'b0;
     end endgenerate
@@ -91,19 +96,22 @@ module riscc_cached_bench_tb #(
         if (!rst && i_refill) i_refills <= i_refills + 1;
         if (!rst && d_refill) d_refills <= d_refills + 1;
         if (!rst && cyc && stb) begin
-            rdata <= {memory[{addr[13:0], 1'b1}], memory[{addr[13:0], 1'b0}]};
+            rdata <= ram_access ?
+                {memory[{addr[13:0], 1'b1}], memory[{addr[13:0], 1'b0}]} : 0;
             if (we) begin
                 writes <= writes + 1;
-                if (report_write >= 0 && addr == report_write[XLEN-1:2] &&
+                if (report_write != -1 && addr == report_write[XLEN-1:2] &&
                     (report_write[1] ? (&sel[3:2]) : (&sel[1:0])))
                     $display("MARKER cycle=%0d value=%0d", cycles,
                         report_write[1] ? wdata[31:16] : wdata[15:0]);
-                if (sel[0]) memory[{addr[13:0], 1'b0}][7:0] <= wdata[7:0];
-                if (sel[1]) memory[{addr[13:0], 1'b0}][15:8] <= wdata[15:8];
-                if (sel[2]) memory[{addr[13:0], 1'b1}][7:0] <= wdata[23:16];
-                if (sel[3]) memory[{addr[13:0], 1'b1}][15:8] <= wdata[31:24];
-                if (addr[13:0] == 14'h3fff && (&sel[3:2])) begin
-                    if (wdata[31:16] != 16'h600d) $fatal(1, "benchmark failed: %h", wdata);
+                if (ram_access) begin
+                    if (sel[0]) memory[{addr[13:0], 1'b0}][7:0] <= wdata[7:0];
+                    if (sel[1]) memory[{addr[13:0], 1'b0}][15:8] <= wdata[15:8];
+                    if (sel[2]) memory[{addr[13:0], 1'b1}][7:0] <= wdata[23:16];
+                    if (sel[3]) memory[{addr[13:0], 1'b1}][15:8] <= wdata[31:24];
+                end
+                if (result_write) begin
+                    if (result_data != 16'h600d) $fatal(1, "benchmark failed: %h", wdata);
                     $display("PASS XLEN=%0d CACHED=%0d cycles=%0d commits=%0d backing_reads=%0d backing_writes=%0d i_refills=%0d d_refills=%0d", XLEN, CACHED, cycles, commits, reads, writes+1, i_refills, d_refills);
                     $finish;
                 end

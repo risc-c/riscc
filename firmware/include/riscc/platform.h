@@ -8,17 +8,26 @@
     (*(volatile uint16_t *)(uintptr_t)(address))
 #define RISCC_MMIO32(address) \
     (*(volatile uint32_t *)(uintptr_t)(address))
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_MMIO_WORD(address) RISCC_MMIO32(address)
-#else
-#define RISCC_MMIO_WORD(address) RISCC_MMIO16(address)
-#endif
-
-/* Board RC32 demos keep devices in the top 64 KiB. */
-#ifdef RISCC_BOARD_DEMO
+/* Eight native-width slots at the top of the architectural address space. */
+#if __RISCC_XLEN__ == 32
+#define RISCC_MMIO_WORD RISCC_MMIO32
 #define RISCC_DEVICE_BASE 0xffff0000u
+#define RISCC_MMIO_SLOT(n) (0xffffffe0u + 4u * (n))
 #else
+#define RISCC_MMIO_WORD RISCC_MMIO16
 #define RISCC_DEVICE_BASE 0u
+#define RISCC_MMIO_SLOT(n) (0xfff0u + 2u * (n))
+#endif
+#define RISCC_UART_WORD RISCC_MMIO_WORD
+#define RISCC_UART_DATA RISCC_MMIO_SLOT(0)
+#define RISCC_UART_STATE RISCC_MMIO_SLOT(1)
+#define RISCC_TIMER RISCC_MMIO_SLOT(2)
+#define RISCC_IRQ_STATE RISCC_MMIO_SLOT(3)
+#define RISCC_LED RISCC_MMIO_SLOT(4)
+#ifndef RISCC_BOARD_DEMO
+#define RISCC_TEST_IRQ RISCC_MMIO_SLOT(5)
+#define RISCC_TEST_MARKER RISCC_MMIO_SLOT(6)
+#define RISCC_TEST_RESULT RISCC_MMIO_SLOT(7)
 #endif
 
 /* Demo-board framebuffer. */
@@ -37,11 +46,6 @@
 #define RISCC_FRAMEBUFFER_HEIGHT 240u
 #endif
 
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_IRQ_STATE (RISCC_DEVICE_BASE | 0xffecu) /* read pending, write enable mask */
-#else
-#define RISCC_IRQ_STATE (RISCC_DEVICE_BASE | 0xfff6u) /* read pending, write enable mask */
-#endif
 #define RISCC_IRQ_PENDING RISCC_IRQ_STATE
 #define RISCC_IRQ_ENABLE RISCC_IRQ_STATE
 #define RISCC_IRQ_UART 0x0001u
@@ -55,11 +59,6 @@
 #endif
 
 /* Write a non-zero delay to arm or rearm; read the free-running ticks. */
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_TIMER (RISCC_DEVICE_BASE | 0xffe8u)
-#else
-#define RISCC_TIMER (RISCC_DEVICE_BASE | 0xfff4u)
-#endif
 #define RISCC_TIMER_COUNT RISCC_TIMER
 #define RISCC_TICKS RISCC_TIMER
 
@@ -83,19 +82,6 @@ void riscc_time_init(void);
 }
 #endif
 
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_LED (RISCC_DEVICE_BASE | 0xfff0u)
-#else
-#define RISCC_LED (RISCC_DEVICE_BASE | 0xfff8u)
-#endif
-
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_UART_DATA (RISCC_DEVICE_BASE | 0xffe0u)  /* write TX, read RX */
-#define RISCC_UART_STATE (RISCC_DEVICE_BASE | 0xffe4u) /* read status, write IRQ enables */
-#else
-#define RISCC_UART_DATA (RISCC_DEVICE_BASE | 0xfff0u)  /* write TX, read RX */
-#define RISCC_UART_STATE (RISCC_DEVICE_BASE | 0xfff2u) /* read status, write IRQ enables */
-#endif
 #define RISCC_UART_TX RISCC_UART_DATA
 #define RISCC_UART_RX RISCC_UART_DATA
 #define RISCC_UART_STATUS RISCC_UART_STATE

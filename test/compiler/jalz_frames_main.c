@@ -1,3 +1,5 @@
+#include "result.h"
+
 extern unsigned inner(unsigned, unsigned, unsigned);
 
 unsigned next(unsigned x) { return x + 1; }
@@ -24,6 +26,6 @@ __attribute__((noinline)) static unsigned nested(unsigned a, unsigned b, unsigne
 int main(void)
 {
     unsigned x = nested(seed, seed + 1, seed + 2);
-    *(volatile unsigned short *)0xfffe = x == 21 ? 0x600d : 0xbad;
+    RESULT_WORD = x == 21 ? 0x600d : 0xbad;
     return 0;
 }

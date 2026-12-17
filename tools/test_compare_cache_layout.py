@@ -78,11 +78,11 @@ class CacheLayoutTests(unittest.TestCase):
                              dict(instructions=4, i_misses=1, d_misses=2, misses=3))
 
     def test_window_keeps_warm_tags_excludes_boundaries(self):
-        image, lines = trace(32, [0x4000] * 4, [0xffffffe0, 0, 0xffffffe0, 0])
-        result = replay(iter(lines), image, 32, 0xffffffe0)
+        image, lines = trace(32, [0x4000] * 4, [0xffffffd0, 0, 0xffffffd0, 0])
+        result = replay(iter(lines), image, 32, 0xffffffd0)
         self.assertEqual((result['instructions'], result['misses']), (1, 0))
-        for marker in (4, 0xffffffe0):
-            image, lines = trace(32, [0x4000] * 4, [0xffffffe0] * 4)
+        for marker in (4, 0xffffffd0):
+            image, lines = trace(32, [0x4000] * 4, [0xffffffd0] * 4)
             with self.assertRaises(ValueError):
                 replay(iter(lines), image, 32, marker)
 
