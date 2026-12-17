@@ -93,10 +93,13 @@ SECTIONS
   __io_start = DEFINED(__riscc_io_start) ? __riscc_io_start : 0xfff0;
   __usable_end = __ram_end < __io_start ? __ram_end : __io_start;
   __stack_top = __usable_end == 0x10000 ? 0xfffe : __usable_end;
-  __heap_end = __stack_top;
+  PROVIDE(__riscc_min_stack = 0);
+  __heap_end = __stack_top - __riscc_min_stack;
 
   ASSERT(__image_end <= __stack_top,
          "RISC-C Nano unified image exceeds RAM")
+  ASSERT(__riscc_min_stack <= __stack_top - __image_end,
+         "RISC-C Nano image leaves too little stack space")
 
   /DISCARD/ :
   {

@@ -196,16 +196,23 @@ from that single EBR. It bit-bangs HDMI DDC (I²C) and calls a short
 [assembly routine](boards/icepi_zero/sw/nano_uart.S) for UART TX. Both
 protocols share one GPIO register.
 
-Connect a monitor and open the serial terminal at 115200 baud, 8N1. The
-monitor details and 128-byte EDID dump repeat about once a second.
+Simulate the demo and build its bitstream. Neither command programs the board.
 
 ```sh
-make -j12 test-nano-edid
-make -j12 icepi-zero-nano-edid-bit
+make -j12 test-nano-edid             # RTL simulation
+make -j12 icepi-zero-nano-edid-bit   # Build the standalone Nano bitstream
 ```
 
-This builds `build/icepi_zero/nano-edid/nano_edid.bit` separately from the
-RC32 Julia demo. Neither command programs the board.
+To run on hardware, connect an HDMI monitor and the board's USB cable.
+Program the FPGA, wait for USB to reconnect, then open the serial terminal
+at 115200 baud, 8N1. Replace `/dev/ttyUSB0` if your board uses a different port.
+
+```sh
+openFPGALoader -cft231X --pins=7:3:5:6 build/icepi_zero/nano-edid/nano_edid.bit &&
+  sleep 1 && picocom /dev/ttyUSB0 -b 115200
+```
+
+The monitor details and 128-byte EDID dump repeat about once a second.
 
 ## Documentation
 

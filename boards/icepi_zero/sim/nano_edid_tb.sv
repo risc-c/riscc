@@ -20,6 +20,27 @@ module nano_edid_tb;
         if (!tx && led) $fatal(1, "LED active during UART output");
     end
 
+    // Firmware promises 5 us per half-period. Measure the bus after stretching,
+    // starting at the first falling edge to skip the initial idle level.
+    localparam time MIN_SCL_HALF = 500; // 10 ns per simulation time unit
+    time min_low = '1, min_high = '1;
+    initial begin
+        time fall, rise;
+        @(negedge scl);
+        forever begin
+            fall = $time;
+            @(posedge scl);
+            rise = $time;
+            if (rise - fall < MIN_SCL_HALF)
+                $fatal(1, "SCL low for only %0d ns", (rise - fall) * 10);
+            if (rise - fall < min_low) min_low = rise - fall;
+            @(negedge scl);
+            if ($time - rise < MIN_SCL_HALF)
+                $fatal(1, "SCL high for only %0d ns", ($time - rise) * 10);
+            if ($time - rise < min_high) min_high = $time - rise;
+        end
+    end
+
     // The banner begins with CR, whose low bit ends the start pulse.
     initial begin
         time start_bit;
@@ -83,6 +104,24 @@ module nano_edid_tb;
         if (!scl) $fatal(1, "missing STOP");
     endtask
 
+    task automatic stuck_sda(input int release_on);
+        drive_sda = 1;
+        for (int i = 1; i <= 9; ++i) begin
+            @(negedge scl);
+            if (i == release_on) drive_sda = 0;
+            @(posedge scl);
+            if (!sda_release) $fatal(1, "master drove SDA during recovery clock %0d", i);
+            if (i == release_on) break;
+        end
+        // The next clock must be STOP, even if the monitor never let go.
+        @(posedge scl);
+        if (sda_release) $fatal(1, "missing recovery STOP");
+        @(posedge sda_release);
+        if (!scl) $fatal(1, "recovery STOP with SCL low");
+        drive_sda = 0;
+        message("DDC error\r\n");
+    endtask
+
     task automatic read_block;
         start_condition();
         command('ha0, 1);
@@ -140,6 +179,10 @@ module nano_edid_tb;
         if (!scl_release || !sda_release) $fatal(1, "stuck SCL did not time out");
         stretch = 0;
         banner();
+        stuck_sda(0); // Held through all nine clocks and STOP.
+        banner();
+        stuck_sda(3);
+        banner();
         edid[127] ^= 1;
         read_block();
         message("Bad EDID\r\n");
@@ -166,6 +209,11 @@ module nano_edid_tb;
                 if (i % 16 == 15) message("\r\n");
                 else uart(" ");
             end
+            // Move the timing to descriptor four without changing the checksum.
+            for (int i = 0; i < 18; ++i) begin
+                edid[108+i] = edid[54+i];
+                edid[54+i] = 0;
+            end
         end
         #100000;
         hpd = 0;
@@ -176,7 +224,8 @@ module nano_edid_tb;
         hpd = 1;
         start_condition();
         command('ha0, 1);
-        $display("PASS Nano EDID: NACK, timeout, stretch, header, checksum, retry, repeat, hotplug, %0d UART bytes", received);
+        $display("Minimum SCL low/high: %0d/%0d ns", min_low * 10, min_high * 10);
+        $display("PASS Nano EDID: NACK, timeout, stretch, SDA recovery, header, checksum, timing descriptors, retry, repeat, hotplug, %0d UART bytes", received);
         $finish;
     end
 endmodule

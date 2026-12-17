@@ -1124,11 +1124,13 @@ The second command builds `build/icepi_zero/nano-edid/nano_edid.bit` without
 programming the board. The [firmware](../boards/icepi_zero/sw/nano_edid.c)
 waits for hot plug, reads the 128-byte EDID base block at I²C address `0x50`
 and checks the header and checksum. It prints the vendor, product ID, monitor
-name and first detailed timing when present, then dumps the block in hex.
+name and first detailed timing found across the four descriptors, then dumps
+the block in hex. Extension blocks are not read.
 While connected, Nano rereads and prints the block about every 1.1 seconds,
 so the terminal can open after programming. It retries errors sooner and
-resumes on reconnection. LED0 lights during each DDC transaction. UART
-reports success and errors.
+resumes on reconnection. If SDA is stuck low before START, Nano releases SDA,
+pulses SCL up to nine times, attempts STOP and retries. LED0 lights during
+each DDC transaction. UART reports success and errors.
 
 Use aligned 16-bit accesses to `0x8000`. Nano keeps local accesses inside
 the EBR, so all external addresses alias one GPIO register. Each external
@@ -1145,9 +1147,12 @@ HPD is sampled every clock.
 | 2 | Release SCL (zero pulls low) | Hot plug detect |
 | 3 | LED0 | Zero |
 
-The [UART loop](../boards/icepi_zero/sw/nano_uart.S) takes 435 clocks per
-bit. There is no hardware UART, I²C engine, timer or PLL. The [RTL test](../boards/icepi_zero/sim/nano_edid_tb.sv)
-emulates a monitor with open-drain signals and independently decodes TX.
+The [UART loop](../boards/icepi_zero/sw/nano_uart.S) is tuned for 115200 baud
+at **50 MHz** (435 clocks per bit). Changing the board clock requires retuning
+the assembly delay and checking DDC timing. There is no hardware UART, I²C
+engine, timer or PLL. The [RTL test](../boards/icepi_zero/sim/nano_edid_tb.sv)
+emulates an open-drain monitor, checks that SCL stays high and low for at least
+5 µs each and independently decodes TX.
 
 ##### Complete SoC resources
 
@@ -1171,8 +1176,10 @@ The packer adds two constant drivers to the 74 logic LUTs, giving 76
 The routed design therefore occupies **125 distinct LUT/FF positions in 80
 slices** (`76 + 75 − 26`), excluding the separate I/O and EBR resources.
 
-Of the 1,920 bytes available to firmware, the image occupies 1,228 bytes
-and the EDID buffer 128 bytes, leaving 564 bytes for stack and growth.
+Of the 1,920 bytes available to firmware, the image occupies 1,282 bytes
+and the EDID buffer 128 bytes, leaving 510 bytes for stack and growth.
+The linker requires at least 128 bytes of stack space by default. Override
+this in bytes with `make EDID_MIN_STACK=256 icepi-zero-nano-edid-bit`.
 
 
 ### Terasic Atum A3 Nano

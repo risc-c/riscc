@@ -1,5 +1,6 @@
 # Icepi Zero standalone 50 MHz Nano image, independent of the RC32 demo.
 EDID_DIR := build/icepi_zero/nano-edid
+EDID_MIN_STACK ?= 128
 EDID_RTL := $(ICEPI_DIR)/rtl/nano_edid.v $(NANO_RAM_RTL)
 EDID_SRC := firmware/vectors.S firmware/nano/crt0.S $(ICEPI_DIR)/sw/nano_uart.S $(ICEPI_DIR)/sw/nano_edid.c
 EDID_SIM := $(EDID_DIR)/sim/Vnano_edid_tb
@@ -9,11 +10,17 @@ icepi-zero-nano-edid-bit: $(EDID_DIR)/nano_edid.bit
 icepi-zero-nano-edid-rtlsim test-nano-edid: $(EDID_SIM)
 	$<
 
-$(EDID_DIR)/nano_edid.elf: $(EDID_SRC) firmware/nano/unified.ld mk/nano-edid.mk $(RISCC_CLANG) $(RISCC_LLD)
+.PHONY: edid-config-force
+$(EDID_DIR)/min-stack: edid-config-force
 	@mkdir -p $(@D)
+	@printf '%s\n' '$(EDID_MIN_STACK)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+$(EDID_DIR)/nano_edid.elf: $(EDID_SRC) firmware/nano/unified.ld mk/nano-edid.mk $(EDID_DIR)/min-stack $(RISCC_CLANG) $(RISCC_LLD)
 	$(RISCC_CLANG) --target=riscc-none-elf -mcpu=nano -Oz -ffreestanding -fno-builtin \
 	  -fno-pic -fno-pie -ffunction-sections -Ifirmware/include -nostdlib -fuse-ld=lld \
-	  -Wl,--gc-sections,--defsym=__riscc_ram_length=0x780,-T,firmware/nano/unified.ld,-Map,$(@:.elf=.map) \
+	  -Wl,--gc-sections,--defsym=__riscc_ram_length=0x780,--defsym=__riscc_min_stack=$(EDID_MIN_STACK) \
+	  -Wl,-T,firmware/nano/unified.ld,-Map,$(@:.elf=.map) \
 	  $(EDID_SRC) -o $@
 	$(LLVM_BIN)/llvm-size $@
 

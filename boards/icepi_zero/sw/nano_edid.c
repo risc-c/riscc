@@ -73,8 +73,20 @@ static int transfer(unsigned out, int read, int last)
 
 static int start(void)
 {
-    if (!raise_clock(SDA_RELEASE) || !(GPIO & SDA))
+    if (!raise_clock(SDA_RELEASE))
         return 0;
+    if (!(GPIO & SDA))
+    {
+        /* Clock out a stranded byte and ACK, then use the normal STOP/retry. */
+        for (unsigned n = 9; n; --n)
+        {
+            GPIO = DDC | SDA_RELEASE;
+            hold();
+            if (!raise_clock(SDA_RELEASE) || (GPIO & SDA))
+                break;
+        }
+        return 0;
+    }
     GPIO = DDC | SCL_RELEASE;
     hold();
     GPIO = DDC;
@@ -140,20 +152,29 @@ static void report(void)
     uart_tx(' ');
     hex(block[11]);
     hex(block[10]);
+    unsigned timing = 0;
     for (unsigned d = 54; d < 126; d += 18)
-        if (!block[d] && !block[d + 1] && block[d + 3] == 0xfc)
+    {
+        if (block[d] || block[d + 1])
+        {
+            if (!timing)
+                timing = d;
+        }
+        else if (block[d + 3] == 0xfc)
         {
             uart_tx(' ');
             for (unsigned i = d + 5; i < d + 18 && block[i] >= ' ' && block[i] < 127; ++i)
                 uart_tx(block[i]);
         }
+    }
     text("\r\n");
-    if (block[54] || block[55])
+    if (timing)
     {
+        const uint8_t *d = block + timing;
         text("First timing: ");
-        pixels(block[56] | ((block[58] & 0xf0u) << 4));
+        pixels(d[2] | ((d[4] & 0xf0u) << 4));
         uart_tx('x');
-        pixels(block[59] | ((block[61] & 0xf0u) << 4));
+        pixels(d[5] | ((d[7] & 0xf0u) << 4));
         text("\r\n");
     }
     for (unsigned i = 0; i < sizeof block; ++i)
