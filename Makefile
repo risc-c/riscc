@@ -68,7 +68,8 @@ TB_SRC := test/riscc_test.cpp
 RTL_TEST_DIR := rtl/test
 TRACE_RTL := $(RTL_TEST_DIR)/riscc_trace_ports.vh $(RTL_TEST_DIR)/riscc_trace_state.vh
 RISCC_RF_RTL := rtl/riscc_rf.vh
-RISCC_SIM := build/tools/riscc_sim
+RISCC_SIM_HEADLESS := build/tools/riscc_sim-headless
+export RISCC_SIM := $(if $(filter 1,$(HEADLESS)),$(RISCC_SIM_HEADLESS),build/tools/riscc_sim)
 BENCH_BIN := build/bin/bench.bin
 NANO_BENCH_BIN := build/bin/bench-nano.bin
 FUNNEL_BIN := build/bin/funnel.bin
@@ -159,7 +160,8 @@ help:
 	  '' \
 	  'RTL and instruction simulator' \
 	  '  asm                         assemble every test image' \
-	  '  sim-cpp                     build the instruction simulator' \
+	  '  sim-cpp                     build the instruction simulator (HEADLESS=1 for CLI only)' \
+	  '  sim-headless                build the ISS without SDL2 or STB' \
 	  '  sim                         simulate PROFILE' \
 	  '  sim-all                     simulate every profile' \
 	  '  sim-fast                    simulate fast core instructions' \

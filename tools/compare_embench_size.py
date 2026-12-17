@@ -381,7 +381,7 @@ def existing_rc32_row(bench: str, opt: str, files: dict[str, str]) -> dict:
 
 
 def find_riscc_sim() -> Path | None:
-    path = ROOT / "build/tools/riscc_sim"
+    path = ROOT / os.environ.get("RISCC_SIM", "build/tools/riscc_sim")
     return path if path.is_file() and os.access(path, os.X_OK) else None
 
 
@@ -598,7 +598,7 @@ def main() -> int:
     if not args.no_validate:
         simulator = find_riscc_sim() if "rc32" in args.targets else None
         if "rc32" in args.targets and simulator is None:
-            raise RuntimeError("RC32 validation requested but build/tools/riscc_sim is missing")
+            raise RuntimeError("RC32 validation requires an executable ISS; build it with make sim-cpp")
         for row in rows:
             if row["target"] == "rc32":
                 validate_rc32_row(row, simulator)  # type: ignore[arg-type]

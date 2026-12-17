@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build/runtime-diff-fp"
 LLVM = ROOT / "build/llvm-riscc/bin"
-SIM = ROOT / "build/tools/riscc_sim"
+SIM = ROOT / os.environ.get("RISCC_SIM", "build/tools/riscc_sim")
 CCACHE = shutil.which("ccache")
 CACHE = [CCACHE] if CCACHE else []
 

@@ -53,17 +53,31 @@ test-peripherals: $(PERIPHERAL_TB) test-uart-mmio
 
 # Assembler and ISS
 
-.PHONY: asm sim sim-all sim-fast sim-cpp
+.PHONY: asm sim sim-all sim-fast sim-cpp sim-headless
 asm: $(foreach profile,$(PROFILES),build/bin/$(profile).bin) \
 	$(BENCH_BIN) $(NANO_BENCH_BIN) $(FUNNEL_BIN) $(RC32_SYS_BIN) \
 	$(foreach extension,$(EXTENSIONS),build/bin/full-$(extension).bin)
 
 sim-cpp: $(RISCC_SIM)
+sim-headless: $(RISCC_SIM_HEADLESS)
 
-$(RISCC_SIM): tools/riscc_sim.cpp VERSION
+$(RISCC_SIM_HEADLESS): tools/riscc_sim.cpp VERSION
+	@mkdir -p $(@D)
+	$(CCACHE) $(CXX) $(RISCC_SIM_CXXFLAGS) -DRISCC_HEADLESS $< -o $@
+
+build/tools/riscc_sim: tools/riscc_sim.cpp VERSION
 	@mkdir -p $(@D)
 	$(CCACHE) $(CXX) $(RISCC_SIM_CXXFLAGS) $(SDL2_CFLAGS) $(STB_CFLAGS) \
 	  $< -o $@ $(SDL2_LIBS) $(STB_LIBS)
+
+.PHONY: test-sim-headless
+test-isa: test-sim-headless
+test-sim-headless: $(RISCC_SIM_HEADLESS) build/bin/full.bin $(RC32_SYS_ISS_BIN)
+	$(RISCC_SIM_HEADLESS) build/bin/full.bin --full --require-result
+	$(RISCC_SIM_HEADLESS) $(RC32_SYS_ISS_BIN) --rc32-sys --require-result --max-insns 5000
+	@for opt in --fb-window --fb-scale --fb-dump-png; do \
+	  $(RISCC_SIM_HEADLESS) $$opt 2>&1 | grep -q 'unavailable in the headless ISS' || exit 1; \
+	done
 
 # ASSEMBLE_IMAGE(source, cpu, attributes, definitions, linker_script)
 define ASSEMBLE_IMAGE

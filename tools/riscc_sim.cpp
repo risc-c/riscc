@@ -16,8 +16,10 @@
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/select.h>
 #endif
+#ifndef RISCC_HEADLESS
 #include <SDL.h>
 #include <stb/stb_image_write.h>
+#endif
 
 #ifndef RISCC_VERSION
 #define RISCC_VERSION "unknown"
@@ -46,8 +48,6 @@ constexpr uint32_t BOARD_PALETTE_END = BOARD_PALETTE_BASE + 256u * 4u;
 constexpr uint16_t RESET_PC = 0x0000;
 constexpr uint64_t TIMER_TICK_HZ = 1000;
 constexpr double DEFAULT_TIMER_MHZ = 50.0;
-
-constexpr int FB_UPDATE_MS = 33;
 
 struct CycleTable
 {
@@ -176,6 +176,9 @@ struct Rgb
     uint8_t b;
 };
 
+#ifndef RISCC_HEADLESS
+constexpr int FB_UPDATE_MS = 33;
+
 struct FramebufferLayout
 {
     uint32_t base_word;
@@ -190,6 +193,7 @@ constexpr std::array<Rgb, 16> FB_PALETTE = {{
     {0x45, 0xbd, 0xff}, {0x6d, 0xd3, 0xff}, {0x98, 0xe5, 0xff}, {0xbd, 0xf1, 0xff},
     {0xd8, 0xf8, 0xff}, {0xea, 0xfc, 0xff}, {0xf6, 0xfe, 0xff}, {0xff, 0xff, 0xff},
 }};
+#endif
 
 int16_t sign_extend_8(uint8_t v)
 {
@@ -315,6 +319,7 @@ struct Opts
     }
 };
 
+#ifndef RISCC_HEADLESS
 FramebufferLayout framebuffer_layout(const Opts &opts)
 {
     if (opts.board_rc32)
@@ -325,6 +330,7 @@ FramebufferLayout framebuffer_layout(const Opts &opts)
         return {0x4000u, 320, 180, false};
     return {0x4000u, 160, 120, false};
 }
+#endif
 
 bool host_stdin_ready()
 {
@@ -1514,6 +1520,7 @@ std::string run_rc32_sim(RC32Sim &sim, uint64_t max_insns)
     return sim.done ? "DONE" : sim.halted ? "HALT" : "TIMEOUT";
 }
 
+#ifndef RISCC_HEADLESS
 uint16_t framebuffer_word(const Sim &sim, uint32_t address)
 {
     return sim.mem[address];
@@ -1575,6 +1582,18 @@ void render_framebuffer_rgb(const Model &sim, const FramebufferLayout &layout,
         pixels[pix * 3 + 1] = rgb.g;
         pixels[pix * 3 + 2] = rgb.b;
     }
+}
+
+template<typename Model>
+void write_framebuffer_png(const Model &sim, const FramebufferLayout &layout,
+        const std::string &path)
+{
+    std::vector<uint8_t> pixels;
+    render_framebuffer_rgb(sim, layout, pixels);
+
+    if (!stbi_write_png(path.c_str(), layout.width, layout.height, 3,
+            pixels.data(), layout.width * 3))
+        throw std::runtime_error("failed writing PNG " + path);
 }
 
 struct FramebufferWindow
@@ -1671,15 +1690,23 @@ struct FramebufferWindow
         return true;
     }
 };
+#endif
 
 template<typename Model>
-std::string run_sim(Model &sim, uint64_t max_insns, double mhz,
-        FramebufferWindow *fb_window, bool *window_closed)
+std::string run_sim(Model &sim, const Opts &opts, bool &window_closed)
 {
     using Clock = std::chrono::steady_clock;
-
+    window_closed = false;
+    const uint64_t max_insns = opts.max_insns;
+    const double mhz = opts.mhz;
+#ifndef RISCC_HEADLESS
+    const FramebufferLayout fb_layout = framebuffer_layout(opts);
+    std::unique_ptr<FramebufferWindow> fb_window;
+    if (opts.fb_window)
+        fb_window = std::make_unique<FramebufferWindow>(opts.fb_scale, fb_layout);
     auto frame_period = std::chrono::milliseconds(FB_UPDATE_MS);
     auto next_frame = Clock::now();
+#endif
     uint64_t throttle_step = mhz > 0.0 ? 50000 : 0;
     uint64_t next_throttle = sim.cycles + throttle_step;
     auto throttle_deadline = Clock::now();
@@ -1699,39 +1726,30 @@ std::string run_sim(Model &sim, uint64_t max_insns, double mhz,
             std::this_thread::sleep_until(throttle_deadline);
             next_throttle += throttle_step;
         }
+#ifndef RISCC_HEADLESS
         if (fb_window)
         {
-            auto now = Clock::now();
-            if (now >= next_frame)
+            const auto now = Clock::now();
+            if (now < next_frame)
+                continue;
+            next_frame = now + frame_period;
+            if (!fb_window->update(sim))
             {
-                if (!fb_window->update(sim))
-                {
-                    if (window_closed)
-                        *window_closed = true;
-                    return "STOPPED";
-                }
-                next_frame = now + frame_period;
+                window_closed = true;
+                break;
             }
         }
+#endif
     }
-    if (fb_window)
-    {
-        if (!fb_window->update(sim) && window_closed)
-            *window_closed = true;
-    }
+#ifndef RISCC_HEADLESS
+    if (fb_window && !window_closed)
+        window_closed = !fb_window->update(sim);
+    if (!opts.fb_dump_png.empty())
+        write_framebuffer_png(sim, fb_layout, opts.fb_dump_png);
+    if (window_closed && !sim.done && !sim.halted)
+        return "STOPPED";
+#endif
     return sim.done ? "DONE" : sim.halted ? "HALT" : "TIMEOUT";
-}
-
-template<typename Model>
-void write_framebuffer_png(const Model &sim, const FramebufferLayout &layout,
-        const std::string &path)
-{
-    std::vector<uint8_t> pixels;
-    render_framebuffer_rgb(sim, layout, pixels);
-
-    if (!stbi_write_png(path.c_str(), layout.width, layout.height, 3,
-            pixels.data(), layout.width * 3))
-        throw std::runtime_error("failed writing PNG " + path);
 }
 
 void print_usage(const char *prog)
@@ -1750,7 +1768,12 @@ void print_usage(const char *prog)
         << "    --dump WADDR LEN --dump-written\n"
         << "    --mhz also selects the 1 kHz timer clock; without it, ISS uses 50 MHz virtual time\n"
         << "  --uart                    UART console: RX from stdin, TX to stdout\n"
-        << "  --fb-window [--fb-icepi] --fb-scale N --fb-dump-png FILE\n";
+        << "  --fb-icepi                select Icepi layout and 32 MiB board SDRAM\n"
+#ifdef RISCC_HEADLESS
+        << "  Headless build: window and PNG output unavailable.\n";
+#else
+        << "  --fb-window --fb-scale N --fb-dump-png FILE\n";
+#endif
 }
 
 std::string need_arg(int argc, char **argv, int &i, const std::string &opt)
@@ -1878,13 +1901,19 @@ Opts parse_args(int argc, char **argv)
         {
             opts.uart = true;
         }
-        else if (opt == "--fb-window")
-        {
-            opts.fb_window = true;
-        }
         else if (opt == "--fb-icepi")
         {
             opts.fb_icepi = true;
+        }
+#ifdef RISCC_HEADLESS
+        else if (opt == "--fb-window" || opt == "--fb-scale" || opt == "--fb-dump-png")
+        {
+            throw std::runtime_error(opt + " is unavailable in the headless ISS");
+        }
+#else
+        else if (opt == "--fb-window")
+        {
+            opts.fb_window = true;
         }
         else if (opt == "--fb-scale")
         {
@@ -1894,6 +1923,7 @@ Opts parse_args(int argc, char **argv)
         {
             opts.fb_dump_png = need_arg(argc, argv, i, opt);
         }
+#endif
         else if (!opt.empty() && opt[0] == '-')
         {
             throw std::runtime_error("unknown option: " + opt);
@@ -1949,16 +1979,9 @@ int main(int argc, char **argv)
                 throw std::runtime_error("RC32 framebuffer requires --board-rc32");
 
             RC32Sim sim(image, opts);
-            const FramebufferLayout fb_layout = framebuffer_layout(opts);
-            std::unique_ptr<FramebufferWindow> fb_window;
-            if (opts.fb_window)
-                fb_window = std::make_unique<FramebufferWindow>(opts.fb_scale, fb_layout);
             bool window_closed = false;
             const std::string outcome = opts.board_rc32 ?
-                run_sim(sim, opts.max_insns, opts.mhz, fb_window.get(), &window_closed) :
-                run_rc32_sim(sim, opts.max_insns);
-            if (!opts.fb_dump_png.empty())
-                write_framebuffer_png(sim, fb_layout, opts.fb_dump_png);
+                run_sim(sim, opts, window_closed) : run_rc32_sim(sim, opts.max_insns);
             const uint16_t result = sim.result;
             const bool normal_halt = !opts.require_result &&
                 outcome == "HALT" && result == 0;
@@ -2003,17 +2026,8 @@ int main(int argc, char **argv)
         }
 
         Sim sim(image, opts);
-        const FramebufferLayout fb_layout = framebuffer_layout(opts);
-
         bool window_closed = false;
-        std::unique_ptr<FramebufferWindow> fb_window;
-        if (opts.fb_window)
-            fb_window = std::make_unique<FramebufferWindow>(opts.fb_scale,
-                fb_layout);
-        std::string outcome = run_sim(sim, opts.max_insns, opts.mhz,
-            fb_window.get(), &window_closed);
-        if (!opts.fb_dump_png.empty())
-            write_framebuffer_png(sim, fb_layout, opts.fb_dump_png);
+        const std::string outcome = run_sim(sim, opts, window_closed);
 
         uint16_t result = sim.mem[RESULT_W];
         bool result_pass = result == 0x600d;

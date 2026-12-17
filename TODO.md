@@ -10,7 +10,7 @@ separate development track, not a prerequisite for release.
   show symbols in traces and distinguish literal pools from instructions.
 - [ ] Add breakpoints, single stepping, register and memory inspection, then
   evaluate GDB or LLDB integration.
-- [ ] Support a headless ISS build without SDL2 or STB.
+- [x] Support a headless ISS build without SDL2 or STB (`make sim-headless`).
 
 ## ISA and ABI
 

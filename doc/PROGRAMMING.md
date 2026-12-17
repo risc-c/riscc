@@ -350,6 +350,20 @@ The main ISS is [`tools/riscc_sim.cpp`](../tools/riscc_sim.cpp), built as
 `build/tools/riscc_sim`. Its first argument is a flat binary, followed by the
 option for the chosen [profile](#profiles).
 
+For a command-line build without SDL2 or STB, use `make sim-headless`.
+The two binaries can coexist. Select the headless one for Make targets with
+`HEADLESS=1`, for example:
+
+```sh
+make -j16 HEADLESS=1 firmware sim-cpp
+make -C firmware/hello
+build/tools/riscc_sim-headless build/hello/hello.bin --full --uart
+```
+
+The headless ISS supports UART, traces, state and memory dumps, timing and
+board simulation. `--fb-icepi` still selects the Icepi SDRAM size. Window,
+scale and PNG output options require the graphics build.
+
 Common options are:
 
 | Option | Purpose |

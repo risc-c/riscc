@@ -91,6 +91,9 @@ The `nextpnr` package is needed for routed timing measurements and the
 open-source ECP5 implementation flow. Simple DirectMedia Layer 2 (SDL2) and
 the STB image library support the interactive display and image output;
 the compiler, firmware, and command-line ISS can be built without them.
+Use `make sim-headless` to build `build/tools/riscc_sim-headless` with just a
+C++17 compiler and Make. Use `make HEADLESS=1 sim-all` to run the simulator
+tests without graphics dependencies.
 
 Clone the repository together with its LLVM/Clang compiler sources:
 
