@@ -3,14 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-typedef void (*format_put)(void *context, int character);
-
-static void put_character(format_put put, void *context, int character,
-    int *count)
-{
-    put(context, character);
-    ++*count;
-}
+typedef int (*format_put)(void *context, int character);
 
 enum { PAD_SPACE = ' ', PAD_ZERO = '0', NUMBER_SIZE = 11 };
 
@@ -60,7 +53,9 @@ static int vformat(format_put put, void *context, const char *format,
         {
             if (!conversion)
                 return written;
-            put_character(put, context, conversion, &written);
+            if (put(context, conversion) == EOF)
+                return EOF;
+            ++written;
             conversion = (unsigned char)*format++;
         }
         for (;;)
@@ -128,7 +123,9 @@ static int vformat(format_put put, void *context, const char *format,
             digit_mode = 'a' - 10;
             break;
         default:
-            put_character(put, context, '%', &written);
+            if (put(context, '%') == EOF)
+                return EOF;
+            ++written;
             /* Let the literal scanner handle the unknown byte or NUL. */
             --format;
             continue;
@@ -196,7 +193,9 @@ static int vformat(format_put put, void *context, const char *format,
                 /* Only leading zeros must go between the sign and digits. */
                 if (!left && pad == PAD_ZERO && width)
                 {
-                    put_character(put, context, '-', &written);
+                    if (put(context, '-') == EOF)
+                        return EOF;
+                    ++written;
                     --width;
                 }
                 else
@@ -219,16 +218,18 @@ emit:
                     character = (unsigned char)*text++;
                     --length;
                 }
-                put_character(put, context, character, &written);
+                if (put(context, character) == EOF)
+                    return EOF;
+                ++written;
                 --remaining;
             }
         }
     }
 }
 
-static void file_put(void *context, int character)
+static int file_put(void *context, int character)
 {
-    fputc(character, context);
+    return fputc(character, context);
 }
 
 struct string_sink
@@ -236,10 +237,11 @@ struct string_sink
     char *next;
 };
 
-static void string_put(void *context, int character)
+static int string_put(void *context, int character)
 {
     struct string_sink *sink = (struct string_sink *)context;
     *sink->next++ = (char)character;
+    return 0;
 }
 
 /* Reserve the terminator once. At speed levels, keep the limit invariant
@@ -256,7 +258,7 @@ struct bounded_sink
 #endif
 };
 
-static void bounded_put(void *context, int character)
+static int bounded_put(void *context, int character)
 {
     struct bounded_sink *sink = (struct bounded_sink *)context;
 #if defined(__OPTIMIZE_SIZE__)
@@ -269,6 +271,7 @@ static void bounded_put(void *context, int character)
     if (sink->stored < sink->limit)
         sink->string[sink->stored++] = (char)character;
 #endif
+    return 0;
 }
 
 int vfprintf(FILE *stream, const char *format, va_list arguments)

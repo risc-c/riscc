@@ -992,6 +992,7 @@ $(foreach opt,$(OPT_LEVELS),$(eval $(call LIBC_TEST_RULES,$(opt))))
 
 LIBC_TEST_BINS := $(foreach opt,$(OPT_LEVELS),$(call libc_test_bins,$(opt)))
 LIBM_TEST_BINS := $(foreach opt,$(OPT_LEVELS),$(call libm_test_bins,$(opt)))
+BSP_STDIO_RUNS := $(foreach opt,$(OPT_LEVELS),compiler-libc-run-$(opt)-bsp_stdio)
 LIBC_BATCH_RUNS := $(foreach opt,$(OPT_LEVELS), \
 	$(addprefix compiler-libc-run-$(opt)-,$(LIBC_BATCH_TESTS)))
 LIBC_UART_RUNS := $(foreach opt,$(OPT_LEVELS), \
@@ -1213,7 +1214,7 @@ test-compiler-rc16-min test-compiler-rc16-sys: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 \
 	  PROFILE=$(patsubst test-compiler-rc16-%,%,$@) \
 	  compiler-smoke-matrix compiler-features compiler-rc16-profile-rtl \
-	  compiler-c-abi-profile compiler-cpp-profile
+	  compiler-c-abi-profile compiler-cpp-profile $(BSP_STDIO_RUNS)
 
 test-compiler-rc16-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 PROFILE=full \
@@ -1225,7 +1226,7 @@ test-compiler-rc32-min test-compiler-rc32-sys \
 		test-compiler-rc32-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 \
 	  PROFILE=$(patsubst test-compiler-rc32-%,%,$@) \
-	  compiler-rc32-profile compiler-c-abi-profile compiler-cpp-profile \
+	  compiler-rc32-profile compiler-c-abi-profile compiler-cpp-profile $(BSP_STDIO_RUNS) \
 	  $(if $(filter test-compiler-rc32-full,$@),compiler-float-rounding) \
 	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile \
 	    $(foreach opt,$(OPT_LEVELS),compiler-libc-run-$(opt)-timer))

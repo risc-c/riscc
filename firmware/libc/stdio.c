@@ -31,7 +31,8 @@ int fgetc(FILE *stream)
 int fputs(const char *string, FILE *stream)
 {
     while (*string)
-        fputc((unsigned char)*string++, stream);
+        if (fputc((unsigned char)*string++, stream) == EOF)
+            return EOF;
     return 0;
 }
 
@@ -44,6 +45,12 @@ char *fgets(char *string, int count, FILE *stream)
     while (--count)
     {
         int character = fgetc(stream);
+        if (character == EOF)
+        {
+            if (next == string)
+                return (char *)0;
+            break;
+        }
         *next++ = (char)character;
         if (character == '\n')
             break;

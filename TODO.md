@@ -50,7 +50,7 @@ separate development track, not a prerequisite for release.
 - [x] Differential-test size-optimized integer and floating-point helpers
   on both widths (`make test-runtime`). Cover rounding boundaries, subnormals,
   NaNs and overflow.
-- [ ] Check libc edge cases, including `fgets` at EOF. Test with a non-UART BSP.
+- [x] Check libc edge cases, including `fgets` at EOF. Test with a non-UART BSP.
 - [ ] Add an optional small OS library: threads, context switching, timers,
   synchronization and queues. Demonstrate preemption on Sys and Full.
 - [ ] Port FreeRTOS to RC32 Sys/Full, then RC16. Test timer preemption,

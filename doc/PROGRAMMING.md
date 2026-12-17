@@ -470,6 +470,11 @@ and `fputs`. Its `printf`, `fprintf`, `sprintf`, and `snprintf` families support
 `%%`, `%c`, `%s`, `%d`, `%i`, `%u`, `%x`, `%X`, `%p`, decimal width, `-`, `0`,
 and `l`. There is no file system, `scanf`, floating-point formatting,
 precision, or `long long` formatting. UART input has no EOF indication.
+A custom BSP can return `EOF` from `getchar` to indicate end of input.
+`fgets` returns a terminated partial line if it has read any bytes, or
+`NULL` without changing the buffer if EOF comes first. With a count of one,
+it writes only the terminator and does not read. A BSP `putchar` failure
+(`EOF`) stops `fputs` and formatted stream output and returns a negative result.
 
 All profiles use the same [C formatter](../firmware/libc/printf.c). It reads
 arguments through `va_arg`, including distinct `int` and `long` widths on RC16.
