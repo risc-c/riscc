@@ -73,7 +73,7 @@ DEMO_TARGET_FLAGS := --target=riscc-none-elf -mcpu=full -mrc32 -DRISCC_BOARD_DEM
 DEMO_FIRMWARE_BUILD := build/firmware/boards-rc32/full
 DEMO_VECTORS := $(DEMO_FIRMWARE_BUILD)/vectors.o
 DEMO_CRT0 := $(DEMO_FIRMWARE_BUILD)/crt0.o
-DEMO_LIBS := $(addprefix $(DEMO_FIRMWARE_BUILD)/,libc.a libm.a libbsp.a libirq.a libbuiltins.a)
+DEMO_LIBS := $(addprefix $(DEMO_FIRMWARE_BUILD)/,libc.a libm.a libbsp.a libos.a libirq.a libbuiltins.a)
 DEMO_LINKER_SCRIPT := firmware/rc32/unified.ld
 .PHONY: demo-firmware
 demo-firmware:
@@ -82,7 +82,8 @@ demo-firmware:
 	  RISCC_TARGET_FLAGS='$(DEMO_TARGET_FLAGS)' firmware
 
 ifneq ($(RISCC_FIRMWARE_BUILD),$(DEMO_FIRMWARE_BUILD))
-$(DEMO_VECTORS) $(DEMO_CRT0) $(DEMO_LIBS): | demo-firmware
+# Recheck archive timestamps after the submake, before deciding to relink.
+$(DEMO_VECTORS) $(DEMO_CRT0) $(DEMO_LIBS): demo-firmware ;
 endif
 
 DEMO_LD_FLAGS := -Wl,--defsym=__riscc_ram_length=$(DEMO_RAM_LENGTH)
@@ -172,17 +173,17 @@ $(ICEPI_MEMH): $(ICEPI_BIN) tools/bin_to_memh.py $(BOARD_RULES)
 
 icepi-zero-demo-bin: $(ICEPI_BIN) $(ICEPI_MEMH)
 
+
 icepi-zero-demo-iss: $(ICEPI_BIN) $(RISCC_SIM)
 	$(RISCC_SIM) $< --rc32-full --board-rc32 --uart --fb-icepi --fb-window --mhz 66.666667 --max-insns 0
 
 icepi-zero-demo-iss-test: $(ICEPI_BIN) $(RISCC_SIM)
-	@mkdir -p build/icepi_zero
-	@printf '12+' | $(RISCC_SIM) $< --rc32-full --board-rc32 --fb-icepi --uart --max-insns 3000000 \
-	  > build/icepi_zero/demo_uart.txt 2> build/icepi_zero/demo_iss.log || true
-	@grep -q 'RISC-C on Icepi Zero' build/icepi_zero/demo_uart.txt || { \
-	  cat build/icepi_zero/demo_iss.log; exit 1; \
-	}
-	@echo "ISS UART expect PASS"
+	@status=0; printf 'aZ7q' | $(RISCC_SIM) $< --rc32-full --board-rc32 --fb-icepi --uart \
+	  --max-insns 3000000 > $(ICEPI_BUILD)/demo_uart.txt 2> $(ICEPI_BUILD)/demo_iss.log || status=$$?; \
+	test $$status -eq 1 && grep -q '^TIMEOUT after 3000000 insns,' $(ICEPI_BUILD)/demo_iss.log && \
+	  printf 'RISC-C on Icepi Zero\nAZ7Q' | cmp - $(ICEPI_BUILD)/demo_uart.txt || { \
+	    cat $(ICEPI_BUILD)/demo_iss.log; exit 1; }
+	@echo "Icepi demo ISS UART echo PASS"
 
 $(ICEPI_RTLSIM): $(ICEPI_MEMH) $(ICEPI_SIM_RTL) \
 		$(ICEPI_DIR)/sim/icepi_zero_soc_tb.cpp boards/shared/test/demo_checks.h $(BOARD_RULES)
@@ -262,7 +263,7 @@ DE23_TRANSMITTER_RTL := boards/de23_lite/rtl/adv7513_init.v
 include mk/agilex3-board.mk
 
 # Board firmware uses the same freestanding C++ subset as applications.
-DEMO_CXXFLAGS := $(filter-out -O%,$(RISCC_CXXFLAGS)) -O2 -Ifirmware/include
+DEMO_CXXFLAGS := $(filter-out -O%,$(RISCC_CXXFLAGS)) -O2 -Ifirmware/include $(BSP_INCLUDE)
 
 # Rebuild when switching back to a source older than the last selected program.
 .PHONY: demo-program-selection-check

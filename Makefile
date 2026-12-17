@@ -138,6 +138,7 @@ include mk/boards.mk
 include mk/vblank-test.mk
 include mk/measure.mk
 include mk/nano-ecp5.mk
+include mk/nano-edid.mk
 include mk/compiler-tests.mk
 include mk/coremark.mk
 include mk/embench.mk
@@ -231,6 +232,8 @@ help:
 	  '  compiler-smoke              compiler smoke tests in ISS and RTL' \
 	  '  compiler-stdio              stdio UART test' \
 	  '  compiler-irqs               compiler interrupt tests' \
+	  '  test-os-iss                 OS runtime unit tests on RC16/RC32 Sys and Full, ISS only' \
+	  '  test-os                     OS ISS tests plus preemption on RTL' \
 	  '  compiler-smoke-matrix       smoke tests at O0, O2, and Os' \
 	  '  compiler-features           C and ABI feature tests' \
 	  '  compiler-features-rtl       feature tests on Nano RTL' \
@@ -277,9 +280,11 @@ help:
 	  '  tables                      all FPGA tables and benchmarks' \
 	  '' \
 	  'Boards' \
+	  '  test-nano-edid              simulate Nano bit-banged DDC and UART on Icepi Zero' \
+	  '  icepi-zero-nano-edid-bit    build the single-EBR Nano EDID reader' \
 	  '  icepi-zero-demo-bin         Icepi Zero demo firmware' \
 	  '  icepi-zero-demo-iss         run the demo in the ISS' \
-	  '  icepi-zero-demo-iss-test    check the demo ISS output' \
+	  '  icepi-zero-demo-iss-test    check the demo banner and threaded UART echo' \
 	  '  icepi-zero-demo-rtlsim      run the demo in RTL simulation' \
 	  '  icepi-zero-demo-json        synthesize the Icepi Zero demo' \
 	  '  icepi-zero-demo-bit         build the Icepi Zero bitstream' \

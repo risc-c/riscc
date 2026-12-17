@@ -52,6 +52,8 @@ def main() -> int:
     forbid(custom, ".riscc.irq_context", "custom-vector image")
     forbid(custom, ".data.riscc_irq_state", "custom-vector image")
     forbid(custom, ".bss.riscc_irq_stack", "custom-vector image")
+    for image in (normal, c_wrapper, custom):
+        forbid(image, "libos.a(", "non-OS image")
     return 0
 
 

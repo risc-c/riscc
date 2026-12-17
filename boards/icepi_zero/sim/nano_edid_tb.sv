@@ -1,0 +1,183 @@
+// One simulation time unit is half a 50 MHz clock. Resolve open-drain
+// signals at the pads, not through a model of the CPU's MMIO registers.
+`default_nettype none
+module nano_edid_tb;
+    bit clk, hpd, stretch, drive_sda;
+    wire scl_release, sda_release, tx, led;
+    wire scl = scl_release && !stretch;
+    wire sda = sda_release && !drive_sda;
+    nano_edid_system dut(.*);
+    always #1 clk = ~clk;
+    byte unsigned edid[128];
+    int received;
+
+    initial #300000000 $fatal(1, "timeout: LED=%b UART bytes=%0d", led, received);
+    always @(posedge clk) begin
+        if (dut.cpu.mem_valid && dut.cpu.mem_addr != 15'h4000)
+            $fatal(1, "unexpected external access %h", {dut.cpu.mem_addr, 1'b0});
+        if ((!scl_release || !sda_release) && (!led || !tx))
+            $fatal(1, "DDC drive without activity LED or with UART active");
+        if (!tx && led) $fatal(1, "LED active during UART output");
+    end
+
+    // The banner begins with CR, whose low bit ends the start pulse.
+    initial begin
+        time start_bit;
+
+        @(negedge tx);
+        start_bit = $time;
+        @(posedge tx);
+        $display("UART clocks/bit: %0d", ($time - start_bit) / 2);
+        if ($time - start_bit != 2 * 435)
+            $fatal(1, "unexpected UART bit period");
+    end
+
+    task automatic uart(input byte unsigned expected);
+        byte unsigned value;
+        @(negedge tx);
+        #434;
+        if (tx) $fatal(1, "short start bit");
+        for (int i = 0; i < 8; ++i) begin
+            #868;
+            value[i] = tx;
+        end
+        #868;
+        if (!tx || value != expected)
+            $fatal(1, "UART byte %0d: expected %h, got %h stop=%b", received, expected, value, tx);
+        ++received;
+    endtask
+
+    task automatic message(input string expected);
+        for (int i = 0; i < expected.len(); ++i) uart(expected[i]);
+    endtask
+
+    task automatic banner;
+        message("\r\nRC16 Nano EDID Reader\r\n");
+    endtask
+
+    task automatic start_condition;
+        @(negedge sda);
+        if (!scl) $fatal(1, "missing START");
+        @(negedge scl);
+    endtask
+
+    task automatic command(input byte unsigned expected, input bit ack);
+        byte unsigned value;
+        for (int i = 7; i >= 0; --i) begin
+            @(posedge scl);
+            value[i] = sda;
+            @(negedge scl);
+        end
+        if (value != expected) $fatal(1, "DDC expected %h got %h", expected, value);
+        drive_sda = ack;
+        @(posedge scl);
+        if (!sda_release) $fatal(1, "master did not release SDA for ACK");
+        @(negedge scl);
+        drive_sda = 0;
+    endtask
+
+    task automatic stop_condition;
+        @(posedge scl);
+        if (sda) $fatal(1, "expected SDA low before STOP");
+        @(posedge sda);
+        if (!scl) $fatal(1, "missing STOP");
+    endtask
+
+    task automatic read_block;
+        start_condition();
+        command('ha0, 1);
+        command(0, 1);
+        start_condition();
+        command('ha1, 1);
+        for (int n = 0; n < 128; ++n) begin
+            for (int i = 7; i >= 0; --i) begin
+                drive_sda = !edid[n][i];
+                if (n == 8 && i == 6) begin
+                    stretch = 1;
+                    wait (scl_release);
+                    #10000;
+                    if (!scl_release) $fatal(1, "ignored clock stretch");
+                    stretch = 0;
+                end
+                wait (scl);
+                if (!sda_release) $fatal(1, "master driving read data byte=%0d bit=%0d", n, i);
+                @(negedge scl);
+            end
+            drive_sda = 0;
+            @(posedge scl);
+            if (sda != (n == 127)) $fatal(1, "wrong ACK at byte %0d", n);
+            @(negedge scl);
+        end
+        stop_condition();
+    endtask
+
+    initial begin
+        for (int i = 0; i < 128; ++i) edid[i] = 0;
+        for (int i = 1; i < 7; ++i) edid[i] = 'hff;
+        edid[8] = 'h10; edid[9] = 'hac; // DEL
+        edid[10] = 'h34; edid[11] = 'h12;
+        edid[18] = 1; edid[19] = 4;
+        edid[54] = 1; // First detailed timing: 1920 x 1080
+        edid[56] = 'h80; edid[58] = 'h71;
+        edid[59] = 'h38; edid[61] = 'h40;
+        edid[75] = 'hfc;
+        edid[77] = "L"; edid[78] = "C"; edid[79] = "D"; edid[80] = 10;
+        for (int i = 0; i < 127; ++i) edid[127] -= edid[i];
+        #1;
+        if (!tx || !scl || !sda) $fatal(1, "invalid power-up pin state");
+        banner();
+        if (led || !scl || !sda) $fatal(1, "not idle");
+        hpd = 1;
+        start_condition();
+        command('ha0, 0);
+        stop_condition();
+        message("DDC error\r\n");
+        hpd = 0;
+        banner();
+        stretch = 1;
+        hpd = 1;
+        message("DDC error\r\n");
+        if (!scl_release || !sda_release) $fatal(1, "stuck SCL did not time out");
+        stretch = 0;
+        banner();
+        edid[127] ^= 1;
+        read_block();
+        message("Bad EDID\r\n");
+
+        banner();
+        edid[127] ^= 1;
+        edid[1] -= 1;
+        edid[127] += 1; // malformed header with a valid checksum
+        read_block();
+        message("Bad EDID\r\n");
+
+        edid[1] += 1;
+        edid[127] -= 1;
+        // A terminal opened after the first dump must see another full read.
+        repeat (2) begin
+            banner();
+            read_block();
+            $display("EDID read complete at %0d clocks", $time / 2);
+            message("EDID OK DEL 1234 LCD\r\nFirst timing: 1920x1080\r\n");
+
+            for (int i = 0; i < 128; ++i) begin
+                string pair = $sformatf("%02x", edid[i]);
+                message(pair.toupper());
+                if (i % 16 == 15) message("\r\n");
+                else uart(" ");
+            end
+        end
+        #100000;
+        hpd = 0;
+        message("Disconnected\r\n");
+        banner();
+        #100000;
+        if (led || !scl || !sda) $fatal(1, "DDC active after disconnect");
+        hpd = 1;
+        start_condition();
+        command('ha0, 1);
+        $display("PASS Nano EDID: NACK, timeout, stretch, header, checksum, retry, repeat, hotplug, %0d UART bytes", received);
+        $finish;
+    end
+endmodule
+`default_nettype wire

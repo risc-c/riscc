@@ -52,7 +52,7 @@ struct RxDrive
             {
                 phase = -1;
                 pos++;
-                gap = 200;
+                gap = 5000;
             }
         }
         return bit;
@@ -83,7 +83,7 @@ int main(int argc, char **argv)
     Verilated::commandArgs(argc, argv);
     Vicepi_zero_soc_sim *top = new Vicepi_zero_soc_sim;
     TxCapture txcap;
-    RxDrive rxdrv("12+");
+    RxDrive rxdrv("aZ7q");
 
     top->clk = 0;
     top->pix_clk = 0;
@@ -95,22 +95,22 @@ int main(int argc, char **argv)
         tick(top, txcap);
     top->rst = 0;
 
-    bool injecting = false;
+    const std::string expected = "RISC-C on Icepi Zero\nAZ7Q";
     FrameMonitor frames;
     uint32_t julia_writes = 0;
     uint32_t julia_nonzero = 0;
     const int max_cycles = 15000000;
     for (int run_cycle = 0; run_cycle < max_cycles; run_cycle++)
     {
-        if (!injecting && txcap.out.find("RISC-C on Icepi Zero") != std::string::npos)
-            injecting = true;
-        top->uart_rx = injecting ? rxdrv.value() : 1;
+        // Interrupt the first ticker redraw. All four echoes must arrive
+        // before the next timer tick, while the display checks remain active.
+        top->uart_rx = (frames.redraws || frames.checked) ? rxdrv.value() : 1;
         tick(top, txcap);
 
         // Julia rows start at framebuffer row 10. Ignore the first and last
         // packed word of each row because those contain the white border.
         frames.sample(top);
-        if (frames.failed)
+        if (frames.failed || (frames.checked && txcap.out != expected))
             break;
         if (top->dbg_fb_we)
         {
@@ -137,9 +137,8 @@ int main(int argc, char **argv)
 
         if (frames.failed)
             break;
-        if (txcap.out.find("RISC-C on Icepi Zero") != std::string::npos &&
-            julia_writes >= 38 && julia_nonzero > 0 &&
-            top->dbg_uart_rx_count >= 3 && frames.checked >= 3)
+        if (txcap.out == expected && julia_writes >= 38 && julia_nonzero > 0 &&
+            top->dbg_uart_rx_count == 4 && frames.checked >= 3)
         {
             std::printf("RTL-SOC PASS uart=%s fb_writes=%u julia=%u/%u frames_checked=%u rx=%u tx=%u\n",
                 txcap.out.c_str(),

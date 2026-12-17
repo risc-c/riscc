@@ -3,12 +3,14 @@
 
 #include <stdint.h>
 
-/* The BSP clock counts display frames on boards, milliseconds otherwise. */
+#if __has_include(<riscc/clock_config.h>)
+#include <riscc/clock_config.h>
+#endif
 typedef uint32_t clock_t;
 typedef uint32_t time_t;
 
-#ifdef RISCC_BOARD_DEMO
-#define CLOCKS_PER_SEC 60UL
+#ifdef RISCC_TICK_HZ
+#define CLOCKS_PER_SEC (RISCC_TICK_HZ * 1UL)
 #else
 #define CLOCKS_PER_SEC 1000UL
 #endif

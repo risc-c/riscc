@@ -27,7 +27,7 @@ def flags(width, opt, base_isa=False):
     features = [] if base_isa else ['-mmulhu', '-madds', '-mvsh']
     return ['-mcpu=full', *(['-mrc32'] if width == 32 else []), *features, '-' + opt, '-fno-pic', '-fno-pie', '-fno-unwind-tables',
             '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
-            '-std=c11', '-Ifirmware/include']
+            '-std=c11', '-Ifirmware/include', '-Ifirmware/bsp/demo/include']
 
 
 def agilex_tb(width, core):

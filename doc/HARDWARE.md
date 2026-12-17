@@ -969,6 +969,15 @@ state, use `make trace PROFILE=full WIDTH=4`, `make trace-nano`, or
 
 All three demos run RC32 Cached with 16 KiB of local SRAM and cached SDRAM.
 Video scanout scales the 640×360 indexed framebuffer to 1280×720 at 60 Hz.
+The [shared firmware](../boards/shared/sw/demo.cpp) renders the Julia set
+while [background threads](PROGRAMMING.md#preemptive-threads) scroll the board
+name at vertical blank and echo UART input in uppercase. The [demo BSP](../firmware/bsp/demo/os_uart.c)
+rearms the timer and wakes the serial reader on RX.
+
+The linked SRAM footprint through `__image_end` is 14,688 bytes on Icepi Zero,
+15,048 on Atum A3 Nano and 14,536 on DE23-Lite. These figures include both
+worker stacks and the scheduler stack, but not main's stack or heap.
+
 The CPU sees a flat address space:
 
 | Byte address or range | Demo function |
@@ -1095,6 +1104,76 @@ openFPGALoader -cft231X --pins=7:3:5:6 build/icepi_zero/demo.bit
 ![Video capture of RISC-C running on Icepi Zero](riscc_on_icepi-zero.jpg)
 
 *Video capture of RISC-C running on the Icepi Zero FPGA board.*
+
+#### Standalone Nano EDID reader
+
+This [minimal RC16 Nano SoC](../boards/icepi_zero/rtl/nano_edid.v) reads a
+monitor's EDID over HDMI DDC (I²C) and prints it over UART TX. Firmware
+bit-bangs both protocols through one GPIO register. The SoC uses the 50 MHz
+board clock directly. It does not generate video or use SDRAM. Connect a
+monitor to HDMI and use the onboard USB serial port at **115200 baud, 8N1**.
+Nano starts automatically after configuration. EDID readout over UART has
+been verified on Icepi Zero hardware.
+
+```sh
+make -j12 test-nano-edid
+make -j12 icepi-zero-nano-edid-bit
+```
+
+The second command builds `build/icepi_zero/nano-edid/nano_edid.bit` without
+programming the board. The [firmware](../boards/icepi_zero/sw/nano_edid.c)
+waits for hot plug, reads the 128-byte EDID base block at I²C address `0x50`
+and checks the header and checksum. It prints the vendor, product ID, monitor
+name and first detailed timing when present, then dumps the block in hex.
+While connected, Nano rereads and prints the block about every 1.1 seconds,
+so the terminal can open after programming. It retries errors sooner and
+resumes on reconnection. LED0 lights during each DDC transaction. UART
+reports success and errors.
+
+Use aligned 16-bit accesses to `0x8000`. Nano keeps local accesses inside
+the EBR, so all external addresses alias one GPIO register. Each external
+store updates all four outputs together; no pin-select logic is needed.
+The DDC input and output-enable registers share the store strobe. A store
+samples SDA and SCL **before** changing the outputs. Repeat the same store
+to sample the new levels, for example while polling for clock stretching.
+HPD is sampled every clock.
+
+| Bit | Write | Read |
+|---:|---|---|
+| 0 | UART TX (idle high) | SDA |
+| 1 | Release SDA (zero pulls low) | SCL |
+| 2 | Release SCL (zero pulls low) | Hot plug detect |
+| 3 | LED0 | Zero |
+
+The [UART loop](../boards/icepi_zero/sw/nano_uart.S) takes 435 clocks per
+bit. There is no hardware UART, I²C engine, timer or PLL. The [RTL test](../boards/icepi_zero/sim/nano_edid_tb.sv)
+emulates a monitor with open-drain signals and independently decodes TX.
+
+##### Complete SoC resources
+
+Icepi Zero, ECP5-25F speed grade 6, nextpnr seed 1: **74 LUT4s, 82 FFs
+including I/O, and one EBR**. Routed Fmax is 74.90 MHz. These totals include
+the CPU, firmware, GPIO, startup reset and board I/O.
+
+| Resource | Count | Use |
+|---|---:|---|
+| Logic LUT4s | 74 | All in the [structural core](#ecp5-nano-with-local-ram) |
+| Fabric FFs | 75 | 74 in Nano and one for the startup reset |
+| I/O registers | 7 | SDA/SCL inputs and output enables, HPD input, UART TX and LED0 |
+| I/O logic blocks | 5 | Four `IOLOGIC` and one `SIOLOGIC` house the seven registers |
+| FPGA pins | 6 | Clock, SDA, SCL, HPD, UART TX and LED0 |
+| Block RAM | 1 | One 18 Kbit `DP16KD` for the register file, decoder, code, data and stack |
+| Global clock buffers | 1 | `DCCA` for the 50 MHz clock |
+| DSPs, PLLs, distributed RAM | 0 | No dedicated serial controllers or external memory |
+
+The packer adds two constant drivers to the 74 logic LUTs, giving 76
+`TRELLIS_COMB` cells. Of those, 26 share a position with a fabric FF.
+The routed design therefore occupies **125 distinct LUT/FF positions in 80
+slices** (`76 + 75 − 26`), excluding the separate I/O and EBR resources.
+
+Of the 1,920 bytes available to firmware, the image occupies 1,228 bytes
+and the EDID buffer 128 bytes, leaving 564 bytes for stack and growth.
+
 
 ### Terasic Atum A3 Nano
 

@@ -56,7 +56,7 @@ LIBC_TERMINATE_TESTS := terminate_abort terminate_exit terminate__exit \
 	terminate_assert
 LIBC_ALL_TESTS := $(LIBC_TESTS) $(LIBC_TERMINATE_TESTS)
 LIBM_TESTS := math math_extra
-LIBC_TEST_HEADERS := test/compiler/libc/test.h $(LIBC_HEADERS)
+LIBC_TEST_HEADERS := test/compiler/libc/test.h $(LIBC_HEADERS) $(BSP_HEADERS)
 
 .PRECIOUS: $(COMPILER_BUILD)/benchmarks/%.o \
 	$(COMPILER_BUILD)/benchmarks/%.elf
@@ -73,11 +73,11 @@ $(COMPILER_BUILD)/%.o: $(RC16_COMPILER_SOURCE_DIR)/%.c \
 $(COMPILER_BUILD)/%.bin: $(COMPILER_BUILD)/%.elf $(RISCC_OBJCOPY)
 	$(RISCC_OBJCOPY) -O binary $< $@
 
-$(COMPILER_UART).o: test/compiler/board_uart.c $(LIBC_HEADERS) \
+$(COMPILER_UART).o: test/compiler/board_uart.c $(LIBC_HEADERS) $(BSP_HEADERS) \
 		$(COMPILER_RULES) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(DEMO_TARGET_FLAGS) $(RISCC_CFLAGS) \
-	  -Ifirmware/include -c $< -o $@
+	  -Ifirmware/include $(BSP_INCLUDE) -c $< -o $@
 
 $(COMPILER_UART).bin: $(COMPILER_UART).elf $(RISCC_OBJCOPY)
 	$(RISCC_OBJCOPY) -O binary $< $@
@@ -128,6 +128,44 @@ compiler-stdio: $(COMPILER_STDIO).bin $(RISCC_SIM)
 	  > $(COMPILER_STDIO)-uart.txt
 	@test "$$(cat $(COMPILER_STDIO)-uart.txt)" = 'Q'
 	@echo "Compiler stdio UART PASS"
+
+# OS tests require the native timer and a Sys or Full IRQ vector.
+OS_TESTS := os os_threads os_sem os_queue os_timer os_uart os_port
+OS_IMAGES := $(addprefix $(COMPILER_BUILD)/,$(OS_TESTS))
+.PHONY: test-os test-os-iss compiler-os compiler-os-iss
+test-os test-os-iss: llvm-riscc $(RISCC_SIM)
+	+@set -e; for width in 16 32; do \
+	  for profile in sys full; do \
+	    $(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 \
+	      RISCC_XLEN=$$width PROFILE=$$profile $(patsubst test-%,compiler-%,$@); \
+	  done; \
+	done
+
+# The synthetic port must link without any demo BSP implementation.
+$(COMPILER_BUILD)/os_port.elf: private FW_LIBS := $(filter-out $(BSP_LIB),$(FW_LIBS))
+$(COMPILER_BUILD)/os_port.elf: private BSP_INCLUDE := -iquote firmware
+$(COMPILER_BUILD)/os_port.elf: test/compiler/result.h firmware/os/internal.h
+$(filter-out $(COMPILER_BUILD)/os_port.elf,$(addsuffix .elf,$(OS_IMAGES))): $(BSP_HEADERS)
+$(addsuffix .elf,$(OS_IMAGES)): $(COMPILER_BUILD)/%.elf: test/compiler/%.c test/compiler/libc/test.h $(LIBC_HEADERS) \
+		$(FW_VECTORS) $(FW_CRT0) $(FW_LIBS) $(RISCC_LINKER_SCRIPT) $(RISCC_CLANG) $(RISCC_LLD)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(CFLAGS_NO_OPT) -O2 -Ifirmware/include $(BSP_INCLUDE) \
+	  $(RISCC_LDFLAGS) -fuse-ld=lld -nostdlib -Wl,-T,$(RISCC_LINKER_SCRIPT) \
+	  $(FW_VECTORS) $(FW_CRT0) $< $(FW_LIBS) -o $@
+
+compiler-os-iss: $(addsuffix .bin,$(OS_IMAGES)) $(RISCC_SIM)
+	$(PYTHON) test/compiler/check_os_linkage.py $(LLVM_BIN)/llvm-nm $(addsuffix .elf,$(OS_IMAGES))
+	@set -e; for test in $(OS_TESTS); do \
+	  echo "OS ISS RC$(RISCC_XLEN) $(PROFILE): $$test"; \
+	  if test "$$test" = os_uart; then \
+	    printf 'Az!' | $(RISCC_SIM) $(COMPILER_BUILD)/$$test.bin $(SIM_PROFILE_FLAGS) --uart --require-result; \
+	  else \
+	    $(RISCC_SIM) $(COMPILER_BUILD)/$$test.bin $(SIM_PROFILE_FLAGS) --require-result --max-insns 3000000; \
+	  fi; \
+	done
+
+compiler-os: compiler-os-iss $(call compiler_native_tb,$(RISCC_XLEN))
+	$(call compiler_native_tb,$(RISCC_XLEN)) $(COMPILER_BUILD)/os.bin --max-cycles 5000000
 
 # RC16 interrupts. RC32 has its own wrapper ABI and rules below.
 
@@ -388,7 +426,7 @@ RC32_COMPILER_PROFILES := min sys full
 RC32_COMPILER_BUILD = build/compiler/rc32/$(PROFILE)$(RISCC_RUNTIME_SUFFIX)
 RC32_COMPILER_TARGET_FLAGS = --target=riscc-none-elf -mcpu=$(PROFILE) -mrc32 \
 	$(RISCC_FEATURE_FLAGS)
-RC32_COMPILER_CFLAGS = $(CFLAGS_NO_OPT) -Itest/compiler/rc32 -Ifirmware/include
+RC32_COMPILER_CFLAGS = $(CFLAGS_NO_OPT) -Itest/compiler/rc32 -Ifirmware/include $(BSP_INCLUDE)
 RC32_COMPILER_MODULES := main helper builtins division codegen float tail
 # Leave headroom for the expanding arithmetic and call/ABI regression suite.
 RC32_COMPILER_MAX_INSNS ?= 1500000
@@ -417,7 +455,7 @@ define RC32_COMPILER_RULES
 $$(addprefix $$(RC32_COMPILER_BUILD)/$(1)/, \
 	$$(addsuffix .o,$$(RC32_COMPILER_MODULES))): \
 		$$(RC32_COMPILER_BUILD)/$(1)/%.o: test/compiler/rc32/%.c \
-		test/compiler/rc32/test.h firmware/include/riscc/platform.h $$(COMPILER_SHARED_HEADERS) \
+		test/compiler/rc32/test.h $$(BSP_HEADERS) $$(COMPILER_SHARED_HEADERS) \
 		$$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RC32_COMPILER_TARGET_FLAGS) \
@@ -504,7 +542,7 @@ $(foreach profile,$(RC32_COMPILER_PROFILES), \
 	compiler-rc32-irq-sys compiler-rc32-irq-full
 
 $(RC32_COMPILER_IRQ).o: test/compiler/rc32/irq_smoke.c \
-		firmware/include/riscc/interrupt.h firmware/include/riscc/platform.h $(RISCC_CLANG)
+		firmware/include/riscc/interrupt.h $(BSP_HEADERS) $(RISCC_CLANG)
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RC32_COMPILER_TARGET_FLAGS) $(RC32_COMPILER_CFLAGS) \
 	  -Ifirmware/include -c $< -o $@
@@ -766,11 +804,11 @@ $$(COMPILER_BUILD)/benchmarks/$(1)/dhrystone.elf: \
 
 $$(COMPILER_BUILD)/benchmarks/$(1)/%.o: \
 		test/compiler/bench/%.c test/compiler/bench/bench.h \
-		firmware/include/riscc/platform.h $$(COMPILER_RULES) $$(RISCC_CLANG)
+		$$(BSP_HEADERS) $$(COMPILER_RULES) $$(RISCC_CLANG)
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RISCC_TARGET_FLAGS) $$(CFLAGS_NO_OPT) \
 	  $$(OPT_FLAGS_$(1)) -std=c11 -Itest/compiler/bench \
-	  -Ifirmware/include -c $$< -o $$@
+	  -Ifirmware/include $$(BSP_INCLUDE) -c $$< -o $$@
 
 $$(COMPILER_BUILD)/benchmarks/$(1)/%.elf: \
 		$$(FW_VECTORS) $$(FW_CRT0) \
@@ -972,7 +1010,7 @@ $$(COMPILER_BUILD)/libc/$(1)/%.o: test/compiler/libc/%.c \
 	@mkdir -p $$(@D)
 	$$(RISCC_CLANG) $$(RISCC_TARGET_FLAGS) $$(CFLAGS_NO_OPT) \
 	  $$(OPT_FLAGS_$(1)) -ffreestanding -fno-builtin \
-	  -Itest/compiler/libc -Ifirmware/include \
+	  -Itest/compiler/libc -Ifirmware/include $$(BSP_INCLUDE) \
 	  -c $$< -o $$@
 
 $$(COMPILER_BUILD)/libc/$(1)/%.elf: \
@@ -1213,13 +1251,14 @@ test-compiler-rc16-nano: llvm-riscc $(RISCC_SIM)
 test-compiler-rc16-min test-compiler-rc16-sys: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 \
 	  PROFILE=$(patsubst test-compiler-rc16-%,%,$@) \
+	  $(if $(filter test-compiler-rc16-sys,$@),compiler-os) \
 	  compiler-smoke-matrix compiler-features compiler-rc16-profile-rtl \
 	  compiler-c-abi-profile compiler-cpp-profile $(BSP_STDIO_RUNS)
 
 test-compiler-rc16-full: llvm-riscc $(RISCC_SIM)
 	+$(MAKE) --no-print-directory RISCC_TOOLCHAIN_READY=1 PROFILE=full \
 	  compiler-smoke compiler-smoke-matrix compiler-features compiler-float \
-	  compiler-float-rounding compiler-libc compiler-libc-size compiler-stdio compiler-irqs \
+	  compiler-float-rounding compiler-libc compiler-libc-size compiler-stdio compiler-irqs compiler-os \
 	  compiler-c-abi-profile compiler-cpp-profile
 
 test-compiler-rc32-min test-compiler-rc32-sys \
@@ -1228,5 +1267,5 @@ test-compiler-rc32-min test-compiler-rc32-sys \
 	  PROFILE=$(patsubst test-compiler-rc32-%,%,$@) \
 	  compiler-rc32-profile compiler-c-abi-profile compiler-cpp-profile $(BSP_STDIO_RUNS) \
 	  $(if $(filter test-compiler-rc32-full,$@),compiler-float-rounding) \
-	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile \
+	  $(if $(filter test-compiler-rc32-min,$@),,compiler-rc32-irq-profile compiler-os \
 	    $(foreach opt,$(OPT_LEVELS),compiler-libc-run-$(opt)-timer))

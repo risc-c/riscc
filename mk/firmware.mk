@@ -77,6 +77,8 @@ IRQ_SOURCE_DIR := firmware/$(RISCC_ARCH)
 IRQ_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/irq/, \
 	$(addsuffix .o,$(IRQ_MODULES)))
 IRQ_LIB := $(RISCC_FIRMWARE_BUILD)/libirq.a
+OS_LIB := $(RISCC_FIRMWARE_BUILD)/libos.a
+OS_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/os/,scheduler.o switch.o timer.o queue.o)
 ifeq ($(RISCC_XLEN),32)
 INTEGER_C_MODULES := wide_mul_fast
 INTEGER_ASM_MODULES := integer shift constant_shift wide_shift wide_mul wide_div misc
@@ -125,10 +127,14 @@ endif
 SOFT_FLOAT_OBJS += $(SOFT_FLOAT_EXTRA_OBJS_$(PROFILE))
 BUILTINS_LIB := $(RISCC_FIRMWARE_BUILD)/libbuiltins.a
 BSP_DIR ?= firmware/bsp/demo
+BSP_INCLUDE := -I$(BSP_DIR)/include
+BSP_HEADERS := $(wildcard $(BSP_DIR)/include/*.h $(BSP_DIR)/include/riscc/*.h)
 BSP_MODULES_nano := console clock
 BSP_MODULES_min := console clock time
-BSP_MODULES_sys := console clock time
-BSP_MODULES_full := console clock time
+# Put the default OS port before optional overrides in the archive.
+BSP_OS_MODULES := $(basename $(notdir $(wildcard $(BSP_DIR)/os.c $(BSP_DIR)/os_*.c)))
+BSP_MODULES_sys := console clock time $(BSP_OS_MODULES)
+BSP_MODULES_full := $(BSP_MODULES_sys)
 BSP_MODULES ?= $(BSP_MODULES_$(PROFILE))
 BSP_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/bsp/,$(addsuffix .o,$(BSP_MODULES)))
 BSP_LIB := $(RISCC_FIRMWARE_BUILD)/libbsp.a
@@ -158,8 +164,8 @@ LIBM_OBJS := $(LIBM_COMMON_C_OBJS) $(LIBM_ARCH_C_OBJS) \
 LIBM_LIB := $(RISCC_FIRMWARE_BUILD)/libm.a
 IRQ_LIBRARY_nano :=
 IRQ_LIBRARY_min :=
-IRQ_LIBRARY_sys := $(IRQ_LIB)
-IRQ_LIBRARY_full := $(IRQ_LIB)
+IRQ_LIBRARY_sys := $(OS_LIB) $(IRQ_LIB)
+IRQ_LIBRARY_full := $(OS_LIB) $(IRQ_LIB)
 FW_LIBS := $(LIBC_LIB) \
 	$(LIBM_LIB) \
 	$(BSP_LIB) \
@@ -290,10 +296,13 @@ $(RISCC_FIRMWARE_BUILD)/libc/heap_limit.o: firmware/libc/heap.S \
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
 
+BSP_OS_OBJS := $(addprefix $(RISCC_FIRMWARE_BUILD)/bsp/,$(addsuffix .o,$(BSP_OS_MODULES)))
+$(BSP_OS_OBJS): private BSP_INCLUDE += -iquote firmware
+$(BSP_OS_OBJS): firmware/os/internal.h
 $(RISCC_FIRMWARE_BUILD)/bsp/%.o: $(BSP_DIR)/%.c \
-		$(LIBC_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
+		$(LIBC_HEADERS) $(BSP_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
 	@mkdir -p $(@D)
-	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) -Ifirmware/include -c $< -o $@
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) -Ifirmware/include $(BSP_INCLUDE) -c $< -o $@
 
 $(BUILTINS_LIB): $(INTEGER_OBJS) \
 		$(SOFT_FLOAT_OBJS) $(RISCC_AR)
@@ -315,6 +324,19 @@ $(BSP_LIB): $(BSP_OBJS) $(RISCC_AR)
 	@mkdir -p $(@D)
 	$(RM) $@
 	$(RISCC_AR) rcs $@ $(BSP_OBJS)
+
+$(RISCC_FIRMWARE_BUILD)/os/%.o: firmware/os/%.c firmware/os/internal.h \
+		$(LIBC_HEADERS) $(FIRMWARE_RULES) $(RISCC_CLANG)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_CFLAGS) -Ifirmware/include -c $< -o $@
+
+$(RISCC_FIRMWARE_BUILD)/os/switch.o: firmware/os/switch.S $(FIRMWARE_RULES) $(RISCC_CLANG)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
+
+$(OS_LIB): $(OS_OBJS) $(RISCC_AR)
+	$(RM) $@
+	$(RISCC_AR) rcs $@ $(OS_OBJS)
 
 $(IRQ_LIB): $(IRQ_OBJS) $(RISCC_AR)
 	@mkdir -p $(@D)

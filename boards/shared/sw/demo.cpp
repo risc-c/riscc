@@ -5,7 +5,7 @@
 #include <time.h>
 
 #include <riscc/platform.h>
-#include <riscc/interrupt.h>
+#include <riscc/os.h>
 
 namespace
 {
@@ -290,15 +290,18 @@ void draw_border()
         volatile uint32_t *const row = framebuffer + y * kWordsPerRow;
         row[0] = 0x000000ffu;
         row[kWordsPerRow - 1u] = 0xff000000u;
+        if (y == 1u || y == kGlyphBottom)
+            for (uint32_t word = 1; word < kWordsPerRow - 1u; ++word)
+                row[word] = 0;
     }
 }
 
-// Prepack every pixel alignment so an IRQ copies each output word with one load.
-uint32_t ticker_pixels[kJuliaFirstRow - 1u][kTickerWidth];
+// Prepack only the seven glyph rows. The blank rows need no lookup table.
+uint32_t ticker_pixels[kGlyphBottom - kGlyphTop][kTickerWidth];
 
 void initialize_ticker()
 {
-    for (uint32_t y = 1; y < kJuliaFirstRow; ++y)
+    for (uint32_t y = kGlyphTop; y < kGlyphBottom; ++y)
     {
         for (uint32_t x = 0; x < kTickerWidth; ++x)
         {
@@ -308,26 +311,22 @@ void initialize_ticker()
                 const uint32_t position = (x + lane) % kTickerWidth;
                 const uint32_t column = position % kGlyphStride;
                 const uint32_t glyph = position / kGlyphStride;
-                const bool set = y >= kGlyphTop && y < kGlyphBottom &&
-                    column < kGlyphWidth &&
+                const bool set = column < kGlyphWidth &&
                     (kGlyphs[kTickerText[glyph]][y - kGlyphTop] & kBitMasks[column]);
                 if (set)
                     packed |= 0xffu << (lane * 8u);
             }
-            ticker_pixels[y - 1u][x] = packed;
+            ticker_pixels[y - kGlyphTop][x] = packed;
         }
     }
 }
 
-void draw_ticker(bool initialize = false)
+void draw_ticker()
 {
-    // Padding rows are static; only write them during initialization.
-    const uint32_t first = initialize ? 1u : kGlyphTop;
-    const uint32_t end = initialize ? kJuliaFirstRow : kGlyphBottom;
-    for (uint32_t y = first; y < end; ++y)
+    for (uint32_t y = kGlyphTop; y < kGlyphBottom; ++y)
     {
         uint32_t position = ticker.offset;
-        const uint32_t *const pixels = ticker_pixels[y - 1u];
+        const uint32_t *const pixels = ticker_pixels[y - kGlyphTop];
         volatile uint32_t *const row = framebuffer + y * kWordsPerRow;
 
         for (uint32_t word = 0; word < kWordsPerRow; ++word)
@@ -540,11 +539,31 @@ void draw_julia_strip(uint32_t y)
     }
 }
 
-void frame_interrupt()
+constexpr unsigned kWorkerStackWords = 32;
+riscc_thread_t ticker_thread{}, serial_thread{};
+uintptr_t ticker_stack[kWorkerStackWords], serial_stack[kWorkerStackWords];
+riscc_sem_t uart_tx;
+
+void transmit(int c)
 {
-    // Acknowledge before drawing. The runtime keeps interrupts masked until
-    // return; the next vertical blank can then pend without being lost.
-    riscc_timer_set_ticks(1u);
+    riscc_sem_wait(&uart_tx);
+    putchar(c);
+    riscc_sem_post(&uart_tx);
+}
+
+void serial_worker(void *)
+{
+    for (;;)
+    {
+        uint8_t c = riscc_uart_read();
+        if (c >= 'a' && c <= 'z')
+            c -= 'a' - 'A';
+        transmit(c);
+    }
+}
+
+void advance_ticker()
+{
     const uint16_t now = static_cast<uint16_t>(clock());
     const uint16_t elapsed = static_cast<uint16_t>(now - ticker.last_tick);
     if (elapsed == 0u)
@@ -557,6 +576,15 @@ void frame_interrupt()
     ticker.tick_remainder = advance % kClockTicksPerSecond;
     ticker.offset = (ticker.offset + advance / kClockTicksPerSecond) % kTickerWidth;
     draw_ticker();
+}
+
+void ticker_worker(void *)
+{
+    for (;;)
+    {
+        advance_ticker();
+        riscc_sleep(1);
+    }
 }
 
 void draw_next_strip()
@@ -591,13 +619,14 @@ int main()
     initialize_palette();
     initialize_ticker();
     draw_border();
-    draw_ticker(true);
+    draw_ticker();
 
+    riscc_sem_init(&uart_tx, 1);
+    if (riscc_thread_create(&ticker_thread, ticker_worker, nullptr, ticker_stack, kWorkerStackWords) ||
+        riscc_thread_create(&serial_thread, serial_worker, nullptr, serial_stack, kWorkerStackWords))
+        return 1;
     ticker.last_tick = static_cast<uint16_t>(clock());
-    riscc_irq_set_handler(frame_interrupt);
-    riscc_timer_set_ticks(1u);
-    RISCC_MMIO_WORD(RISCC_IRQ_ENABLE) = RISCC_IRQ_TIMER;
-    riscc_irq_enable();
+    riscc_os_start();
 
     uint16_t t = static_cast<uint16_t>(clock());
     for (;;)
@@ -607,7 +636,7 @@ int main()
         if (static_cast<uint16_t>(now - t) >= RISCC_TICK_HZ)
         {
             t = now;
-            putchar('.');
+            transmit('.');
         }
     }
 }

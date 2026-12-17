@@ -52,9 +52,10 @@ endif
 
 RISCC_TARGET_FLAGS := --target=riscc-none-elf -mcpu=$(PROFILE) \
 	$(RISCC_XLEN_FLAGS) $(RISCC_FEATURE_FLAGS)
+BSP_DIR ?= $(RISCC_ROOT)/firmware/bsp/demo
 RISCC_CFLAGS := $(if $(filter nano min,$(PROFILE)),-Oz,-Os) -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables \
-	-ffunction-sections -fdata-sections -I$(RISCC_ROOT)/firmware/include
+	-ffunction-sections -fdata-sections -I$(RISCC_ROOT)/firmware/include -I$(BSP_DIR)/include
 RISCC_CXXFLAGS := $(RISCC_CFLAGS) -std=c++17 -fno-exceptions -fno-rtti \
 	-fno-threadsafe-statics -fno-use-cxa-atexit -nostdinc++
 RISCC_ASFLAGS := -ffreestanding
@@ -65,8 +66,8 @@ RISCC_STARTFILES := $(RISCC_RUNTIME_DIR)/vectors.o $(RISCC_RUNTIME_DIR)/crt0.o
 RISCC_BSP_LIBRARY ?= $(RISCC_RUNTIME_DIR)/libbsp.a
 RISCC_IRQ_LIBRARY_nano :=
 RISCC_IRQ_LIBRARY_min :=
-RISCC_IRQ_LIBRARY_sys := $(RISCC_RUNTIME_DIR)/libirq.a
-RISCC_IRQ_LIBRARY_full := $(RISCC_RUNTIME_DIR)/libirq.a
+RISCC_IRQ_LIBRARY_sys := $(RISCC_RUNTIME_DIR)/libos.a $(RISCC_RUNTIME_DIR)/libirq.a
+RISCC_IRQ_LIBRARY_full := $(RISCC_IRQ_LIBRARY_sys)
 RISCC_LIBRARIES := $(RISCC_RUNTIME_DIR)/libc.a \
 	$(RISCC_RUNTIME_DIR)/libm.a $(RISCC_BSP_LIBRARY) \
 	$(RISCC_IRQ_LIBRARY_$(PROFILE)) \

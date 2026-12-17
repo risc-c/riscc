@@ -5,12 +5,10 @@ separate development track, not a prerequisite for release.
 
 ## SDK and simulator
 
-
 - [ ] Load ELF files directly in the ISS. Select the target from ELF metadata,
   show symbols in traces and distinguish literal pools from instructions.
 - [ ] Add breakpoints, single stepping, register and memory inspection, then
   evaluate GDB or LLDB integration.
-- [x] Support a headless ISS build without SDL2 or STB (`make sim-headless`).
 
 ## ISA and ABI
 
@@ -19,8 +17,6 @@ separate development track, not a prerequisite for release.
   and proposals. Resolve the provisional `EM_RISCC = 0xc8c8` machine ID.
 - [ ] *HIGH* Record required ISA extensions in ELF objects, merge them at link
   time and diagnose unsupported images before simulation or deployment.
-- [x] Retain ADDS as an optional [extension proposal](doc/HARDWARE.md#experimental-cached-extensions),
-  outside the mainline profiles.
 
 ## Compiler and linker
 
@@ -35,9 +31,8 @@ separate development track, not a prerequisite for release.
 
 ### JALZ
 
-- [ ] *HIGH* Reject mainline `R_RISCC_RELAX_FRAME` markers in Nano objects.
-  Add a negative LLD test and run `tools/test_riscc_jalz.py` via unittest
-  discovery in `test-jalz-compiler`.
+- [ ] *HIGH* Run `tools/test_riscc_jalz.py` via unittest discovery in
+  `test-jalz-compiler`.
 - [ ] Measure [native relaxation](doc/PROGRAMMING.md#zero-page-calls) against
   matched links without JALZ. Target 6% smaller `-Oz` images. Report page use,
   peak stack and RTL cycles, with and without `nsichneu`.
@@ -47,12 +42,6 @@ separate development track, not a prerequisite for release.
 
 ## Firmware and runtime
 
-- [x] Differential-test size-optimized integer and floating-point helpers
-  on both widths (`make test-runtime`). Cover rounding boundaries, subnormals,
-  NaNs and overflow.
-- [x] Check libc edge cases, including `fgets` at EOF. Test with a non-UART BSP.
-- [ ] Add an optional small OS library: threads, context switching, timers,
-  synchronization and queues. Demonstrate preemption on Sys and Full.
 - [ ] Port FreeRTOS to RC32 Sys/Full, then RC16. Test timer preemption,
   interrupt-driven wakeups and register preservation in simulation and on FPGA.
 - [ ] Evaluate a Zephyr port for RC32 using the LiteX board support.
@@ -61,14 +50,14 @@ separate development track, not a prerequisite for release.
 
 ## Platform support
 
-- [ ] *HIGH* Provide a documented Wishbone wrapper and a minimal reusable SoC
-  with RAM, UART, timer, IRQ and GPIO. Test slow targets and stalled transfers.
+- [ ] *HIGH* Provide a reusable Wishbone wrapper and minimal SoC with RAM,
+  UART, timer, IRQ and GPIO. Document and test slow targets and stalled transfers.
 - [ ] *HIGH* Integrate RISC-C as a selectable LiteX CPU. Start with RC32 Cached on
   Wishbone and boot C firmware using the LiteX UART, timer and interrupts.
-- [ ] *HIGH* Demonstrate Nano as a peripheral controller, such as an I²C
-  initialization sequencer. Report total logic, RAM and firmware size.
-- [ ] Document shared-memory integration: atomic split transfers, uncached
-  MMIO, posted-write completion and DMA visibility.
+- [ ] Compare the [Nano EDID reader](doc/HARDWARE.md#standalone-nano-edid-reader)'s
+  UART dump with an independent EDID read and test unplug/reconnect on Icepi Zero.
+- [ ] Document how shared-memory systems preserve split-access atomicity,
+  map uncached MMIO, confirm posted-write completion and ensure DMA visibility.
 - [ ] Profile cache conflicts, SDRAM latency and CPU/video contention on boards.
   Measure the benefit of moving hot code and data into local SRAM.
 
@@ -94,7 +83,6 @@ separate development track, not a prerequisite for release.
 
 ## Formal verification
 
-
 - [ ] Bring up the RCFI retirement interface, independent Sail model and
   SymbiYosys checks on RC16 Wide Min. Cross-check against the C++ ISS.
 - [ ] Prove reset, fetch, execution, memory effects and progress. Compare
@@ -104,12 +92,6 @@ separate development track, not a prerequisite for release.
 
 ## Benchmarking
 
-- [x] [Automate cross-ISA and compiler-revision comparisons](doc/PROGRAMMING.md#automatic-benchmark-tables) against the
-  [recorded results](doc/HARDWARE.md#benchmark-performance-per-mhz). Include `-O3`, RC16
-  controls and real firmware. Separate SRAM and cached RTL cycles from size,
-  peak stack and compile time. Report regressions and outlier sensitivity.
-- [x] Add instruction, branch/call, memory and interrupt microbenchmarks.
-  Verify per-PC profiles against uninstrumented runs.
 - [ ] Once RISC-C has a LiteX port, rerun Dhrystone, CoreMark and Embench
   for RISC-C, VexRiscv, PicoRV32 and SERV on the same FPGA and LiteX SoC.
   Match memory, peripherals, compiler version, flags and workloads. Publish

@@ -81,7 +81,7 @@ HEADER = r"""
 #include <math.h>
 #include <stdint.h>
 #ifdef __RISCC__
-#include <riscc/platform.h>
+#include "result.h"
 #else
 #include <stdio.h>
 #endif
@@ -90,7 +90,7 @@ HEADER = r"""
 
 FOOTER = r"""
 #ifdef __RISCC__
-    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = 0x600d;
+    RESULT_WORD = 0x600d;
 #else
     return fwrite(results, sizeof(*results), k, stdout) != COUNT;
 #endif
@@ -262,7 +262,7 @@ def simulate(out, fw, width, feature, opt, source, length, jobs):
     flags.extend(f"-m{f}" for f in feature)
     sim.extend(f"--{f}" for f in feature)
     obj, elf, image = [out / source.with_suffix(ext).name for ext in (".o", ".elf", ".bin")]
-    run(*CACHE, LLVM / "clang", *flags, "-ffreestanding", "-fno-builtin", "-Ifirmware/include",
+    run(*CACHE, LLVM / "clang", *flags, "-ffreestanding", "-fno-builtin", "-Ifirmware/include", "-Itest/compiler",
         "-c", source, "-o", obj)
     run(LLVM / "clang", *flags, "-nostdlib", "-fuse-ld=lld", f"-Wl,--gc-sections,--threads={jobs}",
         f"-Wl,-T,firmware/rc{width}/unified.ld", fw / "vectors.o", fw / "crt0.o", obj,

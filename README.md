@@ -158,7 +158,8 @@ make -j16 icepi-zero-demo-iss
 ```
 
 The command opens the simulated display and connects the target UART to
-the terminal. Close the window to stop the simulation.
+the terminal. While the Julia set renders, a background thread echoes UART
+input in uppercase. Close the window to stop the simulation.
 
 ### Run the demonstration on an FPGA board
 
@@ -185,6 +186,26 @@ make -j16 QUARTUS_SH=/path/to/quartus/bin/quartus_sh de23-lite-demo
 This produces the Intel configuration file without programming the board. See
 [Atum programming](doc/HARDWARE.md#terasic-atum-a3-nano) and
 [DE23-Lite board details](doc/HARDWARE.md#terasic-de23-lite) in the Hardware manual.
+
+### Minimal Nano SoC: I²C and UART TX
+
+The [Icepi Zero EDID reader](doc/HARDWARE.md#standalone-nano-edid-reader)
+uses **74 LUT4s, 75 fabric FFs, seven I/O registers and one EBR** for the
+whole SoC. Nano runs a [compiled C program](boards/icepi_zero/sw/nano_edid.c)
+from that single EBR. It bit-bangs HDMI DDC (I²C) and calls a short
+[assembly routine](boards/icepi_zero/sw/nano_uart.S) for UART TX. Both
+protocols share one GPIO register.
+
+Connect a monitor and open the serial terminal at 115200 baud, 8N1. The
+monitor details and 128-byte EDID dump repeat about once a second.
+
+```sh
+make -j12 test-nano-edid
+make -j12 icepi-zero-nano-edid-bit
+```
+
+This builds `build/icepi_zero/nano-edid/nano_edid.bit` separately from the
+RC32 Julia demo. Neither command programs the board.
 
 ## Documentation
 
@@ -236,6 +257,8 @@ make -j16 test-all
 | `make -j16 QUARTUS_SH=/path/to/quartus_sh tables` | Regenerates area, maximum clock frequency (Fmax), and benchmark measurement tables for all FPGA families; substantially slower and requires Quartus Pro for Agilex 3. |
 | `make icepi-zero-demo-iss` | Builds and runs the Icepi Zero demo in the Fast digital signal processing (DSP) multiplier ISS model with its display window. |
 | `make icepi-zero-demo-bit` | Builds the Icepi Zero demo bitstream only; it does not program hardware. |
+| `make test-nano-edid` | Simulates the [single-EBR Nano EDID reader](doc/HARDWARE.md#standalone-nano-edid-reader) with a monitor model and UART decoder. |
+| `make icepi-zero-nano-edid-bit` | Builds the standalone Icepi Zero Nano bitstream without programming hardware. |
 | `make atum-a3-demo-iss` | Builds and runs the Atum A3 Nano demo in the Fast DSP multiplier ISS model with its display window. |
 | `make QUARTUS_SH=/path/to/quartus/bin/quartus_sh atum-a3-demo` | Builds the Atum A3 Nano Intel configuration file (`.sof`); firmware-only changes update the fitted on-chip memory image and reassemble, while RTL or project changes run the full Quartus flow. Quartus Pro must be provided and the command does not program hardware. |
 | `make de23-lite-demo-rtlsim` | Builds the shared RC32 demo with DE23-Lite firmware and checks UART/framebuffer activity. |

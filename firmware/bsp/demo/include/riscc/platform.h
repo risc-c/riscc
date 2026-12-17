@@ -2,6 +2,7 @@
 #define RISCC_PLATFORM_H
 
 #include <stdint.h>
+#include <riscc/clock_config.h>
 
 /* Shared minimal peripheral map for the current demo-board SoCs. */
 #define RISCC_MMIO16(address) \
@@ -51,12 +52,6 @@
 #define RISCC_IRQ_UART 0x0001u
 #define RISCC_IRQ_TIMER 0x0002u
 
-/* Board ticks count display frames; other targets retain the 1 kHz timer. */
-#ifdef RISCC_BOARD_DEMO
-#define RISCC_TICK_HZ 60u
-#else
-#define RISCC_TICK_HZ 1000u
-#endif
 
 /* Write a non-zero delay to arm or rearm; read the free-running ticks. */
 #define RISCC_TIMER_COUNT RISCC_TIMER
@@ -78,6 +73,10 @@ extern "C"
 {
 #endif
 void riscc_time_init(void);
+#if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
+/* Threaded demo BSP: one dedicated reader, after riscc_os_start(). */
+uint8_t riscc_uart_read(void);
+#endif
 #ifdef __cplusplus
 }
 #endif

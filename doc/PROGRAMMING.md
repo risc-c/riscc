@@ -437,6 +437,7 @@ recovery.
 | `libm.a` | The floating-point functions declared by `<math.h>` |
 | `libbsp.a` | Demo-platform UART, clock, and uptime services |
 | `libirq.a` | Sys/Full interrupt wrapper and control API |
+| `libos.a` | Optional Sys/Full preemptive scheduler, timers, semaphores and queues |
 | `libbuiltins.a` | Integer and software-floating-point helpers emitted by the compiler |
 
 The linker includes only the sections your program uses. See
@@ -476,8 +477,9 @@ default score.
 | [`<stdio.h>`](../firmware/include/stdio.h) | UART-backed streams and integer-only formatted output |
 | [`<time.h>`](../firmware/include/time.h) | `clock` and, on Sys/Full, interrupt-backed `time` |
 | [`<math.h>`](../firmware/include/math.h) | Classification, rounding, decomposition, scaling, and the math functions below |
-| [`<riscc/platform.h>`](../firmware/include/riscc/platform.h) | Demo-platform MMIO and timer helpers |
+| [`<riscc/platform.h>`](../firmware/bsp/demo/include/riscc/platform.h) | Demo-platform MMIO and timer helpers |
 | [`<riscc/interrupt.h>`](../firmware/include/riscc/interrupt.h) | Sys/Full interrupt API |
+| [`<riscc/os.h>`](../firmware/include/riscc/os.h) | RC16/RC32 Sys and Full thread API |
 
 `<stdio.h>` provides `getchar`, `putchar`, `puts`, `fgetc`, `fputc`, `fgets`,
 and `fputs`. Its `printf`, `fprintf`, `sprintf`, and `snprintf` families support
@@ -522,9 +524,13 @@ provide the complete binary32 behavior.
 
 The default BSP connects libc streams to the demo UART. A custom platform can
 provide its own `getchar`, `putchar`, `puts`, `clock`, and `time` services and
-set `RISCC_BSP_LIBRARY` before including `firmware/riscc.mk`.
+set `BSP_DIR` and `RISCC_BSP_LIBRARY` before including `firmware/riscc.mk`.
+The SDK adds `$(BSP_DIR)/include` to the application's header search path.
+A BSP can define `RISCC_TICK_HZ` in `<riscc/clock_config.h>` to override the
+1 kHz default for `CLOCKS_PER_SEC`.
 
-Use the names in [`<riscc/platform.h>`](../firmware/include/riscc/platform.h).
+The demo BSP supplies [`<riscc/platform.h>`](../firmware/bsp/demo/include/riscc/platform.h).
+For direct Clang builds add `-Ifirmware/bsp/demo/include` to use it.
 The last eight native words of the address space have the same slot layout
 on every profile. Use `RISCC_MMIO_WORD` for aligned 16-bit accesses on RC16
 and 32-bit accesses on RC32. Register values occupy the low bits.
@@ -591,6 +597,75 @@ does not support nested interrupts and owns one global handler slot initialized
 to the default halt handler. Applications that need dispatching or context
 switching should provide a strong assembly definition of `__riscc_irq_vector`
 instead.
+
+### Preemptive threads
+
+The SDK links `libos.a` on Sys and Full, but applications that do not reference
+it pay no image or RAM cost. See [the board demo](../boards/shared/sw/demo.cpp)
+for a complete C++ example; the API also works in C.
+
+1. Before starting, call `riscc_thread_create(&thread, entry, arg, stack, words)`
+   for each worker. Supply a separate zeroed `riscc_thread_t` and `uintptr_t`
+   array with static lifetime. Creation returns zero on success. Each worker
+   inherits a private snapshot of main's TLS at creation. Budget at least 32
+   native words beyond TLS and allow for the actual call chain and scratch.
+2. Call `riscc_os_start()` once. Main continues on its original stack. Each
+   timer interrupt rotates through runnable threads, even inside busy loops.
+   Returning from `entry(arg)` retires that worker. Main must not return until
+   the application is finished. No heap, dynamic spawning or stack guards.
+3. Use `riscc_yield()` to rotate immediately or `riscc_sleep(ticks)` to wait
+   for tick edges (1 kHz normally, 60 Hz on demo boards). Zero sleeps yield.
+   If all threads sleep, the scheduler polls the clock on its own stack.
+   `riscc_timer_start(&timer, delay, period)` sets a separate software timer;
+   `riscc_timer_poll` reports expiration once, coalescing missed periods.
+   Zero period selects one-shot, zero delay stops it. Poll at least once per
+   65,536 ticks to avoid ambiguity across counter wraps.
+4. Initialize a counting semaphore with `riscc_sem_init` and use
+   `riscc_sem_wait` / `riscc_sem_post` for blocking handoff. Initialize a
+   `riscc_queue_t` with `riscc_queue_init(&queue, storage, capacity)` using
+   caller-owned `uintptr_t` slots. Send and receive are nonblocking, returning
+   zero on full or empty.
+
+The [demo BSP](../firmware/bsp/demo/os.c) enables only the timer interrupt by
+default. Linking `riscc_uart_read()` selects the [UART-aware port](../firmware/bsp/demo/os_uart.c)
+with one RX wait slot. Use a single reader; it blocks when RX is empty.
+Ordinary console output does not pull in the RX handler or wait slot.
+
+To port the scheduler, provide `clock()` and the two BSP hooks in
+the [private OS header](../firmware/os/internal.h). `riscc_os_port_start()`
+starts preemption. `riscc_os_port_poll()` services interrupts and optionally
+returns a thread parked by `riscc_os_block(&slot)`. The BSP owns its wait
+slots, device acknowledgments and masks. Both hooks run with interrupts
+masked. Keep polling nonblocking: the scheduler, `clock()` and the poll hook
+share a 16-word stack. The [synthetic BSP test](../test/compiler/os_port.c)
+shows a port without hardware dependencies.
+
+The scheduler owns the IRQ vector. On the demo BSP do not mix it
+with `time()`, `riscc_time_init()`, a custom interrupt handler or direct timer
+programming. Use scheduling and synchronization calls only from thread
+context with interrupts enabled. The assembly switch saves all eight general
+registers, S2–S7 and the resume PC without relying on interrupted `r7`.
+The allocator and other shared libc state are not made thread-safe.
+
+```sh
+make -j12 HEADLESS=1 test-os-iss             # RC16/RC32 Sys + Full, no RTL build
+make -j12 HEADLESS=1 test-os                 # same ISS suite plus RTL preemption
+make -j12 HEADLESS=1 icepi-zero-demo-iss-test  # banner and aZ7q -> AZ7Q
+make -j12 icepi-zero-demo-rtlsim               # UART wakeups during display redraw
+```
+
+`test-os-iss` checks threads/TLS, semaphores, queues, timers, UART and forced
+preemption. It inspects each ELF for unused features and links a synthetic
+clock and event source without `libbsp.a`. For one
+configuration use `make -j12 HEADLESS=1 RISCC_XLEN=16 PROFILE=sys compiler-os-iss`.
+The low 12 bits of a `0xc000`-series failure result identify the numbered
+`CHECK` in the named test. An instruction limit catches deadlocks.
+
+The shared board demo renders the Julia set in `main`. A ticker thread wakes
+on each display frame, and a background serial thread waits for UART RX and
+echoes ASCII letters in uppercase. A semaphore serializes echo and heartbeat
+output. The Icepi Zero RTL test injects four characters during the first ticker
+redraw and requires all replies before the next frame.
 
 ### Replacing executable code
 

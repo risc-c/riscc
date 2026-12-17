@@ -82,7 +82,7 @@ def oracle(bits, a, b, count, native, full):
 # must not be able to hide a wrong result. The paired ABI is little-endian.
 PROBE = r"""
 #include <stdint.h>
-#include <riscc/platform.h>
+#include "result.h"
 typedef uintBITS_t U;
 typedef intBITS_t S;
 extern U __mulTAG3(U,U), __udivTAG3(U,U), __umodTAG3(U,U), __udivmodTAG4(U,U,U*);
@@ -120,7 +120,7 @@ int main(void) {
 #endif
 #endif
     }
-    RISCC_MMIO_WORD(RISCC_TEST_RESULT) = out == results + COUNT ? 0x600d : 0xbad;
+    RESULT_WORD = out == results + COUNT ? 0x600d : 0xbad;
     return 0;
 }
 """
@@ -149,7 +149,7 @@ def probe(out, width, profile, features, opt, jobs, bits):
     flags.extend(f"-m{f}" for f in features)
     fw = out / "firmware"
     arch = "nano" if profile == "nano" else f"rc{width}"
-    run(*CACHE, LLVM / "clang", *flags, "-ffreestanding", "-fno-builtin", "-Ifirmware/include",
+    run(*CACHE, LLVM / "clang", *flags, "-ffreestanding", "-fno-builtin", "-Ifirmware/include", "-Itest/compiler",
         "-c", src, "-o", obj)
     run(LLVM / "clang", *flags, "-nostdlib", "-fuse-ld=lld", f"-Wl,--gc-sections,--threads={jobs}",
         f"-Wl,-T,firmware/{arch}/unified.ld", fw / "vectors.o", fw / "crt0.o", obj,
