@@ -21,12 +21,9 @@ void *sbrk(ptrdiff_t increment)
         return (void *)-1;
     }
     amount = (unsigned int)increment;
-    if (current > ceiling || amount > ceiling - current)
-    {
-        errno = ENOMEM;
-        return (void *)-1;
-    }
     limit = (uintptr_t)__riscc_heap_limit();
+    if (ceiling < limit)
+        limit = ceiling;
     if (limit < current || amount > limit - current)
     {
         errno = ENOMEM;

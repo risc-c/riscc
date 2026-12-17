@@ -100,5 +100,39 @@ int main(void)
     CHECK(strtoul("0xg", &end, 0) == 0 && *end == 'x', 24);
     CHECK(strtoul("100000000abc!", &end, 16) == ULONG_MAX &&
         errno == ERANGE && *end == '!', 25);
+    errno = EINVAL;
+    CHECK(atol("\t +0002147483647!") == LONG_MAX && errno == EINVAL, 26);
+    CHECK(atol(" -2147483648") == LONG_MIN && errno == EINVAL, 27);
+    CHECK(atoi(" +x") == 0 && errno == EINVAL, 28);
+    // RC16 narrows only after applying the long range check.
+    CHECK(atoi("32768") == (int)32768L && errno == EINVAL, 29);
+    CHECK(atoi("2147483648") == (int)LONG_MAX && errno == ERANGE, 30);
+    errno = 0;
+    CHECK(atol("-2147483649") == LONG_MIN && errno == ERANGE, 31);
+    errno = 0;
+    CHECK(atol("9999999999999") == LONG_MAX && errno == ERANGE, 32);
+    errno = 0;
+    CHECK(strtoul("-4294967295!", &end, 10) == 1 && *end == '!' &&
+        !errno, 33);
+    CHECK(strtoul("-429496729600!", &end, 10) == ULONG_MAX &&
+        *end == '!' && errno == ERANGE, 34);
+
+    // Exercise multiple gaps and odd-sized records without requiring stability.
+    struct
+    {
+        struct record item;
+        char tag;
+    } many[31];
+    for (index = 0; index < 31; ++index)
+    {
+        many[index].item.key = (char)((30 - index) / 2);
+        many[index].item.value = (char)index;
+        many[index].tag = (char)(index ^ 0x55);
+    }
+    qsort(many, 31, sizeof(many[0]), compare_record);
+    for (index = 0; index < 31; ++index)
+        CHECK(many[index].item.key == index / 2 &&
+            many[index].item.key == (30 - many[index].item.value) / 2 &&
+            many[index].tag == (many[index].item.value ^ 0x55), 35);
     pass();
 }

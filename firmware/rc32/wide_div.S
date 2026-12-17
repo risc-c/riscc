@@ -18,39 +18,24 @@
         .hidden __divdi3
         .type __divdi3,@function
 __divdi3:
-        LDI     r0, 0
-        MTS     s4, r0
-        JMP8    .Lsdivdi_flags
+        LDI     r3, 4
+        JMP8    SIGNED_DIV_COMMON
         .size __divdi3, . - __divdi3
 
         .global __moddi3
         .hidden __moddi3
         .type __moddi3,@function
 __moddi3:
-        LDI     r0, 1
-        MTS     s4, r0
-        JMP8    .Lsdivdi_flags
+        LDI     r3, 5
+        JMP8    SIGNED_DIV_COMMON
         .size __moddi3, . - __moddi3
 
         .global __divmoddi4
         .hidden __divmoddi4
         .type __divmoddi4,@function
 __divmoddi4:
-        LDI     r0, 2
-        MTS     s4, r0
+        LDI     r3, 6
 
-.Lsdivdi_flags:
-        MOV     r0, r2
-        BGEZ    .Lsdivdi_numerator_positive
-        MFS     r0, s4
-        ORI     r0, 4
-        MTS     s4, r0
-.Lsdivdi_numerator_positive:
-        LD      r0, [r7 + 4]
-        BGEZ    SIGNED_DIV_COMMON
-        MFS     r0, s4
-        ORI     r0, 8
-        MTS     s4, r0
 #ifdef RISCC_SPLIT_DIV_SECTIONS
 .Lsdivdi_unsigned:
         DIV_TAIL .Ludivdi_common
@@ -66,8 +51,7 @@ __divmoddi4:
         .hidden __udivdi3
         .type __udivdi3,@function
 __udivdi3:
-        LDI     r0, 0
-        MTS     s4, r0
+        LDI     r3, 0
         JMP8    .Ludivdi_common
         .size __udivdi3, . - __udivdi3
 
@@ -75,8 +59,7 @@ __udivdi3:
         .hidden __umoddi3
         .type __umoddi3,@function
 __umoddi3:
-        LDI     r0, 1
-        MTS     s4, r0
+        LDI     r3, 1
         JMP8    .Ludivdi_common
         .size __umoddi3, . - __umoddi3
 
@@ -84,8 +67,7 @@ __umoddi3:
         .hidden __udivmoddi4
         .type __udivmoddi4,@function
 __udivmoddi4:
-        LDI     r0, 2
-        MTS     s4, r0
+        LDI     r3, 2
 
 .Ludivdi_common:
         /* The divisor and optional remainder pointer are stack arguments. */
@@ -96,28 +78,52 @@ __udivmoddi4:
         LD      r5, [r7 + 8]
         LD      r6, [r7 + 12]
 
-        MFS     r0, s4
-        ANDI    r0, 4
-        BEQZ    .Ludivdi_numerator_ready
+        // Modes 4..6 request signed division. Convert them to the same
+        // result modes as unsigned, with sign corrections in bits 2 and 3.
+        CMPI    r3, 4
+        BLTZ    .Ludivdi_denominator_ready
+        ADDI    r3, -4
+        MOV     r0, r2
+        BGEZ    .Ludivdi_numerator_ready
+        ORI     r3, 4
         LDI     r0, 0
-        SLTU    r3, r0, r1             // low-word borrow for two-word negation
         SUB     r1, r0, r1
         SUB     r2, r0, r2
-        SUB     r2, r2, r3
+        SLTU    r0, r0, r1             // negation preserves low-word nonzero
+        SUB     r2, r2, r0
 .Ludivdi_numerator_ready:
-        MFS     r0, s4
-        ANDI    r0, 8
-        BEQZ    .Ludivdi_denominator_ready
+        MOV     r0, r6
+        BGEZ    .Ludivdi_denominator_ready
+        ORI     r3, 8
         LDI     r0, 0
-        SLTU    r3, r0, r5
         SUB     r5, r0, r5
         SUB     r6, r0, r6
-        SUB     r6, r6, r3
+        SLTU    r0, r0, r5
+        SUB     r6, r6, r0
 .Ludivdi_denominator_ready:
+        MTS     s4, r3
         MOV     r3, r1                 // remainder low
         MOV     r4, r2                 // remainder high
         OR      r0, r5, r6
         BEQZ    .Ludivdi_zero
+#ifdef __RISCC_MDU__
+        MOV     r0, r6
+        BNEZ    .Ludivdi_compare
+        // A nonzero single-word divisor accepts the previous remainder.
+        LDI     r3, 0
+        LDI     r4, 0
+        SLTU    r0, r2, r5
+        BEQZ    .Ludivdi_high_divide
+        MOV     r3, r2
+        LDI     r2, 0
+        JMP8    .Ludivdi_low_divide
+.Ludivdi_high_divide:
+        DIVU    r3, r2, r5
+.Ludivdi_low_divide:
+        DIVU    r3, r1, r5
+        JMP8    .Ludivdi_finish
+.Ludivdi_compare:
+#endif
         SLTU    r0, r4, r6
         BNEZ    .Ludivdi_zero
         SUB     r0, r4, r6
@@ -125,11 +131,6 @@ __udivmoddi4:
         SLTU    r0, r3, r5
         BNEZ    .Ludivdi_zero
 .Ludivdi_nonzero:
-        MOV     r0, r6
-        BNEZ    .Ludivdi_try_one
-        CMPI    r5, 1
-        BEQZ    .Ludivdi_divisor_one
-.Ludivdi_try_one:
         /* n >= d. Subtract once, then test n-d < d without overflowing 2*d. */
         SLTU    r0, r3, r5
         SUB     r3, r3, r5
@@ -145,20 +146,26 @@ __udivmoddi4:
 .Ludivdi_start:
         /* If the upper word is smaller than d, the quotient fits 32 bits.
          * Start with that word as the remainder and divide the lower word. */
-        MOV     r3, r2
         LDI     r4, 0
+#ifndef __RISCC_MDU__
         MOV     r0, r6
         BNEZ    .Ludivdi_low_word
+        CMPI    r5, 1
+        BEQZ    .Ludivdi_divisor_one
         SLTU    r0, r2, r5
         BNEZ    .Ludivdi_low_word
         LDI     r3, 0
         LDI     r0, 64
         JMP8    .Ludivdi_count
 .Ludivdi_low_word:
+#endif
+        MOV     r3, r2
         MOV     r2, r1
         LDI     r1, 0
         LDI     r0, 32
+#ifndef __RISCC_MDU__
 .Ludivdi_count:
+#endif
         MTS     s7, r0
 .Ludivdi_loop:
         /* Shift remainder:numerator; r1:r2 becomes the quotient in place. */
@@ -186,10 +193,11 @@ __udivmoddi4:
         BNEZ    .Ludivdi_loop
         JMP8    .Ludivdi_finish
 
+#ifndef __RISCC_MDU__
 .Ludivdi_divisor_one:
         LDI     r3, 0
-        LDI     r4, 0
         JMP8    .Ludivdi_finish
+#endif
 .Ludivdi_quotient_one:
         LDI     r1, 1
         LDI     r2, 0

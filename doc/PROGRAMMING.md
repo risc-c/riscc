@@ -414,6 +414,20 @@ copy loop between `memcpy` and `memmove`. This does not make overlapping
 `memcpy` calls valid. Speed builds keep separate paths for these operations.
 Board demos use a separate compact runtime.
 
+The binary64 arithmetic helpers share normalization and round-to-nearest,
+ties-to-even packing. Scaling adjusts the exponent directly and rounds when
+entering the subnormal range. Multiword shifts skip whole words before
+shifting the remaining bits; `VSH` is optional.
+
+Run `make test-runtime` for simulator differential checks across RC16 and RC32,
+or select `test-runtime-integer` or `test-runtime-float`. To measure library
+calls rather than compiler-generated copies, run
+`make compiler-benchmarks BENCHMARKS=libc_memory`. This optional workload
+uses `-fno-builtin`. For binary64 addition, subtraction, multiplication and
+division, select `BENCHMARKS=softdouble`. It checks the exact result bits,
+including cancellation and rounding ties. Neither workload is part of the
+default score.
+
 ### C library headers
 
 | Header | Available interface |
@@ -439,8 +453,10 @@ precision, or `long long` formatting. UART input has no EOF indication.
 All profiles use the same [C formatter](../firmware/libc/printf.c). It reads
 arguments through `va_arg`, including distinct `int` and `long` widths on RC16.
 
-`<stdlib.h>` includes `malloc`, `free`, `calloc`, and `realloc`. The allocator
-is single-threaded and must not be called from interrupt handlers. `exit`,
+`<stdlib.h>` includes `malloc`, `free`, `calloc`, and `realloc`. `free` merges
+adjacent free blocks immediately. Shrinking with `realloc` keeps the block's
+capacity. The allocator is single-threaded and must not be called from
+interrupt handlers. `exit`,
 `_Exit`, and `abort` halt immediately; status values and `atexit` handlers are
 not implemented.
 

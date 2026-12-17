@@ -86,19 +86,20 @@ __riscc_irq_entry:
         JALR    S3, r0
 
         MFS     r0, S1
-        LD      r7, [r0-14]
-        LD     r1, [r0-18]
+        // Interleave independent loads with the S-register restores.
+        LD      r1, [r0-18]
+        LD      r2, [r0-16]
         MTS     S3, r1
-        LD     r1, [r0-16]
-        MTS     S4, r1
-        LD     r1, [r0-20]
+        LD      r1, [r0-20]
+        MTS     S4, r2
+        LD      r2, [r0-4]
         MTS     S2, r1
-        LD     r1, [r0-4]
-        MTS     S7, r1
-        LD     r3, [r0-6]
-        LD     r2, [r0-8]
-        LD     r1, [r0-10]
-        LD     r0, [r0-12]
+        LD      r7, [r0-14]
+        MTS     S7, r2
+        LD      r3, [r0-6]
+        LD      r2, [r0-8]
+        LD      r1, [r0-10]
+        LD      r0, [r0-12]
         RETI    S0
         .size __riscc_irq_vector, . - __riscc_irq_vector
         .size __riscc_irq_entry, . - __riscc_irq_entry

@@ -64,6 +64,13 @@ SECTIONS
     __data_end = .;
   } > RAM
 
+  /* The handler stack needs storage, not startup zeroing. Keep it below
+   * the context prefix so the prefix remains adjacent to TLS. */
+  .riscc.irq_stack ALIGN(2) (NOLOAD) :
+  {
+    *(.bss.riscc_irq_stack)
+  } > RAM
+
   /* Present only when libirq's C wrapper is extracted. The active context
    * pointer addresses the TLS block immediately above this prefix. */
   .riscc.irq_context ALIGN(2) (NOLOAD) :

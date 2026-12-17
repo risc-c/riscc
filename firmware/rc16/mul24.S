@@ -9,7 +9,7 @@
  * Arguments: r1:r2, r3:r4 (high limbs contain only eight significant bits)
  * Result:    r1:r2:r3
  * Private to __mulsf3, which saves r4-r6 and needs none of them back.
- * Link:      S2 with MULHU, S6 with standard Full
+ * Link:      S2 (standard Full also uses the caller's scratch at SP+10)
  */
 
 #ifdef __RISCC_FULL__
@@ -55,7 +55,7 @@ __riscc_umul24x24:
         MTS     s4, r0
         MUL     r0, r1, r6
         MUL     r1, r1, r4              /* a0*b2 */
-        MTS     s2, r1
+        ST      r1, [r7 + 10]           /* leave S2 free for the link */
         MFS     r1, s4
         ADD     r0, r0, r1
         MUL     r1, r5, r3
@@ -76,7 +76,7 @@ __riscc_umul24x24:
          * fits: the incoming carry is at most 509. */
         MFS     r0, s4
         ADD     r3, r3, r0
-        MFS     r1, s2
+        LD      r1, [r7 + 10]
         ADD     r3, r3, r1
         SLTU    r1, r3, r1
         MUL     r0, r5, r6
@@ -100,7 +100,7 @@ __riscc_umul24x24:
         ADD     r3, r4, r0
         ADD     r3, r3, r5
         MFS     r1, s7
-        RET     S6
+        RET     S2
 #endif
         .size __riscc_umul24x24, . - __riscc_umul24x24
 #endif

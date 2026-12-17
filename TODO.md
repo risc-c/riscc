@@ -24,8 +24,8 @@ separate development track, not a prerequisite for release.
   and proposals. Resolve the provisional `EM_RISCC = 0xc8c8` machine ID.
 - [ ] *HIGH* Record required ISA extensions in ELF objects, merge them at link
   time and diagnose unsupported images before simulation or deployment.
-- [ ] Decide whether to retain ADDS. Compare it on and off with the same LLVM,
-  MULHU and VSH settings. Measure RC16 and RC32 speed, linked size and area.
+- [x] Retain ADDS as an optional [extension proposal](doc/HARDWARE.md#experimental-cached-extensions),
+  outside the mainline profiles.
 
 ## Compiler and linker
 
@@ -52,8 +52,9 @@ separate development track, not a prerequisite for release.
 
 ## Firmware and runtime
 
-- [ ] *HIGH* Differential-test size-optimized integer and floating-point helpers
-  on both widths. Cover rounding boundaries, subnormals, NaNs and overflow.
+- [x] Differential-test size-optimized integer and floating-point helpers
+  on both widths (`make test-runtime`). Cover rounding boundaries, subnormals,
+  NaNs and overflow.
 - [ ] Check libc edge cases, including `fgets` at EOF. Test with a non-UART BSP.
 - [ ] Add an optional small OS library: threads, context switching, timers,
   synchronization and queues. Demonstrate preemption on Sys and Full.

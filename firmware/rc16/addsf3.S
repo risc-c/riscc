@@ -12,8 +12,10 @@
         .rept 6
         SRLI    \reg, \reg, 1
         .endr
+        ANDI    \reg, 255
 #else
-        SRLI    \reg, \source, 7
+        ADD     \reg, \source, \source
+        SRLI    \reg, \reg, 8
 #endif
         .endm
 
@@ -30,7 +32,7 @@
         LD      r6, [r7 + 4]
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
-        ADDI    r7, 46
+        ADDI    r7, 12
         RET     S3
         .endm
 
@@ -40,17 +42,15 @@
         .hidden __addsf3
         .type __addsf3,@function
 __addsf3:
-        ADDI    r7, -46
+        ADDI    r7, -12
         ST      r4, [r7 + 0]
-        LD      r3, [r7 + 46]           /* second operand */
-        LD      r4, [r7 + 48]
+        LD      r3, [r7 + 12]           /* second operand */
+        LD      r4, [r7 + 14]
         ST      r5, [r7 + 2]
         ST      r6, [r7 + 4]
 
         EXTRACT_EXP r5, r2
         EXTRACT_EXP r6, r4
-        ANDI    r5, 255
-        ANDI    r6, 255
 
         /* NaNs and infinities preserve the C implementation's precedence. */
         LDI     r0, 255
@@ -79,6 +79,7 @@ __addsf3:
         ANDI    r0, 0x7f
         OR      r0, r0, r3
         BNEZ    .Lquiet_right
+.Lreturn_right:
         MOV     r1, r3
         MOV     r2, r4
         JMP8    .Lspecial_return
@@ -98,31 +99,24 @@ __addsf3:
         ABI_RETURN
 
 .Lleft_denormal:
+        OR      r0, r1, r2
+        BNEZ    .Lleft_subnormal
+        ADD     r0, r4, r4
+        OR      r0, r0, r3
+        BNEZ    .Lreturn_right
+        MFS     r0, s7
+        AND     r2, r4, r0             /* both zero: AND their signs */
+        JMP8    .Lspecial_return
+.Lleft_subnormal:
         LDI     r5, 1
         JMP8    .Lleft_ready
 .Lright_denormal:
+        OR      r0, r3, r4
+        BEQZ    .Lreturn_larger
         LDI     r6, 1
         JMP8    .Lright_ready
 
 .Lfinite:
-        /* Exact zeros retain the nonzero operand or IEEE signed-zero rule. */
-        ADD     r0, r2, r2
-        OR      r0, r0, r1
-        BNEZ    .Lleft_nonzero
-        ADD     r0, r4, r4
-        OR      r0, r0, r3
-        BNEZ    .Lreturn_right
-        AND     r2, r2, r4
-        JMP8    .Lspecial_return
-.Lreturn_right:
-        MOV     r1, r3
-        MOV     r2, r4
-        JMP8    .Lspecial_return
-.Lleft_nonzero:
-        ADD     r0, r4, r4
-        OR      r0, r0, r3
-        BEQZ    .Lspecial_return
-
         /* Keep the sign difference invariant when ordering the magnitudes.
          * Only the selected operand's sign is needed at pack time. */
         XOR     r0, r2, r4
@@ -166,23 +160,36 @@ __addsf3:
         MTS     s7, r0
 
 .Lordered:
-        /* Add GRS bits before aligning the smaller operand. */
+        /* Even just below a power of two, a gap of 26 cannot round
+         * away from the original larger operand. */
+        SUB     r6, r5, r6
+        CMPI    r6, 26
+        BLTZ    .Lextend
+.Lreturn_larger:
+        MFS     r2, s7
+        JMP8    .Lspecial_return
+.Lextend:
         .rept 3
         FSL1    r2, r1
         ADD     r1, r1, r1
+        .endr
+        /* Fold the three GRS places into the alignment distance. */
+        CMPI    r6, 3
+        BEQZ    .Laligned
+        BGEZ    .Lshift_right
+        ADDI    r0, 2
+        BEQZ    .Lleft_two
+        BGEZ    .Lleft_one
         FSL1    r4, r3
         ADD     r3, r3, r3
-        .endr
-
-        SUB     r6, r5, r6
-        CMPI    r6, 32
-        BLTZ    .Lalign_start
-        LDI     r3, 1
-        LDI     r4, 0
+.Lleft_two:
+        FSL1    r4, r3
+        ADD     r3, r3, r3
+.Lleft_one:
+        FSL1    r4, r3
+        ADD     r3, r3, r3
         JMP8    .Laligned
-.Lalign_start:
-        MOV     r0, r6
-        BEQZ    .Laligned
+.Lshift_right:
         LDI     r6, 0
 .Lalign_loop:
         OR      r6, r6, r3             /* bit zero collects every discarded bit */
@@ -218,9 +225,9 @@ __addsf3:
         SUB     r2, r2, r4
         SUB     r2, r2, r0
         OR      r0, r1, r2
-        BEQZ    .Lcancelled
-.Lnormalize:
+        BEQZ    .Lspecial_return       /* exact cancellation already left +0 */
         LUI     r6, 4
+.Lnormalize:
         AND     r0, r2, r6
         BNEZ    .Lpack
         CMPI    r5, 1
@@ -229,11 +236,6 @@ __addsf3:
         ADD     r1, r1, r1
         ADDI    r5, -1
         JMP8    .Lnormalize
-
-.Lcancelled:
-        LDI     r1, 0
-        LDI     r2, 0
-        ABI_RETURN
 
 .Lpack:
         MFS     r3, s7

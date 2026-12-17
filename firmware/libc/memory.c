@@ -12,6 +12,29 @@ void *memchr(const void *source, int value, size_t count)
     const unsigned char *in = (const unsigned char *)source;
     unsigned char byte = (unsigned char)value;
 
+#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && \
+    defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+    /* Four lanes amortize the zero-byte test; two lanes do not. */
+    if (count >= 2 * RISCC_WORD_SIZE)
+    {
+        while (!RISCC_WORD_ALIGNED(in))
+        {
+            if (*in == byte)
+                return (void *)in;
+            ++in;
+            --count;
+        }
+        const riscc_word_t pattern = RISCC_WORD_ONES * byte;
+        do
+        {
+            const riscc_word_t diff = *(const riscc_word_t *)in ^ pattern;
+            if (RISCC_WORD_HAS_ZERO(diff))
+                break; /* Resolve the first matching lane in the byte tail. */
+            in += RISCC_WORD_SIZE;
+            count -= RISCC_WORD_SIZE;
+        } while (count >= RISCC_WORD_SIZE);
+    }
+#endif
     while (count--)
     {
         if (*in == byte)

@@ -668,8 +668,9 @@ startup, constants and required libraries, but exclude `.bss`.
 
 | Workload (`test/compiler/bench/`) | RC16 bytes | RC16 cycles | RC32 bytes | RC32 cycles |
 |---|---:|---:|---:|---:|
-| `libm32.c`: math functions | 4,262 | 4,651 | 3,436 | 3,605 |
-| `softfloat.c`: arithmetic and math loop | 2,830 | 46,913 | 2,144 | 47,854 |
+| `libm32.c`: math functions | 3,768 | 4,112 | 3,096 | 2,661 |
+| `softfloat.c`: arithmetic and math loop | 2,584 | 40,768 | 2,028 | 27,495 |
+| `softdouble.c`: binary64 arithmetic and result checks | 4,120 | 56,819 | 3,092 | 13,615 |
 
 Single-precision multiplication computes the exact 48-bit significand product
 before rounding. Base RC16 accumulates byte products, while base RC32 uses
@@ -707,16 +708,16 @@ matching Clang builds, not the binaries behind vendor-published scores.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | Speed build size vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| RC32 Cached, SRAM | **1.4070** | **3.6664** | **1.0735** | **75.9%** | **95.3%** |
+| RC32 Cached, SRAM | **1.4192** | **3.6708** | **1.0726** | **76.0%** | **95.1%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-Giving each suite equal weight, RC32 delivers **1.0776×** the M4 reference
-throughput per MHz: the cube root of `(1.4070 / 1.25) × (3.6664 / 3.54) × 1.0735`.
+Giving each suite equal weight, RC32 delivers **1.0809×** the M4 reference
+throughput per MHz: the cube root of `(1.4192 / 1.25) × (3.6708 / 3.54) × 1.0726`.
 Embench counts once, as the geometric mean of 19 workloads. With caches
-instead of direct SRAM, the same RC32 Embench build scores **0.7839**.
+instead of direct SRAM, the same RC32 Embench build scores **0.7854**.
 
 These are reference results, not a comparison on a common SoC. The cores
 use different memory systems and not all scores use the same compiler. Arm publishes
@@ -736,11 +737,11 @@ Flat image sizes in bytes, including startup and runtime but excluding
 
 | Target | Build | Dhrystone | CoreMark | Embench |
 |---|---|---:|---:|---:|
-| RC32 Cached | Speed | **1,993** | **10,696** | **5,725** |
+| RC32 Cached | Speed | **2,001** | **10,696** | **5,721** |
 | Cortex-M4 | Speed | 2,435 | 16,312 | 7,017 |
 | VexRiscv full max perf (uncompressed) | Speed | 3,124 | 14,952 | 7,798 |
 | VexRiscv LiteX / PicoRV32 (compressed) | Speed | 2,284 | 11,560 | 6,354 |
-| RC32 Cached | `-Os` | **1,644** | **6,776** | **4,744** |
+| RC32 Cached | `-Os` | **1,640** | **6,768** | **4,736** |
 | Cortex-M4 | `-Os` | 1,839 | 6,960 | 4,772 |
 | VexRiscv full max perf (uncompressed) | `-Os` | 2,856 | 9,964 | 6,485 |
 | VexRiscv LiteX / PicoRV32 (compressed) | `-Os` | 2,012 | 7,580 | 4,998 |
@@ -786,11 +787,11 @@ python3 -B tools/bench_jalz.py --root build/benchmark-size --opts Os --jobs 8
 
 Use the passing **SRAM** runs, not total simulation cycles or ISS counts:
 
-- **Dhrystone:** `cached-sram-dsp` reports 404,528 loop cycles for 1,000
+- **Dhrystone:** `cached-sram-dsp` reports 401,029 loop cycles for 1,000
   iterations. Compute `1000000000 / (1757 × loop_cycles)`.
 - **CoreMark:** in `build/coremark/rc32/fast-mulhu-adds-vsh/results-rtl.json`,
   read `coremark_per_mhz` from the `performance` run with `core=sram` after
-  both seed sets pass (1,090,995,212 timed cycles for 4,000 iterations).
+  both seed sets pass (1,089,684,395 timed cycles for 4,000 iterations).
 - **Embench:** read `relative_throughput_per_mhz.sram` in
   `build/embench/rc32/O3/mulhu-adds-vsh/scale1-warm1/results-rtl.json`.
 - **Speed image sizes:** measure `dhrystone.bin` and the performance
@@ -1148,7 +1149,9 @@ mainline profile. Set `VSH=1` or `ADDS=1` on `riscc_cached` or
 **ADDS** lets an addition read one operand directly from an S-register.
 This frees a general-purpose register and avoids a move when a loop keeps
 an addend in the secondary register bank. It takes one Execute clock and
-needs no additional DSPs.
+needs no additional DSPs. ADDS remains an extension proposal: with MULHU
+and VSH enabled, it improved RC32 Cached throughput by 0.91% with caches
+and 1.21% on direct SRAM (geometric mean across the three suites below).
 
 **[VSH](RISC-C-ISA.md#appendix-e-variable-shift-vsh-instructions-extension)**
 uses the existing shifter for small variable shifts and the multiplier for
@@ -1167,7 +1170,30 @@ unchanged.
 
 ### Cached option measurements
 
-All rows include both caches and the distributed register file. The base
+RC32 Cached scores per MHz with LLVM 23.1.7 and MULHU enabled throughout.
+These comparisons use Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations,
+not the 4,000 used for the published score) and Embench `-O3` (19 workloads).
+
+| Memory | Additional options | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) |
+|---|---|---:|---:|---:|
+| Direct SRAM | None | 1.4192 | 3.6125 | 1.0338 |
+| Direct SRAM | VSH | 1.4192 | 3.6125 | 1.0512 |
+| Direct SRAM | VSH + ADDS | 1.4192 | 3.6707 | 1.0726 |
+| Caches | None | 1.0281 | 3.2895 | 0.7690 |
+| Caches | VSH | 1.0281 | 3.2895 | 0.7769 |
+| Caches | VSH + ADDS | 1.0281 | 3.3438 | 0.7854 |
+
+Compared with MULHU alone, VSH improved five Embench workloads with direct
+SRAM. With caches, four improved, led by `md5sum` (+7.94%) and `qrduino`
+(+7.68%), while `picojpeg` slowed by 1.12%. The other 14 were unchanged
+in both memory configurations.
+
+Adding ADDS to VSH raised cached CoreMark throughput by 1.65% and the
+Embench geometric mean by 1.09%. Individual cached Embench results ranged
+from −14.18% for `qrduino` to +13.90% for `edn`. Neither option changed
+Dhrystone throughput.
+
+All rows in the FPGA table include both caches and the distributed register file. The base
 [area table](#area) has all three options disabled.
 
 | Core | Enabled options | ECP5 area sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |

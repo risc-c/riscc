@@ -70,6 +70,19 @@ int main(void)
         !memcmp(reverse, "bcdd", 4),
         10);
 
+    for (source_offset = 0; source_offset < 4; ++source_offset)
+    {
+        unsigned char *start = left_bytes + source_offset;
+        memset(start, 0x81, 36);
+        for (length = 0; length < 32; ++length)
+        {
+            start[length] = start[length + 1] = 0x80;
+            CHECK(memchr(start, 0x180, length) == 0, 75);
+            CHECK(memchr(start, -128, length + 2) == start + length, 76);
+            start[length] = start[length + 1] = 0x81;
+        }
+    }
+
     /* Carries may pass later bytes after the first difference, while the
      * first zero byte must still terminate strcmp/strncmp.  Copy volatile
      * table data into the buffers so the library calls remain runtime calls. */

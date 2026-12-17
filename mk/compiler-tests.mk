@@ -753,6 +753,8 @@ benchmark_bins = $(addprefix $(COMPILER_BUILD)/benchmarks/$(1)/, \
 
 # BENCHMARK_RULES(optimization)
 define BENCHMARK_RULES
+$$(COMPILER_BUILD)/benchmarks/$(1)/libc_memory.o: private CFLAGS_NO_OPT += -fno-builtin
+
 # Dhrystone keeps the original two separately compiled translation units.
 $$(COMPILER_BUILD)/benchmarks/$(1)/dhrystone.o \
 $$(COMPILER_BUILD)/benchmarks/$(1)/dhrystone_procs.o: \
@@ -1173,6 +1175,14 @@ test-compiler: check-llvm-mc-encodings check-nano-mc-encodings \
 	check-rc32-mc-encodings check-runtime-sections $(TEST_COMPILER_PROFILE_RUNS)
 
 .PHONY: test-jalz-compiler
+.PHONY: test-runtime test-runtime-integer test-runtime-float
+test-runtime: test-runtime-integer test-runtime-float
+test-runtime-integer: llvm-riscc $(RISCC_SIM)
+	$(PYTHON) test/compiler/test_runtime_integer.py -j4
+
+test-runtime-float: llvm-riscc $(RISCC_SIM)
+	$(PYTHON) test/compiler/test_runtime_float.py -j4
+
 test-compiler: test-jalz-compiler
 test-jalz-compiler: llvm-riscc $(RISCC_SIM) build/test/nano/tb \
 		$(foreach x,16 32,$(foreach p,min sys full,build/test/wide/$(x)/$(p)/0/native/tb))

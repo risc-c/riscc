@@ -10,16 +10,20 @@ typedef union
 __attribute__((noinline)) u32 __fixunssfsi(float value)
 {
     u32 bits = (float_bits){.value = value}.bits;
-    if ((s32)bits < 0x3f800000) /* negative or below one */
-        return 0;
-    if (bits >= 0x4f800000u) /* 2^32 or above */
-        return ~(u32)0;
+    /* Sign extension puts negative inputs below the valid exponent range.
+       With the implicit one at bit 31, valid shifts are -31 through 0. */
+    int shift = ((s32)bits >> 23) - (127 + 31);
+    if ((unsigned)-shift > 31)
+        return shift > 0 ? ~(u32)0 : 0;
 
-    /* Put the implicit one at bit 31, then truncate in a single direction. */
-    unsigned shift = 127 + 31 - (bits >> 23);
     u32 magnitude = (bits << 8) | 0x80000000u;
-    while (shift--)
-        magnitude >>= 1;
+    if (shift)
+    {
+        do
+        {
+            magnitude >>= 1;
+        } while (++shift);
+    }
     return magnitude;
 }
 

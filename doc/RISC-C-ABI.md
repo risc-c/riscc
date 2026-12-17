@@ -67,8 +67,14 @@ profile.
 The data stack is byte addressed and grows toward lower addresses. The stack
 pointer (`r7` on mainline, `r6` on Nano) is
 aligned to the native slot size at every C call boundary: two bytes in RC16 and
-four bytes in RC32. There is no red zone and no register-argument home area.
-The caller removes stack arguments.
+four bytes in RC32. There is no register-argument home area. The caller
+removes stack arguments.
+
+Hand-written helpers may use temporary storage at negative offsets from the
+stack pointer without adjusting it. This storage is not preserved across
+ordinary calls. Interrupt entry uses reserved `S0` and `S1`, a separate
+context save area and an interrupt stack, leaving interrupted scratch storage
+intact. This convention does not specify a fixed-size C red zone.
 
 | Register | ABI status |
 |---|---|

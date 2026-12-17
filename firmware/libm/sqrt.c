@@ -10,6 +10,11 @@
  * At bit == 1 the midpoint squared adds root + 1/4: round up iff the
  * integer remainder exceeds root. An exact square can stop early.
  *
+ * For a single-register root, store twice the root so trial needs no
+ * shift. Then trial + bit sets the new doubled digit. For multiword
+ * roots, setting the digit with OR avoids a carry chain. Scale both
+ * sides of the rounding comparison and the increment alike.
+ *
  * Keep the arithmetic at the format's own width. After normalization,
  * scale = unbiased exponent + 2*(bias - 1). Halving it gives the biased
  * result exponent minus one, since root supplies the implicit one. */
@@ -29,26 +34,30 @@ static type name(type significand, unsigned int exponent)                  \
             --scale;                                                       \
         }                                                                  \
     }                                                                      \
+    const int doubled = sizeof(type) == sizeof(int);                       \
+    type root = hidden << doubled;                                         \
     if (scale & 1)                                                         \
         significand <<= 1;                                                 \
+    else if (significand == hidden)                                        \
+        goto exact;                                                        \
                                                                            \
-    type root = hidden;                                                    \
     type remainder = significand - hidden;                                 \
     for (type bit = hidden >> 1; bit; bit >>= 1)                           \
     {                                                                      \
-        type trial = (root << 1) | bit;                                    \
+        type trial = (doubled ? root : root << 1) | bit;                   \
         remainder <<= 1;                                                   \
         type difference = remainder - trial;                               \
         if (difference >= 0)                                               \
         {                                                                  \
-            root |= bit;                                                   \
+            root = doubled ? trial + bit : root | bit;                     \
             remainder = difference;                                        \
             if (!remainder)                                                \
-                break;                                                     \
+                goto exact;                                                \
         }                                                                  \
     }                                                                      \
-    root += remainder > root;                                              \
-    return ((type)(scale >> 1) << shift) + root;                           \
+    root += ((remainder << doubled) > root) << doubled;                    \
+exact:                                                                     \
+    return ((type)(scale >> 1) << shift) + (root >> doubled);              \
 }
 
 DEFINE_SCALED_ROOT(scaled_root32, int32_t, 23, 127)
@@ -57,7 +66,7 @@ DEFINE_SCALED_ROOT(scaled_root64, int64_t, 52, 1023)
 float sqrtf(float value)
 {
     riscc_float_shape shape = {value};
-    uint16_t sign = shape.word[1] & UINT16_C(0x8000);
+    int16_t high = (int16_t)shape.word[1];
     uint32_t fraction = shape.bits & UINT32_C(0x007fffff);
     unsigned int exponent = (shape.word[1] >> 7) & 0xff;
 
@@ -65,13 +74,13 @@ float sqrtf(float value)
     {
         if (fraction)
             shape.word[1] |= UINT16_C(0x0040);
-        else if (sign)
+        else if (high < 0)
             shape.bits = UINT32_C(0x7fc00000);
         return shape.value;
     }
     if (!exponent && !fraction)
         return value;
-    if (sign)
+    if (high < 0)
         shape.bits = UINT32_C(0x7fc00000);
     else
         shape.bits = scaled_root32(fraction, exponent);
@@ -82,7 +91,7 @@ float sqrtf(float value)
 __attribute__((noinline)) double sqrt(double value)
 {
     riscc_double_shape shape = {value};
-    uint16_t sign = shape.word[3] & UINT16_C(0x8000);
+    int16_t high = (int16_t)shape.word[3];
     uint64_t fraction = shape.bits & UINT64_C(0x000fffffffffffff);
     unsigned int exponent = (shape.word[3] >> 4) & 0x7ff;
 
@@ -90,13 +99,13 @@ __attribute__((noinline)) double sqrt(double value)
     {
         if (fraction)
             shape.word[3] |= UINT16_C(0x0008);
-        else if (sign)
+        else if (high < 0)
             shape.bits = UINT64_C(0x7ff8000000000000);
         return shape.value;
     }
     if (!exponent && !fraction)
         return value;
-    if (sign)
+    if (high < 0)
         shape.bits = UINT64_C(0x7ff8000000000000);
     else
         shape.bits = scaled_root64(fraction, exponent);

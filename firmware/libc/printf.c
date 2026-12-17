@@ -14,6 +14,28 @@ static void put_character(format_put put, void *context, int character,
 
 enum { PAD_SPACE = ' ', PAD_ZERO = '0', NUMBER_SIZE = 11 };
 
+#if defined(__RISCC_RC32__) || defined(__OPTIMIZE_SIZE__)
+static inline unsigned int decimal_digit(unsigned long *value)
+{
+    unsigned long number = *value;
+#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__)
+    /* The shift/add reciprocal underestimates the quotient by at most one. */
+    unsigned long q = (number >> 1) + (number >> 2);
+    unsigned long r;
+    q += q >> 4;
+    q += q >> 8;
+    q += q >> 16;
+    q >>= 3;
+    r = number - 10UL * q;
+    *value = q + (r >= 10UL);
+    return (unsigned int)(r >= 10UL ? r - 10UL : r);
+#else
+    *value = number / 10UL;
+    return (unsigned int)(number % 10UL);
+#endif
+}
+#endif
+
 static int vformat(format_put put, void *context, const char *format,
     va_list arguments)
 {
@@ -26,7 +48,7 @@ static int vformat(format_put put, void *context, const char *format,
         unsigned int length = 0;
         int left = 0;
         int pad = PAD_SPACE;
-        int width = 0;
+        unsigned int width = 0;
         int is_long = 0;
         int conversion;
         unsigned long number = 0;
@@ -112,7 +134,10 @@ static int vformat(format_put put, void *context, const char *format,
             continue;
         }
         {
-            char *next = buffer + sizeof(buffer);
+            char *end = buffer + sizeof(buffer);
+            char *next = end;
+#if defined(__OPTIMIZE_SIZE__) || defined(__RISCC_RC32__)
+            /* Share digit emission for native-width numbers or compact builds. */
             do
             {
                 unsigned int digit;
@@ -122,53 +147,67 @@ static int vformat(format_put put, void *context, const char *format,
                     number >>= 4;
                 }
                 else
-                {
-#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__)
-                    // Native 32-bit arithmetic and wide immediate shifts avoid
-                    // a general divider when no high product is available.
-                    // This shift/add reciprocal is at
-                    // most one below the quotient throughout the 32-bit range.
-                    unsigned long q = (number >> 1) + (number >> 2);
-                    unsigned long r;
-                    q += q >> 4;
-                    q += q >> 8;
-                    q += q >> 16;
-                    q >>= 3;
-                    r = number - 10UL * q;
-                    if (r >= 10UL)
-                    {
-                        ++q;
-                        r -= 10UL;
-                    }
-                    digit = (unsigned int)r;
-                    number = q;
-#else
-                    digit = (unsigned int)(number % 10UL);
-                    number /= 10UL;
-#endif
-                }
+                    digit = decimal_digit(&number);
                 *--next = (char)(digit < 10u ? '0' + digit
                     : digit_mode + digit);
             } while (number);
+#else
+            if (digit_mode > 0)
+            {
+                do
+                {
+                    unsigned int digit = (unsigned int)(number & 15UL);
+                    *--next = (char)(digit < 10u ? '0' + digit
+                        : digit_mode + digit);
+                    number >>= 4;
+                } while (number);
+            }
+            else
+            {
+                /* At most nine subtractions per digit, no long division. */
+                static const unsigned long places[] = {
+                    10UL, 100UL, 1000UL, 10000UL, 100000UL, 1000000UL,
+                    10000000UL, 100000000UL, 1000000000UL
+                };
+                unsigned int count = 0;
+                /* Avoid unrolling nine wide comparisons. */
+#pragma clang loop unroll(disable)
+                while (count < sizeof(places) / sizeof(*places) &&
+                    number >= places[count])
+                    ++count;
+                next = end - 1 - count;
+                char *out = next;
+                while (count)
+                {
+                    unsigned long place = places[--count];
+                    char digit = '0';
+                    while (number >= place)
+                    {
+                        number -= place;
+                        ++digit;
+                    }
+                    *out++ = digit;
+                }
+                *out = (char)('0' + number);
+            }
+#endif
             if (digit_mode < 0)
             {
                 /* Only leading zeros must go between the sign and digits. */
-                if (!left && pad == PAD_ZERO)
+                if (!left && pad == PAD_ZERO && width)
                 {
                     put_character(put, context, '-', &written);
-                    if (width)
-                        --width;
+                    --width;
                 }
                 else
                     *--next = '-';
             }
             text = next;
-            length = (unsigned int)((buffer + sizeof(buffer)) - next);
+            length = (unsigned int)(end - next);
         }
 emit:
         {
-            unsigned int remaining = (unsigned int)width > length ?
-                (unsigned int)width : length;
+            unsigned int remaining = width > length ? width : length;
 
             if (left)
                 pad = PAD_SPACE;
@@ -247,9 +286,20 @@ int fprintf(FILE *stream, const char *format, ...)
     return result;
 }
 
+static inline __attribute__((always_inline)) int format_stdout(
+    const char *format, va_list arguments)
+{
+#if defined(__OPTIMIZE_SIZE__)
+    /* Keep stdout-only links independent of the general stream wrapper. */
+    return vformat(file_put, stdout, format, arguments);
+#else
+    return vfprintf(stdout, format, arguments);
+#endif
+}
+
 int vprintf(const char *format, va_list arguments)
 {
-    return vfprintf(stdout, format, arguments);
+    return format_stdout(format, arguments);
 }
 
 int printf(const char *format, ...)
@@ -257,7 +307,7 @@ int printf(const char *format, ...)
     int result;
     va_list arguments;
     va_start(arguments, format);
-    result = vfprintf(stdout, format, arguments);
+    result = format_stdout(format, arguments);
     va_end(arguments);
     return result;
 }

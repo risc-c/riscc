@@ -121,97 +121,75 @@ long double frexpl(long double value, int *result_exponent)
     return (long double)frexp((double)value, result_exponent);
 }
 
-static float multiply_float_power(float value, int exponent)
-{
-    riscc_float_shape power = {.bits = 0};
-    power.word[1] = (uint16_t)(exponent + 127) << 7;
-    return value * power.value;
+/* Work in units of the least subnormal until the hidden bit appears.
+ * Check overflow before adding n (which may be INT_MAX). For underflow,
+ * keep the last discarded bit separate from sticky and round just once;
+ * a carry into the hidden bit naturally gives the smallest normal.
+ * Keep the scaling body out of the long-exponent and long-double wrappers. */
+#define DEFINE_SCALE(name, real, shape, type, shift, max_exp)             \
+__attribute__((noinline)) real name(real value, int n)                    \
+{                                                                         \
+    const type hidden = (type)1 << shift;                                 \
+    const type infinity = (type)max_exp << shift;                         \
+    shape result = {value};                                               \
+    type x = result.bits & (infinity | (hidden - 1));                     \
+    type sign = result.bits ^ x;                                          \
+    int field = x >> shift;                                               \
+    if (field == max_exp)                                                 \
+    {                                                                     \
+        if (x != infinity)                                                \
+            result.bits |= hidden >> 1;                                   \
+        return result.value;                                              \
+    }                                                                     \
+    if (!field)                                                           \
+    {                                                                     \
+        if (!x)                                                           \
+            return value;                                                 \
+        while (n > 0 && x < hidden)                                       \
+        {                                                                 \
+            x <<= 1;                                                      \
+            --n;                                                          \
+        }                                                                 \
+        field = 1;                                                        \
+    }                                                                     \
+    else                                                                  \
+        x = (x & (hidden - 1)) | hidden;                                  \
+                                                                          \
+    if (n >= max_exp - field)                                             \
+        x = infinity;                                                     \
+    else if ((n += field) > 0)                                            \
+        x += (type)(n - 1) << shift;                                      \
+    else if (n < -shift)                                                  \
+        x = 0;                                                            \
+    else                                                                  \
+    {                                                                     \
+        unsigned int sticky = 0;                                          \
+        while (n < 0)                                                     \
+        {                                                                 \
+            sticky |= (unsigned int)x;                                    \
+            x >>= 1;                                                      \
+            ++n;                                                          \
+        }                                                                 \
+        unsigned int guard = (unsigned int)x & 1;                         \
+        x >>= 1;                                                          \
+        x += guard & (sticky | (unsigned int)x);                          \
+    }                                                                     \
+    result.bits = sign | x;                                               \
+    return result.value;                                                  \
 }
 
-static double multiply_double_power(double value, int exponent)
-{
-    riscc_double_shape power = {.bits = 0};
-    power.word[3] = (uint16_t)(exponent + 1023) << 4;
-    return value * power.value;
-}
-
-float scalbnf(float value, int exponent)
-{
-    if (exponent > 127)
-    {
-        value = multiply_float_power(value, 127);
-        exponent -= 127;
-        if (exponent > 127)
-        {
-            value = multiply_float_power(value, 127);
-            exponent -= 127;
-            if (exponent > 127)
-                exponent = 127;
-        }
-    }
-    else if (exponent < -126)
-    {
-        value = multiply_float_power(value, -102);
-        exponent += 102;
-        if (exponent < -126)
-        {
-            value = multiply_float_power(value, -102);
-            exponent += 102;
-            if (exponent < -126)
-                exponent = -126;
-        }
-    }
-    return multiply_float_power(value, exponent);
-}
-
-double scalbn(double value, int exponent)
-{
-    if (exponent > 1023)
-    {
-        value = multiply_double_power(value, 1023);
-        exponent -= 1023;
-        if (exponent > 1023)
-        {
-            value = multiply_double_power(value, 1023);
-            exponent -= 1023;
-            if (exponent > 1023)
-                exponent = 1023;
-        }
-    }
-    else if (exponent < -1022)
-    {
-        value = multiply_double_power(value, -969);
-        exponent += 969;
-        if (exponent < -1022)
-        {
-            value = multiply_double_power(value, -969);
-            exponent += 969;
-            if (exponent < -1022)
-                exponent = -1022;
-        }
-    }
-    return multiply_double_power(value, exponent);
-}
+DEFINE_SCALE(scalbnf, float, riscc_float_shape, uint32_t, 23, 255)
+DEFINE_SCALE(scalbn, double, riscc_double_shape, uint64_t, 52, 2047)
 
 long double scalbnl(long double value, int exponent)
 {
     return (long double)scalbn((double)value, exponent);
 }
 
-float ldexpf(float value, int exponent)
-{
-    return scalbnf(value, exponent);
-}
+float ldexpf(float, int) __attribute__((alias("scalbnf")));
+double ldexp(double, int) __attribute__((alias("scalbn")));
 
-double ldexp(double value, int exponent)
-{
-    return scalbn(value, exponent);
-}
-
-long double ldexpl(long double value, int exponent)
-{
-    return (long double)scalbn((double)value, exponent);
-}
+long double ldexpl(long double, int) __attribute__((alias("scalbnl")));
 
 float scalblnf(float value, long exponent)
 {

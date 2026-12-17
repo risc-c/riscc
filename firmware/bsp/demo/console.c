@@ -23,14 +23,15 @@ int getchar(void)
 
 int puts(const char *string)
 {
-    while (*string)
+    for (;;)
     {
+        const unsigned char character = *string++;
         while ((UART_STATUS & RISCC_UART_TX_READY) == 0)
             ;
-        UART_DATA = (unsigned char)*string++;
+        if (!character)
+            break;
+        UART_DATA = character;
     }
-    while ((UART_STATUS & RISCC_UART_TX_READY) == 0)
-        ;
     UART_DATA = '\n';
     return 0;
 }

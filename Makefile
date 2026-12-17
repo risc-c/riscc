@@ -254,6 +254,7 @@ help:
 	  '  check-rc32-mc-encodings     compare RC32 encodings' \
 	  '  check-llvm-riscc            run LLVM RISC-C lit tests' \
 	  '  test-compiler               run the compiler/runtime regression' \
+	  '  test-runtime                differential integer and floating-point tests' \
 	  '' \
 	  'FPGA measurements' \
 	  '  area                        Lattice area tables' \

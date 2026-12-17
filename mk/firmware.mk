@@ -214,6 +214,9 @@ $(filter %/constant_shift.o %/shift.o,$(INTEGER_ASM_OBJS)): \
 $(filter %/mul.o %/wide_mul.o,$(INTEGER_ASM_OBJS)): \
 		firmware/builtins/widen_mul.inc
 
+$(filter %/wide_shift.o,$(INTEGER_ASM_OBJS)): \
+		firmware/builtins/pair_shift.inc
+
 SOFT_FLOAT_SOURCE_DIR := firmware/$(if $(filter nano,$(PROFILE)),nano,$(RISCC_ARCH))
 
 $(addprefix $(RISCC_FIRMWARE_BUILD)/builtins/softfloat/, \
@@ -229,7 +232,14 @@ $(SOFT_FLOAT_PACK_OBJ): \
 	@mkdir -p $(@D)
 	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
 
-SOFT_FLOAT_HEADERS := $(wildcard $(COMPILER_RT_BUILTINS)/fp_*.h \
+$(RISCC_FIRMWARE_BUILD)/builtins/softfloat/subdf3.o: \
+		firmware/builtins/softfloat/subdf3.S firmware/rc16/abi.inc \
+		$(FIRMWARE_RULES) $(RISCC_CLANG)
+	@mkdir -p $(@D)
+	$(RISCC_CLANG) $(RISCC_TARGET_FLAGS) $(LIB_ASFLAGS) -c $< -o $@
+
+SOFT_FLOAT_HEADERS := $(wildcard firmware/builtins/softfloat/*.h \
+	$(COMPILER_RT_BUILTINS)/fp_*.h \
 	$(COMPILER_RT_BUILTINS)/fp_*.inc $(COMPILER_RT_BUILTINS)/int_*.h)
 
 $(RISCC_FIRMWARE_BUILD)/builtins/softfloat/%.o: \

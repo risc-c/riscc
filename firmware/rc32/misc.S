@@ -104,40 +104,38 @@ __clzdi2:
 
         .section .text.__ctzdi2,"ax",@progbits
         .p2align 1
-        .global __ctzsi2
-        .hidden __ctzsi2
-        .type __ctzsi2,@function
-__ctzsi2:
-        MOV     r2, r1
-        LDI     r1, 0
-        JMP8    .Lctz_test
-        .size __ctzsi2, . - __ctzsi2
 
         .global __ctzdi2
         .hidden __ctzdi2
         .type __ctzdi2,@function
 __ctzdi2:
         MOV     r0, r1
-        BNEZ    .Lctzdi_low
+        BNEZ    .Lctz_low
         LDI     r1, 32
         JMP8    .Lctz_test
-.Lctzdi_low:
+
+        .global __ctzsi2
+        .hidden __ctzsi2
+        .type __ctzsi2,@function
+__ctzsi2:
+.Lctz_low:
         MOV     r2, r1
         LDI     r1, 0
 .Lctz_test:
         MOV     r0, r2
         BEQZ    .Lctz_zero
-        ANDI    r0, 1
-        BNEZ    .Lctz_done
+        // FSR1 puts the next low bit directly in the branch sign position.
+        FSR1    r0, r2
+        BLTZ    .Lctz_done
 .Lctz_loop:
         SRLI    r2, r2, 1
+        FSR1    r0, r2
         ADDI    r1, 1
-        MOV     r0, r2
-        ANDI    r0, 1
-        BEQZ    .Lctz_loop
+        BGEZ    .Lctz_loop
 .Lctz_done:
         RET     S3
 .Lctz_zero:
         ADDI    r1, 32
         RET     S3
+        .size __ctzsi2, . - __ctzsi2
         .size __ctzdi2, . - __ctzdi2

@@ -83,5 +83,41 @@ int main(void)
     free(first);
     CHECK(second[0] == 0xa5, 19);
     CHECK(malloc(1) == first && second[0] == 0xa5, 20);
+
+    // Shrinking retains capacity, including enough for a later in-place grow.
+    first = malloc(64);
+    CHECK(first, 21);
+    first[0] = 0x5a;
+    first[2] = 0xa5;
+    uintptr_t address = (uintptr_t)first;
+    errno = EINVAL;
+    second = realloc(first, 3);
+    CHECK((uintptr_t)second == address && second[0] == 0x5a &&
+        second[2] == 0xa5 && errno == EINVAL, 22);
+    grown = realloc(second, 64);
+    CHECK((uintptr_t)grown == address && grown[0] == 0x5a &&
+        grown[2] == 0xa5 && errno == EINVAL, 23);
+    free(grown);
+
+    // Releasing the middle block must join both adjacent free blocks.
+    first = malloc(4 * sizeof(size_t));
+    second = malloc(4 * sizeof(size_t));
+    third = malloc(4 * sizeof(size_t));
+    CHECK(first && second && third, 24);
+    uintptr_t base = (uintptr_t)first;
+    free(first);
+    free(third);
+    free(second);
+    merged = malloc(14 * sizeof(size_t));
+    CHECK((uintptr_t)merged == base, 25);
+    free(merged);
+
+    // Overflow to a small nonzero size must not allocate a short buffer.
+    errno = 0;
+    CHECK(calloc(SIZE_MAX / 2 + 2, 2) == 0 && errno == ENOMEM, 26);
+    errno = 0;
+    CHECK(malloc(SIZE_MAX) == 0 && errno == ENOMEM, 27);
+    errno = 0;
+    CHECK(malloc(32768u - 2 * sizeof(size_t) + 1) == 0 && errno == ENOMEM, 28);
     pass();
 }

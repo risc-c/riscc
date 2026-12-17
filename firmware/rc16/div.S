@@ -10,26 +10,37 @@
 #include "abi.inc"
 
 #ifdef __RISCC_NANO__
-#define DIV_RETURN NANO_RETURN
-#define DIV_ARG0 8
-#define DIV_ARG2 10
-#define DIV_ARG4 12
-#define DIV_ARG6 14
-#define DIV_ARG8 16
+#define DIV_REM_LO r3
+#define DIV_REM_HI r4
 #define DIV32_ARG0 0
 #define DIV32_ARG2 2
 #define DIV32_ARG4 4
 #else
-#define DIV_RETURN ABI_RETURN
-#define DIV_ARG0 48
-#define DIV_ARG2 50
-#define DIV_ARG4 52
-#define DIV_ARG6 54
-#define DIV_ARG8 56
+#define DIV_REM_LO r5
+#define DIV_REM_HI r6
 #define DIV32_ARG0 40
 #define DIV32_ARG2 42
 #define DIV32_ARG4 44
 #endif
+
+        // The unsigned leaves keep SP fixed. These slots do not overlap
+        // the signed adapter's live link, mode or sign saves.
+        .macro LEAF_SAVE
+        ST      r4, [SP - 22]
+        ST      r5, [SP - 2]
+        ST      TMP, [SP - 4]
+        .endm
+
+        .macro LEAF_RETURN
+        LD      TMP, [SP - 4]
+        LD      r5, [SP - 2]
+        LD      r4, [SP - 22]
+#ifdef __RISCC_NANO__
+        JMP     r7
+#else
+        RET     s3
+#endif
+        .endm
 
 #ifdef __RISCC_NANO__
         .macro NANO_SAVE
@@ -41,20 +52,10 @@
         JMP     r7
         .endm
 
-        .macro NANO_RETURN64
-        LD      r0, [r6 - 24]
-        ST      r1, [r0 + 0]
-        ST      r2, [r0 + 2]
-        ST      r3, [r0 + 4]
-        ST      r4, [r0 + 6]
-        NANO_RETURN
-        .endm
-
         /* Signed 32-bit adapters call an unsigned helper. Keep their r4
          * save outside the unsigned helper's fixed Nano scratch area. */
         .macro NANO_SIGNED_SAVE
         ST      r4, [r6 - 24]
-        NANO_SAVE
         .endm
 
         .macro NANO_SIGNED_RETURN
@@ -83,16 +84,28 @@
         ADDI    r7, 40
         RET     S3
         .endm
+#endif
 
-        .macro ABI_RETURN64
+        .macro LEAF_RETURN64
+#ifdef __RISCC_NANO__
+        LD      r0, [r6 - 24]
+#else
         MFS     r0, s4
+#endif
         ST      r1, [r0 + 0]
         ST      r2, [r0 + 2]
         ST      r3, [r0 + 4]
         ST      r4, [r0 + 6]
-        ABI_RETURN
+        LEAF_RETURN
         .endm
+
+        .macro SAVE_COUNT
+#ifdef __RISCC_NANO__
+        ST      r0, [r6 - 12]
+#else
+        MTS     s7, r0
 #endif
+        .endm
 
         .macro LOAD_DIVISOR32
         LD      r3, [SP + DIV32_ARG0]
@@ -102,45 +115,33 @@
         .macro LOAD_DIVIDEND64
 #ifdef __RISCC_NANO__
         ST      r1, [r6 - 24]
-        LD      r1, [r6 + 0]
-        LD      r2, [r6 + 2]
-        LD      r3, [r6 + 4]
-        LD      r4, [r6 + 6]
 #else
         MTS     s4, r1
-        LD      r1, [r7 + 40]
-        LD      r2, [r7 + 42]
-        LD      r3, [r7 + 44]
-        LD      r4, [r7 + 46]
 #endif
+        LD      r1, [SP + 0]
+        LD      r2, [SP + 2]
+        LD      r3, [SP + 4]
+        LD      r4, [SP + 6]
         .endm
 
-        .macro FUNCTION name, native=0
+        .macro NATIVE_FUNCTION name, save=1
         .section .text.\name,"ax",@progbits
         .p2align 1
         .global \name
         .hidden \name
         .type \name,@function
 \name:
-        .if \native
 #ifndef __RISCC_MDU__
+        .if \save
 #ifdef __RISCC_NANO__
         NANO_SAVE
 #else
         MTS     s2, r4
 #endif
-#endif
-        .else
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
         .endif
+#endif
         .endm
 
-        // Native helpers need only one preserved GPR; wider helpers retain
-        // their existing scratch frame. Hardware division needs no saves.
         .macro NATIVE_RETURN
 #ifndef __RISCC_MDU__
 #ifdef __RISCC_NANO__
@@ -154,13 +155,13 @@
 #endif
         .endm
 
-        // Inputs: r1 numerator, r2 divisor. Outputs: r4 quotient, r1 remainder.
-        // Testing divisor <= numerator/2 before doubling prevents overflow,
-        // including divisors with their top bit set. Zero division returns
-        // quotient zero and the original numerator as remainder.
-        .macro DIVIDE_NATIVE
+        // R1 holds the remainder. For remainder alone, retain the original
+        // divisor in R3 instead of building a quotient and saving R4.
+        .macro DIVIDE_NATIVE remainder=0
         MOV     r0, r2
+        .if !\remainder
         LDI     r4, 0
+        .endif
         BEQZ    .Lnative_done\@
         SLTU    r0, r1, r2
         BNEZ    .Lnative_done\@
@@ -171,6 +172,27 @@
         CMPI    r2, 1
 #endif
         BEQZ    .Lnative_one\@
+        .if \remainder
+        MOV     r3, r2
+        SRLI    r0, r1, 1
+        SLTU    r0, r0, r2
+        BNEZ    .Lmod_subtract\@
+.Lmod_align\@:
+        ADD     r2, r2, r2
+        SRLI    r0, r1, 1
+        SLTU    r0, r0, r2
+        BEQZ    .Lmod_align\@
+        JMP8    .Lmod_subtract\@
+.Lmod_loop\@:
+        SRLI    r2, r2, 1
+        SLTU    r0, r1, r2
+        BNEZ    .Lmod_next\@
+.Lmod_subtract\@:
+        SUB     r1, r1, r2
+.Lmod_next\@:
+        SUB     r0, r2, r3
+        BNEZ    .Lmod_loop\@
+        .else
         SRLI    r4, r1, 1
         SLTU    r0, r4, r2
         LDI     r3, 1
@@ -181,39 +203,42 @@
         ADD     r3, r3, r3
         BEQZ    .Lnative_align\@
 .Lnative_first\@:
-        // The aligned divisor fits. Reuse the alignment limit as quotient.
-        LDI     r4, 0
+        MOV     r4, r3
         JMP8    .Lnative_subtract\@
 .Lnative_loop\@:
+        SRLI    r2, r2, 1
         SLTU    r0, r1, r2
         BNEZ    .Lnative_next\@
+        OR      r4, r4, r3
 .Lnative_subtract\@:
         SUB     r1, r1, r2
-        OR      r4, r4, r3
 .Lnative_next\@:
         SRLI    r3, r3, 1
         MOV     r0, r3
-        SRLI    r2, r2, 1
         BNEZ    .Lnative_loop\@
+        .endif
         JMP8    .Lnative_done\@
 .Lnative_one\@:
+        .if !\remainder
         MOV     r4, r1
+        .endif
         LDI     r1, 0
 .Lnative_done\@:
         .endm
 
-        .macro SIGN_BIT source
+        .macro SHIFT_IN high, low
 #ifdef __RISCC_NANO__
-        LUI     r0, 128
-        SLTU    r0, \source, r0
-        XORI    r0, 1
+        MOV     r0, \low
+        ADD     \high, \high, \high
+        BGEZ    .Lshift_done\@
+        ADDI    \high, 1
+.Lshift_done\@:
 #else
-        LDI     r0, 0
-        SLT     r0, \source, r0
+        FSL1    \high, \low
 #endif
         .endm
 
-        FUNCTION __udivhi3, 1
+        NATIVE_FUNCTION __udivhi3
 #ifdef __RISCC_MDU__
         MOV     r0, r2
         BEQZ    .Ludiv_mdu_zero
@@ -229,7 +254,7 @@
         NATIVE_RETURN
         .size __udivhi3, . - __udivhi3
 
-        FUNCTION __umodhi3, 1
+        NATIVE_FUNCTION __umodhi3, 0
 #ifdef __RISCC_MDU__
         MOV     r0, r2
         BEQZ    .Lumod_mdu_done
@@ -238,12 +263,16 @@
         MOV     r1, r3
 .Lumod_mdu_done:
 #else
-        DIVIDE_NATIVE
+        DIVIDE_NATIVE 1
 #endif
-        NATIVE_RETURN
+#ifdef __RISCC_NANO__
+        JMP     r7
+#else
+        RET     s3
+#endif
         .size __umodhi3, . - __umodhi3
 
-        FUNCTION __udivmodhi4, 1
+        NATIVE_FUNCTION __udivmodhi4
 #ifdef __RISCC_NANO__
         ST      r3, [r6 - 4]
 #else
@@ -279,7 +308,7 @@
         .size __udivmodhi4, . - __udivmodhi4
 
         // A native quotient/remainder pair fits the normal 32-bit return ABI.
-        FUNCTION __riscc_udivmodhi, 1
+        NATIVE_FUNCTION __riscc_udivmodhi
 #ifdef __RISCC_MDU__
         MOV     r0, r2
         BEQZ    .Lnative_pair_zero
@@ -355,12 +384,13 @@ __udivmodsi4:
          * loads disturb it. Only the combined exit needs the third slot. */
 #ifdef __RISCC_NANO__
         NANO_SAVE
+        ST      r5, [r6 - 2]
 #else
-        ABI_SAVE
+        LEAF_SAVE
 #endif
-        LOAD_DIVISOR32
+        LD      r3, [SP + 0]
+        LD      r4, [SP + 2]
 #ifdef __RISCC_NANO__
-        ST     r5, [r6 - 2]
         ST     r0, [r6 - 4]            /* result selection */
         ST     r3, [r6 - 8]            /* divisor low */
         ST     r4, [r6 - 10]           /* divisor high */
@@ -368,124 +398,120 @@ __udivmodsi4:
         MTS     s2, r0                  /* result selection */
 #endif
 
-        OR      r0, r3, r4
-        BEQZ    .Ludivsi_numerator_small // zero divisor also gives q=0, r=n
-
-        /* Common divisions by one need no restoring-loop iterations. */
         MOV     r0, r4
-        BNEZ    .Ludivsi_compare
-#ifdef __RISCC_NANO__
+        BNEZ    .Ludivsi_wide
         MOV     r0, r3
+        BEQZ    .Ludivsi_trial
         ADDI    r0, -1
-#else
-        CMPI    r3, 1
-#endif
-        BNEZ    .Ludivsi_compare
-#ifdef __RISCC_NANO__
-        LDI     r3, 0
-        LDI     r4, 0
-#else
+#ifdef __RISCC_MDU__
         LDI     r5, 0
         LDI     r6, 0
-#endif
+        BEQZ    .Ludivsi_done
+        SLTU    r0, r2, r3
+        BEQZ    .Ludivsi_high_divide
+        MOV     r5, r2
+        LDI     r2, 0
+        JMP8    .Ludivsi_low_divide
+.Ludivsi_high_divide:
+        DIVU    r5, r2, r3
+.Ludivsi_low_divide:
+        DIVU    r5, r1, r3
         JMP8    .Ludivsi_done
-
-.Ludivsi_compare:
-        /* If numerator < denominator, quotient is zero and remainder is n. */
-        SLTU    r0, r2, r4
-        BNEZ    .Ludivsi_numerator_small
-        SUB     r0, r2, r4
-        BNEZ    .Ludivsi_loop_setup
-        SLTU    r0, r1, r3
-        BEQZ    .Ludivsi_loop_setup
-
-.Ludivsi_numerator_small:
-#ifdef __RISCC_NANO__
-        MOV     r3, r1
-        MOV     r4, r2
 #else
-        MOV     r5, r1
-        MOV     r6, r2
+        BEQZ    .Ludivsi_clear
+        SLTU    r0, r2, r3
+        BEQZ    .Ludivsi_full
+        MOV     r0, r2
+        BNEZ    .Ludivsi_low_word
+        SRLI    r0, r1, 1
+        SLTU    r0, r0, r3
+        BEQZ    .Ludivsi_low_word
 #endif
+.Ludivsi_trial:
+        // R0 is zero for d=0, otherwise the successful SLTU result.
+        MOV     DIV_REM_LO, r1
+        MOV     DIV_REM_HI, r2
         LDI     r1, 0
         LDI     r2, 0
-        JMP8    .Ludivsi_done
-
-.Ludivsi_loop_setup:
-        // If the high word is already below the divisor, it is the
-        // remainder after the first 16 rounds, with a zero high quotient.
-        SLTU    r0, r2, r3
-        OR      r0, r0, r4
-        BNEZ    .Ludivsi_low_word
-#ifdef __RISCC_NANO__
-        LDI     r3, 0
-#else
+        BEQZ    .Ludivsi_done
+        SAVE_COUNT
+        JMP8    .Ludivsi_compare
+#ifndef __RISCC_MDU__
+.Ludivsi_full:
+#if defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__) && \
+    (defined(__RISCC_SYS__) || defined(__RISCC_FULL__))
+        // If d fits in 15 bits, 2 * remainder + input also fits in a word.
+        // Use the spare high remainder register as the loop counter.
+        MOV     r0, r3
+        BLTZ    .Ludivsi_full_wide
         LDI     r5, 0
+        LDI     r6, 32
+.Ludivsi_narrow_loop:
+        FSL1    r5, r2
+        FSL1    r2, r1
+        ADD     r1, r1, r1
+        SLTU    r0, r5, r3
+        BNEZ    .Ludivsi_narrow_keep
+        SUB     r5, r5, r3
+        ADDI    r1, 1
+.Ludivsi_narrow_keep:
+        ADDI    r6, -1
+        MOV     r0, r6
+        BNEZ    .Ludivsi_narrow_loop
+        JMP8    .Ludivsi_done
+.Ludivsi_full_wide:
 #endif
         LDI     r0, 32
+.Ludivsi_clear:
+        LDI     DIV_REM_LO, 0
         JMP8    .Ludivsi_count
-.Ludivsi_low_word:
-#ifdef __RISCC_NANO__
-        MOV     r3, r2
-#else
-        MOV     r5, r2
 #endif
+.Ludivsi_wide:
+        // If floor(n/2) < d, a single unshifted trial gives q=0 or 1.
+        SRLI    r0, r2, 1
+        SLTU    r0, r0, r4
+        BNEZ    .Ludivsi_trial
+.Ludivsi_low_word:
+        MOV     DIV_REM_LO, r2
         MOV     r2, r1
         LDI     r1, 0
         LDI     r0, 16
+#ifndef __RISCC_MDU__
 .Ludivsi_count:
-#ifdef __RISCC_NANO__
-        LDI     r4, 0
-        ST      r0, [r6 - 12]
-#else
-        LDI     r6, 0
-        MTS     s7, r0
 #endif
-
+        LDI     DIV_REM_HI, 0
+#ifndef __RISCC_MDU__
+        BEQZ    .Ludivsi_done          // divisor one: quotient remains n
+#endif
+        SAVE_COUNT
 .Ludivsi_loop:
 #ifdef __RISCC_NANO__
-        /* Shift remainder:q left by one without funnel instructions. */
-        MOV     r0, r3
-        ADD     r3, r3, r3
-        SLTU    r0, r3, r0
-        ADD     r4, r4, r4
-        OR      r4, r4, r0
-
-        LUI     r0, 128
-        SLTU    r0, r2, r0
-        XORI    r0, 1
-        OR      r3, r3, r0
-
-        MOV     r0, r1
+        SHIFT_IN r4, r3
+        SHIFT_IN r3, r2
+        SHIFT_IN r2, r1
         ADD     r1, r1, r1
-        SLTU    r0, r1, r0
-        ADD     r2, r2, r2
-        OR      r2, r2, r0
-
-        /* Compare remainder r4:r3 with the saved divisor. */
-        LD     r0, [r6 - 10]
-        SLTU    r0, r4, r0
+.Ludivsi_compare:
+        LD      r5, [r6 - 10]
+        SLTU    r0, r4, r5
         BNEZ    .Ludivsi_keep
-        LD     r0, [r6 - 10]
-        SUB     r0, r4, r0
+        SUB     r0, r4, r5
+        LD      r5, [r6 - 8]
         BNEZ    .Ludivsi_subtract
-        LD     r0, [r6 - 8]
-        SLTU    r0, r3, r0
+        SLTU    r0, r3, r5
         BNEZ    .Ludivsi_keep
-
 .Ludivsi_subtract:
-        LD     r0, [r6 - 8]
-        SLTU    r5, r3, r0
-        SUB     r3, r3, r0
-        LD     r0, [r6 - 10]
-        SUB     r4, r4, r0
+        SLTU    r0, r3, r5
+        SUB     r3, r3, r5
+        LD      r5, [r6 - 10]
         SUB     r4, r4, r5
+        SUB     r4, r4, r0
 #else
         FSL1    r6, r5
         FSL1    r5, r2
         FSL1    r2, r1
         ADD     r1, r1, r1
 
+.Ludivsi_compare:
         SLTU    r0, r6, r4
         BNEZ    .Ludivsi_keep
         SUB     r0, r6, r4
@@ -515,36 +541,27 @@ __udivmodsi4:
 
 .Ludivsi_done:
 #ifdef __RISCC_NANO__
-        LD     r0, [r6 - 4]
-        ADDI    r0, -1
-        BEQZ    .Ludivsi_remainder
-        BLTZ    .Ludivsi_return
-        LD     r0, [r6 + DIV32_ARG4]
-        BEQZ    .Ludivsi_return
-        ST     r3, [r0 + 0]
-        ST     r4, [r0 + 2]
-        JMP8    .Ludivsi_return
-.Ludivsi_remainder:
-        MOV     r1, r3
-        MOV     r2, r4
-.Ludivsi_return:
-        LD     r5, [r6 - 2]
-        NANO_RETURN
+        LD      r0, [r6 - 4]
 #else
         MFS     r0, s2
+#endif
         ADDI    r0, -1
         BEQZ    .Ludivsi_remainder
         BLTZ    .Ludivsi_return
-        LD     r0, [r7 + DIV32_ARG4]
+        LD      r0, [SP + 4]
         BEQZ    .Ludivsi_return
-        ST     r5, [r0 + 0]
-        ST     r6, [r0 + 2]
+        ST      DIV_REM_LO, [r0 + 0]
+        ST      DIV_REM_HI, [r0 + 2]
         JMP8    .Ludivsi_return
 .Ludivsi_remainder:
-        MOV     r1, r5
-        MOV     r2, r6
+        MOV     r1, DIV_REM_LO
+        MOV     r2, DIV_REM_HI
 .Ludivsi_return:
-        ABI_RETURN
+#ifdef __RISCC_NANO__
+        LD      r5, [r6 - 2]
+        NANO_RETURN
+#else
+        LEAF_RETURN
 #endif
 #ifndef RISCC_SPLIT_DIV_SECTIONS
         .size __udivsi3, . - __udivsi3
@@ -669,13 +686,13 @@ __divmodsi4:
         MOV     r0, r5
         ANDI    r0, 2
         BEQZ    .Ldivsi_return
-        NEGATE32 r1, r2, r5
-        JMP8    .Ldivsi_return
+        JMP8    .Ldivsi_negate
 
 .Ldivsi_fix_quotient:
         MOV     r0, r5
         ANDI    r0, 1
         BEQZ    .Ldivsi_return
+.Ldivsi_negate:
         NEGATE32 r1, r2, r5
 
 .Ldivsi_return:
@@ -695,11 +712,17 @@ __divmodsi4:
 /*
  * Shared unsigned 64-bit quotient/remainder core.
  *
- * The mainline ABI passes the numerator in r1, r2, r3, r0 and the denominator
- * in the first four stack slots.  The restoring state lives below the unchanged incoming
- * SP.  Mainline retains the loop count in its S-register cache; Nano uses one
- * additional fixed scratch slot and preserves its incoming link in r7.
+ * Both operands are stack arguments. R1 holds the hidden result pointer.
+ * Use negative offsets for the restoring state and preserve Nano's link.
  */
+
+        .macro SAVE_COUNT64
+#ifdef __RISCC_NANO__
+        ST      r0, [r6 - 18]
+#else
+        MTS     s7, r0
+#endif
+        .endm
 
         .section .text.__udivdi3,"ax",@progbits
         .p2align 1
@@ -707,16 +730,9 @@ __divmodsi4:
         .hidden __udivdi3
         .type __udivdi3,@function
 __udivdi3:
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVIDEND64
-        LDI     r0, 0                   /* return quotient */
+        LDI     r0, 0
 #ifdef RISCC_SPLIT_DIV_SECTIONS
-        ST      r0, [SP - 6]            /* result selection */
-        DIV_TAIL .Ludivdi_entry
+        JMPL    .Ludivdi_entry
         .size __udivdi3, . - __udivdi3
         .section .text.__umoddi3,"ax",@progbits
         .p2align 1
@@ -728,16 +744,9 @@ __udivdi3:
         .hidden __umoddi3
         .type __umoddi3,@function
 __umoddi3:
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVIDEND64
-        LDI     r0, 1                   /* return remainder */
+        LDI     r0, 1
 #ifdef RISCC_SPLIT_DIV_SECTIONS
-        ST      r0, [SP - 6]            /* result selection */
-        DIV_TAIL .Ludivdi_entry
+        JMPL    .Ludivdi_entry
         .size __umoddi3, . - __umoddi3
         .section .text.__udivmoddi4,"ax",@progbits
         .p2align 1
@@ -749,196 +758,170 @@ __umoddi3:
         .hidden __udivmoddi4
         .type __udivmoddi4,@function
 __udivmoddi4:
-#ifdef __RISCC_NANO__
-        NANO_SAVE
-#else
-        ABI_SAVE
-#endif
-        LOAD_DIVIDEND64
-        LD     r0, [SP + DIV_ARG8]
-        ST     r0, [SP - 8]            /* remainder pointer */
-        LDI     r0, 2                   /* quotient and stored remainder */
-#ifdef RISCC_SPLIT_DIV_SECTIONS
-        ST      r0, [SP - 6]            /* result selection */
-#endif
-
+        LDI     r0, 2
 .Ludivdi_entry:
-        ST     r5, [SP - 2]
-        ST     TMP, [SP - 4]
-#ifndef RISCC_SPLIT_DIV_SECTIONS
-        ST     r0, [SP - 6]            /* result selection */
+        LEAF_SAVE
+        ST      r0, [SP - 6]
+        LOAD_DIVIDEND64
+
+        // A nonzero upper half limits the quotient to 32 bits. When
+        // n/2 < d is clear from the top limb, try just the units bit.
+        LD      TMP, [SP + 14]
+        SRLI    r0, r4, 1
+        SLTU    r0, r0, TMP
+        BNEZ    .Ludivdi_trial
+        LDI     r5, 0
+        LD      r0, [SP + 12]
+        OR      r0, r0, TMP
+        BNEZ    .Ludivdi_half
+        LD      TMP, [SP + 10]
+        MOV     r0, TMP
+        BNEZ    .Ludivdi_check_half
+        LD      r0, [SP + 8]
+        BEQZ    .Ludivdi_trial
+        ADDI    r0, -1
+#ifdef __RISCC_MDU__
+        BEQZ    .Ludivdi_small_remainder
+        ADDI    r0, 1
+        // Each DIVU leaves a remainder strictly below the single-limb d.
+        DIVU    r5, r4, r0
+        DIVU    r5, r3, r0
+        DIVU    r5, r2, r0
+        DIVU    r5, r1, r0
+        LDI     r0, 0
+        JMP8    .Ludivdi_small_remainder
+#else
+        BEQZ    .Ludivdi_clear
 #endif
+.Ludivdi_check_half:
+        // Skip the high 32 quotient bits if (r4:r3) < (d1:d0).
+        SLTU    r0, r4, TMP
+        BNEZ    .Ludivdi_half
+        SUB     r0, r4, TMP
+        BNEZ    .Ludivdi_full
+        LD      TMP, [SP + 8]
+        SLTU    r0, r3, TMP
+        BNEZ    .Ludivdi_half
+.Ludivdi_full:
+        LDI     r0, 64
+#ifndef __RISCC_MDU__
+.Ludivdi_clear:
+#else
+.Ludivdi_small_remainder:
+#endif
+        ST      r5, [SP - 10]
+#ifdef __RISCC_MDU__
+        LDI     r5, 0
+#endif
+        ST      r5, [SP - 12]
+        JMP8    .Ludivdi_count
 
-        LD     r0, [SP + DIV_ARG0]
-        LD     TMP, [SP + DIV_ARG2]
-        OR      r0, r0, TMP
-        LD     TMP, [SP + DIV_ARG4]
-        OR      r0, r0, TMP
-        LD     TMP, [SP + DIV_ARG6]
-        OR      r0, r0, TMP
-        BNEZ    .Ludivdi_nonzero
-
-        /* Project convention: division by zero gives q=0, r=numerator. */
-        ST     r1, [SP - 10]
-        ST     r2, [SP - 12]
-        ST     r3, [SP - 14]
-        ST     r4, [SP - 16]
+.Ludivdi_trial:
+        ST      r1, [SP - 10]
+        ST      r2, [SP - 12]
+        ST      r3, [SP - 14]
+        ST      r4, [SP - 16]
         LDI     r1, 0
         LDI     r2, 0
         LDI     r3, 0
         LDI     r4, 0
-        JMP8    .Ludivdi_done
+        BEQZ    .Ludivdi_done          // zero divisor: q=0, r=n
+        SAVE_COUNT64
+        JMP8    .Ludivdi_compare
 
-.Ludivdi_nonzero:
-        LDI     r0, 0
-        ST     r0, [SP - 10]           /* remainder, low to high */
-        ST     r0, [SP - 12]
-        ST     r0, [SP - 14]
-        ST     r0, [SP - 16]
-        LDI     r0, 64
-#ifdef __RISCC_NANO__
-        ST     r0, [r6 - 18]
-#else
-        MTS     s7, r0
-#endif
+.Ludivdi_half:
+        ST      r3, [SP - 10]
+        ST      r4, [SP - 12]
+        MOV     r4, r2
+        MOV     r3, r1
+        LDI     r1, 0
+        LDI     r2, 0
+        LDI     r0, 32
+.Ludivdi_count:
+        ST      r5, [SP - 14]
+        ST      r5, [SP - 16]
+        BEQZ    .Ludivdi_done          // divisor one or hardware result
+        SAVE_COUNT64
 
 .Ludivdi_loop:
-        /* Shift the 128-bit remainder:quotient state left by one. */
+        // Alternate registers so each remainder limb is loaded only once.
+        LD      r5, [SP - 16]
+        LD      TMP, [SP - 14]
+        SHIFT_IN r5, TMP
+        ST      r5, [SP - 16]
+        LD      r5, [SP - 12]
+        SHIFT_IN TMP, r5
+        ST      TMP, [SP - 14]
+        LD      TMP, [SP - 10]
+        SHIFT_IN r5, TMP
+        ST      r5, [SP - 12]
+        SHIFT_IN TMP, r4
+        ST      TMP, [SP - 10]
+
+        SHIFT_IN r4, r3
+        SHIFT_IN r3, r2
+        SHIFT_IN r2, r1
+        ADD     r1, r1, r1
+
+.Ludivdi_compare:
         LD     r5, [SP - 16]
-        LD     TMP, [SP - 14]
-#ifdef __RISCC_NANO__
-        SIGN_BIT r7
-        ADD     r5, r5, r5
-        OR      r5, r5, r0
-#else
-        FSL1    r5, r6
-#endif
-        ST     r5, [SP - 16]
+        LD     TMP, [SP + 14]
+        SUB     r0, r5, TMP
+        BNEZ    .Ludivdi_unequal
 
         LD     r5, [SP - 14]
-        LD     TMP, [SP - 12]
-#ifdef __RISCC_NANO__
-        SIGN_BIT r7
-        ADD     r5, r5, r5
-        OR      r5, r5, r0
-#else
-        FSL1    r5, r6
-#endif
-        ST     r5, [SP - 14]
+        LD     TMP, [SP + 12]
+        SUB     r0, r5, TMP
+        BNEZ    .Ludivdi_unequal
 
         LD     r5, [SP - 12]
-        LD     TMP, [SP - 10]
-#ifdef __RISCC_NANO__
-        SIGN_BIT r7
-        ADD     r5, r5, r5
-        OR      r5, r5, r0
-#else
-        FSL1    r5, r6
-#endif
-        ST     r5, [SP - 12]
+        LD     TMP, [SP + 10]
+        SUB     r0, r5, TMP
+        BNEZ    .Ludivdi_unequal
 
         LD     r5, [SP - 10]
-#ifdef __RISCC_NANO__
-        SIGN_BIT r4
-        ADD     r5, r5, r5
-        OR      r5, r5, r0
-#else
-        FSL1    r5, r4
-#endif
-        ST     r5, [SP - 10]
-
-#ifdef __RISCC_NANO__
-        SIGN_BIT r3
-        ADD     r4, r4, r4
-        OR      r4, r4, r0
-        SIGN_BIT r2
-        ADD     r3, r3, r3
-        OR      r3, r3, r0
-        SIGN_BIT r1
-        ADD     r2, r2, r2
-        OR      r2, r2, r0
-        ADD     r1, r1, r1
-#else
-        FSL1    r4, r3
-        FSL1    r3, r2
-        FSL1    r2, r1
-        ADD     r1, r1, r1
-#endif
-
-        /* Compare remainder with the denominator, high word first. */
-        LD     r5, [SP - 16]
-        LD     TMP, [SP + DIV_ARG6]
-        SLTU    r0, r5, TMP
-        BNEZ    .Ludivdi_keep
-        SUB     r0, r5, TMP
-        BNEZ    .Ludivdi_subtract
-
-        LD     r5, [SP - 14]
-        LD     TMP, [SP + DIV_ARG4]
-        SLTU    r0, r5, TMP
-        BNEZ    .Ludivdi_keep
-        SUB     r0, r5, TMP
-        BNEZ    .Ludivdi_subtract
-
-        LD     r5, [SP - 12]
-        LD     TMP, [SP + DIV_ARG2]
-        SLTU    r0, r5, TMP
-        BNEZ    .Ludivdi_keep
-        SUB     r0, r5, TMP
-        BNEZ    .Ludivdi_subtract
-
-        LD     r5, [SP - 10]
-        LD     TMP, [SP + DIV_ARG0]
+        LD     TMP, [SP + 8]
+.Ludivdi_unequal:
+        // Only the first unequal limb (or the final limb) needs ordering.
         SLTU    r0, r5, TMP
         BNEZ    .Ludivdi_keep
 
-.Ludivdi_subtract:
         /* Low word has no incoming borrow. */
         LD     r5, [SP - 10]
-        LD     r0, [SP + DIV_ARG0]
+        LD     r0, [SP + 8]
         SLTU    TMP, r5, r0
         SUB     r5, r5, r0
         ST     r5, [SP - 10]
 
-        /*
-         * For the upper words, combine the incoming-borrow underflow with
-         * the ordinary word subtraction's borrow.
-         */
-        LD     r5, [SP - 12]
-        MOV     r0, r5
+        // If subtracting the incoming borrow wrapped zero to 0xffff,
+        // the outgoing borrow is already one regardless of this divisor limb.
+        LD      r5, [SP - 12]
+        SLTU    r0, r5, TMP
         SUB     r5, r5, TMP
-        SLTU    r0, r0, r5
-        ST     r0, [SP - 20]
-        LD     r0, [SP + DIV_ARG2]
-        SLTU    TMP, r5, r0
-        SUB     r5, r5, r0
-        LD     r0, [SP - 20]
-        OR      TMP, TMP, r0
-        ST     r5, [SP - 12]
+        LD      TMP, [SP + 10]
+        BNEZ    .Ludivdi_borrow1
+        SLTU    r0, r5, TMP
+.Ludivdi_borrow1:
+        SUB     r5, r5, TMP
+        ST      r5, [SP - 12]
 
-        LD     r5, [SP - 14]
-        MOV     r0, r5
-        SUB     r5, r5, TMP
-        SLTU    r0, r0, r5
-        ST     r0, [SP - 20]
-        LD     r0, [SP + DIV_ARG4]
-        SLTU    TMP, r5, r0
+        LD      r5, [SP - 14]
+        MOV     TMP, r5
         SUB     r5, r5, r0
-        LD     r0, [SP - 20]
-        OR      TMP, TMP, r0
-        ST     r5, [SP - 14]
+        SLTU    r0, TMP, r5
+        LD      TMP, [SP + 12]
+        BNEZ    .Ludivdi_borrow2
+        SLTU    r0, r5, TMP
+.Ludivdi_borrow2:
+        SUB     r5, r5, TMP
+        ST      r5, [SP - 14]
 
-        LD     r5, [SP - 16]
-        MOV     r0, r5
-        SUB     r5, r5, TMP
-        SLTU    r0, r0, r5
-        ST     r0, [SP - 20]
-        LD     r0, [SP + DIV_ARG6]
-        SLTU    TMP, r5, r0
+        // No outgoing borrow is needed above the most significant limb.
+        LD      r5, [SP - 16]
         SUB     r5, r5, r0
-        LD     r0, [SP - 20]
-        OR      TMP, TMP, r0
-        ST     r5, [SP - 16]
+        LD      TMP, [SP + 14]
+        SUB     r5, r5, TMP
+        ST      r5, [SP - 16]
 
         ADDI    r1, 1                   /* quotient bit */
 
@@ -960,7 +943,7 @@ __udivmoddi4:
         BEQZ    .Ludivdi_remainder
         BLTZ    .Ludivdi_return
 
-        LD     r0, [SP - 8]
+        LD     r0, [SP + 16]
         BEQZ    .Ludivdi_return
         LD     r5, [SP - 10]
         ST     r5, [r0 + 0]
@@ -979,13 +962,7 @@ __udivmoddi4:
         LD     r4, [SP - 16]
 
 .Ludivdi_return:
-        LD     TMP, [SP - 4]
-        LD     r5, [SP - 2]
-#ifdef __RISCC_NANO__
-        NANO_RETURN64
-#else
-        ABI_RETURN64
-#endif
+        LEAF_RETURN64
 #ifndef RISCC_SPLIT_DIV_SECTIONS
         .size __udivdi3, . - __udivdi3
         .size __umoddi3, . - __umoddi3

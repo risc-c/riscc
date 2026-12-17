@@ -1,5 +1,16 @@
 /* Full IEEE-754 binary32 division for RC32. */
 
+        .macro RESTORE
+#ifdef __RISCC_FULL__
+        MFS     r4, s7
+        MFS     r5, s4
+#else
+        LD      r4, [r7 + 0]
+        LD      r5, [r7 + 4]
+        ADDI    r7, 8
+#endif
+        .endm
+
         .section .text.__divsf3,"ax",@progbits
         .p2align 2
 .Ldiv_sign_mask:
@@ -32,10 +43,13 @@
         .hidden __divsf3
         .type __divsf3,@function
 __divsf3:
+#ifdef __RISCC_FULL__
+        MTS     s7, r4
+        MTS     s4, r5
+#else
         ADDI    r7, -8
         ST      r4, [r7 + 0]
         ST      r5, [r7 + 4]
-#ifndef __RISCC_FULL__
         MTS     s2, r1
         MTS     s4, r2
         MFS     r0, s3
@@ -119,75 +133,84 @@ __divsf3:
 .Ldiv_return_zero:
         MOV     r1, r5
 .Ldiv_return:
-        LD      r4, [r7 + 0]
-        LD      r5, [r7 + 4]
-        ADDI    r7, 8
+        RESTORE
         RET     S3
 
-.Ldiv_finite:
-        ADD     r0, r1, r1
-        BNEZ    .Ldiv_numerator_nonzero
-        ADD     r0, r2, r2
+        /* Only exponent-zero operands need zero tests and normalization. */
+.Ldiv_left_denormal:
+        MOV     r0, r1
+        BNEZ    .Ldiv_left_nonzero
+        OR      r0, r2, r4
         BEQZ    .Ldiv_return_qnan
         JMP8    .Ldiv_return_zero
-.Ldiv_numerator_nonzero:
-        ADD     r0, r2, r2
+.Ldiv_left_nonzero:
+        LDI     r3, 1
+.Ldiv_normalize_left:
+        ADD     r1, r1, r1
+        ADDI    r3, -1
+        LDPC    r0, .Ldiv_hidden
+        AND     r0, r1, r0
+        BEQZ    .Ldiv_normalize_left
+        JMP8    .Ldiv_left_ready
+.Ldiv_right_denormal:
+        MOV     r0, r2
         BEQZ    .Ldiv_return_infinity
+        LDI     r4, 1
+.Ldiv_normalize_right:
+        ADD     r2, r2, r2
+        ADDI    r4, -1
+        LDPC    r0, .Ldiv_hidden
+        AND     r0, r2, r0
+        BEQZ    .Ldiv_normalize_right
+        JMP8    .Ldiv_right_ready
 
+.Ldiv_finite:
         LDPC    r0, .Ldiv_fraction_mask
         AND     r1, r1, r0
         AND     r2, r2, r0
         MOV     r0, r3
-        BNEZ    .Ldiv_left_normal
-        LDI     r3, 1
-        JMP8    .Ldiv_left_ready
-.Ldiv_left_normal:
+        BEQZ    .Ldiv_left_denormal
         LDPC    r0, .Ldiv_hidden
         OR      r1, r1, r0
 .Ldiv_left_ready:
         MOV     r0, r4
-        BNEZ    .Ldiv_right_normal
-        LDI     r4, 1
-        JMP8    .Ldiv_right_ready
-.Ldiv_right_normal:
+        BEQZ    .Ldiv_right_denormal
         LDPC    r0, .Ldiv_hidden
         OR      r2, r2, r0
 .Ldiv_right_ready:
         SUB     r3, r3, r4
         ADDI    r3, 127
 
-.Ldiv_normalize_left:
-        LDPC    r0, .Ldiv_hidden
-        AND     r0, r1, r0
-        BNEZ    .Ldiv_normalize_right
-        ADD     r1, r1, r1
-        ADDI    r3, -1
-        JMP8    .Ldiv_normalize_left
-.Ldiv_normalize_right:
-        LDPC    r0, .Ldiv_hidden
-        AND     r0, r2, r0
-        BNEZ    .Ldiv_normalized
-        ADD     r2, r2, r2
-        ADDI    r3, 1
-        JMP8    .Ldiv_normalize_right
-
-.Ldiv_normalized:
         SLTU    r0, r1, r2
         BEQZ    .Ldiv_quotient_ready
         ADD     r1, r1, r1
         ADDI    r3, -1
 .Ldiv_quotient_ready:
+#ifdef __RISCC_MDU__
+        /* Divide X << 26 by D. X < 2D ensures X >> 6 < D. */
+        SRLI    r4, r1, 6
+        SLLI    r1, r1, 8
+        SLLI    r1, r1, 8
+        SLLI    r1, r1, 8
+        SLLI    r1, r1, 2
+        DIVU    r4, r1, r2
+        LDI     r0, 0
+        SLTU    r0, r0, r4
+        OR      r1, r1, r0
+        MOV     r2, r5
+#else
         MTS     s2, r5                 // preserve result sign
-        LDI     r4, 0                  // quotient
-        LDI     r5, 27
+        SUB     r1, r1, r2             // leading quotient bit is known
+        LDI     r4, 1
+        LDI     r5, 26
 .Ldiv_quotient_loop:
         ADD     r4, r4, r4
-        SLTU    r0, r1, r2
-        BNEZ    .Ldiv_no_subtract
-        SUB     r1, r1, r2
+        ADD     r1, r1, r1
+        SUB     r0, r1, r2
+        BLTZ    .Ldiv_no_subtract
+        MOV     r1, r0
         ORI     r4, 1
 .Ldiv_no_subtract:
-        ADD     r1, r1, r1
         ADDI    r5, -1
         MOV     r0, r5
         BNEZ    .Ldiv_quotient_loop
@@ -197,10 +220,9 @@ __divsf3:
 .Ldiv_exact:
         MOV     r1, r4
         MFS     r2, s2
+#endif
 
-        LD      r4, [r7 + 0]
-        LD      r5, [r7 + 4]
-        ADDI    r7, 8
+        RESTORE
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
         .reloc  ., R_RISCC_RELAX_TAIL, .Ldiv_pack_target
 #endif

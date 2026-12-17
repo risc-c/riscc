@@ -64,6 +64,13 @@ SECTIONS
     __data_end = .;
   } > RAM
 
+  /* The handler stack needs storage, not startup zeroing. Keep it below
+   * the context prefix so the prefix remains adjacent to TLS. */
+  .riscc.irq_stack ALIGN(4) (NOLOAD) :
+  {
+    *(.bss.riscc_irq_stack)
+  } > RAM
+
   .riscc.irq_context ALIGN(4) (NOLOAD) :
   {
     KEEP(*(.riscc.irq_context))

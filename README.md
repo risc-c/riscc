@@ -35,7 +35,7 @@ just **57 LUT4s and one EBR** on ECP5.
 
 At the other end of the range, the four-stage RC32 Cached core uses
 **839.3 ALMs** and reaches **206.27 MHz** on Agilex 3. With direct SRAM it
-delivers **3.6664 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
+delivers **3.6708 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
 [VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
 
 | Core | FPGA | [Logic area](doc/HARDWARE.md#fpga-size-and-clock-comparison) | Fmax (MHz) |
@@ -60,7 +60,7 @@ at `-Os`.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4070** | **3.6664** | **1.0735** | **75.9%** | **95.3%** |
+| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4192** | **3.6708** | **1.0726** | **76.0%** | **95.1%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |

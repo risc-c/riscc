@@ -13,27 +13,39 @@ static int digit_value(int c)
     return -1;
 }
 
-static unsigned long parse_unsigned(const char *nptr, char **endptr, int base,
-    int *negative, int *overflow_out)
+static int skip_sign(const char **ptr)
+{
+    const char *scan = *ptr;
+    int negative;
+
+    while (isspace((unsigned char)*scan))
+        ++scan;
+    negative = *scan == '-';
+    if (negative || *scan == '+')
+        ++scan;
+    *ptr = scan;
+    return negative;
+}
+
+static unsigned long parse_integer(const char *nptr, char **endptr, int base,
+    int is_signed)
 {
     const char *scan = nptr;
     const char *first;
     unsigned long value = 0;
     unsigned long cutoff;
-    int last_digit;
-    int digit;
-    int overflow = 0;
+    unsigned long limit;
+    unsigned int digit;
+    int negative;
 
-    if (overflow_out)
-        *overflow_out = 0;
-    while (isspace((unsigned char)*scan))
-        ++scan;
-    *negative = 0;
-    if (*scan == '-' || *scan == '+')
+    if (base < 0 || base == 1 || base > 36)
     {
-        *negative = *scan == '-';
-        ++scan;
+        errno = EINVAL;
+        if (endptr)
+            *endptr = (char *)nptr;
+        return 0;
     }
+    negative = skip_sign(&scan);
     if ((base == 0 || base == 16) && scan[0] == '0' &&
         (scan[1] == 'x' || scan[1] == 'X') &&
         (unsigned)digit_value((unsigned char)scan[2]) < 16u)
@@ -44,97 +56,64 @@ static unsigned long parse_unsigned(const char *nptr, char **endptr, int base,
     if (!base)
         base = *scan == '0' ? 8 : 10;
     first = scan;
-    /* Compute the largest safe prefix and final digit once per number. */
-    cutoff = ULONG_MAX / (unsigned long)base;
-    last_digit = (int)(ULONG_MAX % (unsigned long)base);
-    while ((digit = digit_value((unsigned char)*scan)) >= 0 && digit < base)
+    /* Check multiplication before adding the digit, so neither can wrap. */
+    limit = is_signed ? (unsigned long)LONG_MAX + negative : ULONG_MAX;
+    cutoff = limit / (unsigned long)base;
+    while ((digit = digit_value((unsigned char)*scan)) < (unsigned int)base)
     {
-        if (value > cutoff || (value == cutoff && digit > last_digit))
-            overflow = 1;
+        if (value > cutoff || value * (unsigned long)base > limit - digit)
+        {
+            /* Consume the rest, but never negate a saturated strtoul. */
+            errno = ERANGE;
+            value = limit;
+            negative &= is_signed;
+        }
         else
-            value = value * (unsigned long)base + (unsigned long)digit;
+            value = value * (unsigned long)base + digit;
         ++scan;
     }
-    if (first == scan)
-    {
-        if (endptr)
-            *endptr = (char *)nptr;
-        return 0;
-    }
     if (endptr)
-        *endptr = (char *)scan;
-    if (overflow)
-    {
-        errno = ERANGE;
-        if (overflow_out)
-            *overflow_out = 1;
-        return ULONG_MAX;
-    }
-    return value;
+        *endptr = (char *)(scan == first ? nptr : scan);
+    return negative ? 0UL - value : value;
 }
 
 unsigned long strtoul(const char *nptr, char **endptr, int base)
 {
-    int negative;
-    int overflow;
-    unsigned long value;
-
-    if (base < 0 || base == 1 || base > 36)
-    {
-        errno = EINVAL;
-        if (endptr)
-            *endptr = (char *)nptr;
-        return 0;
-    }
-    value = parse_unsigned(nptr, endptr, base, &negative, &overflow);
-    if (overflow)
-        return ULONG_MAX;
-    return negative ? 0UL - value : value;
+    return parse_integer(nptr, endptr, base, 0);
 }
 
 long strtol(const char *nptr, char **endptr, int base)
 {
-    int negative;
-    int overflow;
-    unsigned long value;
-    unsigned long positive_limit = (unsigned long)LONG_MAX;
-    unsigned long negative_limit = positive_limit + 1UL;
-
-    if (base < 0 || base == 1 || base > 36)
-    {
-        errno = EINVAL;
-        if (endptr)
-            *endptr = (char *)nptr;
-        return 0;
-    }
-    value = parse_unsigned(nptr, endptr, base, &negative, &overflow);
-    if (overflow)
-        return negative ? LONG_MIN : LONG_MAX;
-    if (negative)
-    {
-        if (value > negative_limit)
-        {
-            errno = ERANGE;
-            return LONG_MIN;
-        }
-        return (long)(0UL - value);
-    }
-    if (value > positive_limit)
-    {
-        errno = ERANGE;
-        return LONG_MAX;
-    }
-    return (long)value;
+    return (long)parse_integer(nptr, endptr, base, 1);
 }
 
 int atoi(const char *nptr)
 {
-    return (int)strtol(nptr, (char **)0, 10);
+    return (int)atol(nptr);
 }
 
 long atol(const char *nptr)
 {
-    return strtol(nptr, (char **)0, 10);
+    unsigned long value = 0;
+    int negative = skip_sign(&nptr);
+    unsigned long limit = (unsigned long)LONG_MAX + negative;
+
+    for (;; ++nptr)
+    {
+        unsigned int digit = (unsigned char)*nptr - '0';
+        if (digit > 9u)
+            break;
+        /* Both signed limits have the same decimal prefix. The final
+         * multiply-add fits in unsigned long even for a digit of nine. */
+        if (value > LONG_MAX / 10UL || value * 10UL + digit > limit)
+        {
+            errno = ERANGE;
+            value = limit;
+            break;
+        }
+        value = value * 10UL + digit;
+    }
+    return (long)(negative ? 0UL - value : value);
 }
 
 int abs(int value)

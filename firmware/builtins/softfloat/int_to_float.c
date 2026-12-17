@@ -11,13 +11,13 @@ __attribute__((noinline)) float __floatunsisf(u32 value)
     } out;
 
     /* The leading one will supply the last exponent unit when added. */
-    u32 exponent = (u32)(127 + 31 - 1) << 23;
+    unsigned exponent = 127 + 31 - 1;
     if (!value)
         return 0.0f;
     while (!(value & 0x80000000u))
     {
         value <<= 1;
-        exponent -= (u32)1 << 23;
+        --exponent;
     }
 
     /* Exactly half rounds up only when the retained low bit is odd. */
@@ -25,7 +25,7 @@ __attribute__((noinline)) float __floatunsisf(u32 value)
     unsigned round = (unsigned)((value & 255) + (mantissa & 1));
     if (round > 128)
         ++mantissa;
-    out.bits = exponent + mantissa;
+    out.bits = ((u32)exponent << 23) + mantissa;
     return out.result;
 }
 

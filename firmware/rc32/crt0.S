@@ -16,15 +16,14 @@ _start:
         LDPC    r2, .Lzero_end
         LDI     r3, 0
 
-        SUB     r0, r2, r1
-        BEQZ    .Lzero_done
+        JMP8    .Ltest_zero
 .Lclear_zero:
         ST      r3, [r1+0]
         ADDI    r1, 4
-        ADDI    r0, -4
+.Ltest_zero:
+        SUB     r0, r2, r1
         BNEZ    .Lclear_zero
 
-.Lzero_done:
 #if defined(__RISCC_SYS__) || defined(__RISCC_FULL__)
         .reloc  ., R_RISCC_RELAX_CALL, .Lmain
 #endif

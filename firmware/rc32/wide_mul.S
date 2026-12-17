@@ -1,6 +1,9 @@
 /* RC32 low 64 bits of a 64-by-64 product. */
 
-#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+#include "../builtins/widen_mul.inc"
+
+#if defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__) && \
+    defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
         .section .text.__muldi3,"ax",@progbits
         .p2align 1
         .global __muldi3
@@ -45,7 +48,7 @@ __muldi3:
 .Lmuldi_target:
         .long   __riscc_muldi3_large
         .size __muldi3, . - __muldi3
-#else
+#elif !defined(__RISCC_MULHU__)
         .section .text.__muldi3,"ax",@progbits
         .p2align 1
         .global __muldi3
@@ -88,5 +91,3 @@ __muldi3:
         RET     S3
         .size __muldi3, . - __muldi3
 #endif
-
-#include "../builtins/widen_mul.inc"

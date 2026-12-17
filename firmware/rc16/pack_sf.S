@@ -10,7 +10,9 @@
  *
  * Arithmetic entry points tail-call this helper, so S3 still contains their
  * caller's return address.  Keeping gradual underflow and rounding here avoids
- * duplicating the least common path in add, multiply, and divide.
+ * duplicating the least common path in add, multiply, and divide. The
+ * shared 12-byte frame saves r4-r6 at 0..4, sign/exponent at 6/8 for
+ * mul/div, and a byte product at 10 for standard Full multiply.
  */
 
         .section .text.__riscc_pack_sf,"ax",@progbits
@@ -21,42 +23,17 @@
 __riscc_pack_sf:
         /* Add the hidden bit into exponent - 1. Subnormals use a zero
          * base exponent; rounding into the next binade works either way. */
-        CMPI    r4, 1
-        BGEZ    .Lrange
-        CMPI    r4, -23              /* shift > 24: below half a subnormal ulp */
-        BLTZ    .Lzero
-        CMPI    r4, 1
-.Lunderflow_loop:
-        MOV     r4, r1
-        ANDI    r4, 1
-        FSR1    r1, r2
-        SRLI    r2, r2, 1
-        OR      r1, r1, r4
-        ADDI    r0, 1
-        BNEZ    .Lunderflow_loop
-        LDI     r4, 0
-        JMP8    .Lfinite
-.Lzero:
-        LDI     r1, 0
-        MOV     r2, r3
-        JMP8    .Lreturn
-
-.Lrange:
-        MOV     r4, r0
+        ADDI    r4, -1
         LDI     r0, 254
         SLTU    r0, r4, r0
-        BNEZ    .Lfinite
-        LDI     r1, 0
-        LDI16   r2, 0x7f80
-        OR      r2, r2, r3
-        JMP8    .Lreturn
+        BEQZ    .Lrange
 
 .Lfinite:
-        /* Add half an ulp before truncation, except at an even tie (low nibble 4). */
+        /* Low nibbles 0..4 round down, including the even tie. */
         MOV     r0, r1
         ANDI    r0, 15
-        CMPI    r0, 4
-        BEQZ    .Lrounded
+        CMPI    r0, 5
+        BLTZ    .Lrounded
         MOV     r5, r1
         ADDI    r1, 4
         SLTU    r0, r1, r5
@@ -92,6 +69,35 @@ __riscc_pack_sf:
         LD      r6, [r7 + 4]
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
-        ADDI    r7, 46
+        ADDI    r7, 12
         RET     S3
+
+.Lrange:
+        MOV     r0, r4
+        BGEZ    .Linfinity
+        CMPI    r4, -24             /* shift > 24: below half a subnormal ulp */
+        BLTZ    .Lzero
+        MOV     r0, r4
+        LDI     r4, 0
+.Lunderflow_loop:
+        OR      r4, r4, r1             /* bit zero collects every discarded bit */
+        FSR1    r1, r2
+        SRLI    r2, r2, 1
+        ADDI    r0, 1
+        BNEZ    .Lunderflow_loop
+        ANDI    r4, 1
+        OR      r1, r1, r4
+        LDI     r4, 0
+        JMP8    .Lfinite
+.Lzero:
+        LDI     r1, 0
+        MOV     r2, r3
+        JMP8    .Lreturn
+
+.Linfinity:
+        LDI     r1, 0
+        LDI16   r2, 0x7f80
+        OR      r2, r2, r3
+        JMP8    .Lreturn
+
         .size __riscc_pack_sf, . - __riscc_pack_sf

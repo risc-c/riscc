@@ -15,15 +15,14 @@ _start:
         LDI16   r1, __zero_start
         LDI16   r2, __zero_end
         LDI     r3, 0
-        SUB     r0, r2, r1
-        BEQZ    .Lzero_done
+        JMP8    .Ltest_zero
 .Lclear_zero:
         ST      r3, [r1+0]
         ADDI    r1, 2
-        ADDI    r0, -2
+.Ltest_zero:
+        SUB     r0, r2, r1
         BNEZ    .Lclear_zero
 
-.Lzero_done:
 #ifdef __RISCC_MIN__
         LDI16   r0, main
         JALR    S3, r0

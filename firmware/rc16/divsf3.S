@@ -12,8 +12,10 @@
         .rept 6
         SRLI    \reg, \reg, 1
         .endr
+        ANDI    \reg, 255
 #else
-        SRLI    \reg, \source, 7
+        ADD     \reg, \source, \source
+        SRLI    \reg, \reg, 8
 #endif
         .endm
 
@@ -26,21 +28,11 @@
 #endif
         .endm
 
-        .macro RESTORE_SREGS
-#ifdef __RISCC_MDU__
-        LD      r0, [r7 + 8]
-        MTS     s6, r0
-        LD      r0, [r7 + 6]
-        MTS     s5, r0
-#endif
-        .endm
-
         .macro ABI_RETURN
-        RESTORE_SREGS
         LD      r6, [r7 + 4]
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
-        ADDI    r7, 46
+        ADDI    r7, 12
         RET     S3
         .endm
 
@@ -66,105 +58,26 @@
 .Ldiv_keep\@:
         .endm
 
-#ifdef __RISCC_MDU__
-        /*
-         * One base-2^16 Knuth quotient digit.  r6:r5 holds the normalized
-         * divisor high:low, r4:r3 holds the incoming partial remainder, and
-         * r2 is the next dividend limb.  The quotient digit is kept at -14
-         * from r7.  The private S7 link makes one copy serve both digits.
-         *
-         * DIVU divides the two top partial-remainder limbs by divisor-high.
-         * Normalization makes that limb at least 0x8000, so the standard
-         * estimate needs at most two corrections.
-         */
-        .macro MDU_DIV_DIGIT
-        MTS     s5, r4
-        MTS     s6, r3
-        ST     r2, [r7 + 36]           /* preserve appended limb */
-        DIVU    r4, r3, r6              /* r4:r3 -> estimate remainder:q */
-        MTS     s2, r3
-
-.Lmdu_div_check\@:
-        MFS     r1, s2
-        MULHU   r0, r1, r5              /* r0:p.lo, r1:p.hi for q*vlo */
-        ST     r0, [r7 + 32]
-        ST     r1, [r7 + 30]
-        SLTU    r0, r4, r1
-        BNEZ    .Lmdu_div_correct\@
-        SUB     r0, r1, r4
-        BNEZ    .Lmdu_div_ready\@
-        LD     r3, [r7 + 36]
-        LD     r0, [r7 + 32]
-        SLTU    r0, r3, r0
-        BNEZ    .Lmdu_div_correct\@
-        JMP8    .Lmdu_div_ready\@
-
-.Lmdu_div_correct\@:
-        MFS     r1, s2
-        ADDI    r1, -1
-        MTS     s2, r1
-        ADD     r4, r4, r6              /* estimate remainder += vhi */
-        SLTU    r0, r4, r6
-        BNEZ    .Lmdu_div_ready\@      /* carry: no further correction */
-        JMP8    .Lmdu_div_check\@
-
-.Lmdu_div_ready\@:
-        /* q * (vhi:vlo), represented as three 16-bit product limbs. */
-        MFS     r1, s2
-        MULHU   r0, r1, r6              /* p1 = q*vhi */
-        LD     r3, [r7 + 30]
-        ADD     r3, r3, r0              /* middle product limb */
-        SLTU    r4, r3, r0              /* carry into top limb */
-        ADD     r1, r1, r4              /* top product limb */
-
-        /* (old remainder : appended limb) - q * divisor. */
-        LD     r4, [r7 + 36]
-        LD     r0, [r7 + 32]
-        SLTU    r2, r4, r0
-        SUB     r4, r4, r0              /* new remainder low */
-        MFS     r0, s6
-        ADD     r3, r3, r2
-        SLTU    r2, r3, r2
-        SLTU    r5, r0, r3
-        SUB     r0, r0, r3              /* new remainder high */
-        OR      r2, r2, r5
-        MFS     r3, s5
-        SUB     r3, r3, r1
-        SUB     r3, r3, r2              /* proven zero after correction */
-        MOV     r3, r4                  /* return remainder low */
-        MOV     r4, r0                  /* return remainder high */
-        RET     s7
-        .endm
-#endif
-
         .section .text.__divsf3,"ax",@progbits
         .p2align 1
         .global __divsf3
         .hidden __divsf3
         .type __divsf3,@function
 __divsf3:
-        ADDI    r7, -46
+        ADDI    r7, -12
         ST      r4, [r7 + 0]
-        LD      r3, [r7 + 46]           /* second operand */
-        LD      r4, [r7 + 48]
+        LD      r3, [r7 + 12]           /* second operand */
+        LD      r4, [r7 + 14]
         ST      r5, [r7 + 2]
         ST      r6, [r7 + 4]
-#ifdef __RISCC_MDU__
-        MFS     r0, s5
-        ST      r0, [r7 + 6]
-        MFS     r0, s6
-        ST      r0, [r7 + 8]
-#endif
 
         XOR     r0, r2, r4
         LUI     r5, 0x80
         AND     r0, r0, r5
-        ST     r0, [r7 + 42]          /* result sign */
+        ST      r0, [r7 + 6]          /* result sign */
 
         EXTRACT_EXP r5, r2
         EXTRACT_EXP r6, r4
-        ANDI    r5, 255
-        ANDI    r6, 255
 
         /* IEEE NaN and infinity precedence. */
         LDI     r0, 255
@@ -208,24 +121,44 @@ __divsf3:
 .Linfinity:
         LDI     r1, 0
         LDI16   r2, 0x7f80
-        LD     r0, [r7 + 42]
+        LD      r0, [r7 + 6]
         OR      r2, r2, r0
         JMP8    .Lspecial_return
 .Lzero:
         LDI     r1, 0
-        LD     r2, [r7 + 42]
+        LD      r2, [r7 + 6]
 .Lspecial_return:
         ABI_RETURN
 
 .Lleft_denormal:
+        OR      r0, r1, r2
+        BNEZ    .Lleft_nonzero
+        ADD     r0, r4, r4             /* denominator still has its raw exponent */
+        OR      r0, r0, r3
+        BEQZ    .Lqnan
+        JMP8    .Lzero
+.Lleft_nonzero:
         LDI     r5, 1
+.Lnormalize_left:
+        CMPI    r2, 64                 /* bit 6 becomes the hidden bit */
+        FSL1    r2, r1
+        ADD     r1, r1, r1
+        ADDI    r5, -1
+        BLTZ    .Lnormalize_left
         JMP8    .Lleft_ready
 .Lright_denormal:
+        OR      r0, r3, r4
+        BEQZ    .Linfinity
         LDI     r6, 1
+.Lnormalize_right:
+        CMPI    r4, 64                 /* bit 6 becomes the hidden bit */
+        FSL1    r4, r3
+        ADD     r3, r3, r3
+        ADDI    r6, -1
+        BLTZ    .Lnormalize_right
         JMP8    .Lright_ready
 
 .Lfinite:
-        /* A zero exponent means no implicit bit and an effective exponent of one. */
         ANDI    r2, 0x7f
         MOV     r0, r5
         BEQZ    .Lleft_denormal
@@ -236,95 +169,30 @@ __divsf3:
         BEQZ    .Lright_denormal
         ORI     r4, 0x80
 .Lright_ready:
-        OR      r0, r1, r2
-        BNEZ    .Lnumerator_nonzero
-        OR      r0, r3, r4
-        BEQZ    .Lfinite_qnan
-        JMP8    .Lfinite_zero
-.Lnumerator_nonzero:
-        OR      r0, r3, r4
-        BNEZ    .Lnonzero_operands
-        LDI     r1, 0
-        LDI16   r2, 0x7f80
-        LD     r0, [r7 + 42]
-        OR      r2, r2, r0
-        JMP8    .Lfinite_return
-.Lfinite_qnan:
-        LDI     r1, 0
-        LDI16   r2, 0x7fc0
-        JMP8    .Lfinite_return
-.Lfinite_zero:
-        LDI     r1, 0
-        LD     r2, [r7 + 42]
-.Lfinite_return:
-        ABI_RETURN
-
-.Lnonzero_operands:
         SUB     r5, r5, r6
         ADDI    r5, 127
 
-.Lnormalize_left:
-#ifdef __RISCC_FULL__
-        SRLI    r0, r2, 7
-#else
-        MOV     r0, r2
-        ANDI    r0, 0x80
-#endif
-        BNEZ    .Lnormalize_right
+        /* Select X in [divisor, 2*divisor) before saving the exponent. */
+        SUB     r0, r2, r4
+        BLTZ    .Lnumerator_less
+        BNEZ    .Lselected
+        SLTU    r0, r1, r3
+        BEQZ    .Lselected
+.Lnumerator_less:
         FSL1    r2, r1
         ADD     r1, r1, r1
         ADDI    r5, -1
-        JMP8    .Lnormalize_left
-.Lnormalize_right:
-#ifdef __RISCC_FULL__
-        SRLI    r0, r4, 7
-#else
-        MOV     r0, r4
-        ANDI    r0, 0x80
-#endif
-        BNEZ    .Lnormalized
-        FSL1    r4, r3
-        ADD     r3, r3, r3
-        ADDI    r5, 1
-        JMP8    .Lnormalize_right
-
-.Lnormalized:
+.Lselected:
+        ST      r5, [r7 + 8]
 #ifdef __RISCC_MDU__
-        /*
-         * Align the 24-bit divisor into a normalized two-limb base-2^16
-         * value.  The quotient below is floor((X << 26) / divisor), where
-         * X is selected in [divisor, 2*divisor), exactly as the restoring
-         * implementation does.  Dividing X<<34 by divisor<<8 leaves that
-         * quotient unchanged and makes two 16-bit quotient digits available.
-         */
-        ST     r5, [r7 + 44]
-        SLLI    r5, r3, 8               /* divisor low limb */
-        MTS     s4, r5
+        /* (X << 34) / (divisor << 8) gives the desired 27 bits, with
+         * a normalized high divisor limb and two zero dividend limbs. */
+        SLLI    r5, r3, 8
         SLLI    r6, r4, 8
         SRLI    r0, r3, 8
-        OR      r6, r6, r0              /* divisor high limb, >= 0x8000 */
+        OR      r6, r6, r0
 
-        /* Select X and the matching exponent, so divisor <= X < 2*divisor. */
-        SUB     r0, r2, r4
-        BLTZ    .Lmdu_numerator_less
-        BNEZ    .Lmdu_numerator_selected
-        SLTU    r0, r1, r3
-        BEQZ    .Lmdu_numerator_selected
-.Lmdu_numerator_less:
-        FSL1    r2, r1
-        ADD     r1, r1, r1
-        LD     r0, [r7 + 44]
-        ADDI    r0, -1
-        ST     r0, [r7 + 44]
-.Lmdu_numerator_selected:
-        /*
-         * X << 34: start the 4-limb dividend with its upper two limbs.
-         * Form X << 2 as a pair with two one-bit funnel steps.  Besides
-         * avoiding large immediate shifts, this is four instructions rather
-         * than splitting r1 >> 14 and ORing it into the high limb.
-         */
-        LDI     r0, 0
-        ST     r0, [r7 + 36]           /* next limb; final limb is zero */
+        /* The upper two dividend limbs are X << 2. */
         MOV     r4, r2
         FSL1    r4, r1
         ADD     r3, r1, r1
@@ -332,48 +200,16 @@ __divsf3:
         ADD     r3, r3, r3              /* initial remainder = X << 2 */
 
         /* The two digits share one local helper; both appended limbs are zero. */
-        LDI     r2, 0
         JALL    s7, .Lmdu_div_digit
-        MFS     r0, s2
-        ST     r0, [r7 + 28]
-
-        MFS     r5, s4
-        LDI     r2, 0
+        MTS     s4, r2
         JALL    s7, .Lmdu_div_digit
-
-        LD     r2, [r7 + 28]
-        MFS     r1, s2
-        OR      r0, r3, r4
-        BEQZ    .Lmdu_exact
-        ORI     r1, 1                   /* sticky */
-.Lmdu_exact:
-        LD     r3, [r7 + 42]
-        LD     r4, [r7 + 44]
-        RESTORE_SREGS
-        JUMP_PACK
+        MOV     r1, r2
+        MFS     r2, s4
 #else
-        ST     r5, [r7 + 44]
         MOV     r5, r3                 /* divisor low */
         MOV     r6, r4                 /* divisor high */
-
-        /* Choose a remainder in [divisor, 2*divisor). */
-        SUB     r0, r2, r6
-        BLTZ    .Lnumerator_less
-        BNEZ    .Lnumerator_ge
-        SLTU    r0, r1, r5
-        BNEZ    .Lnumerator_less
-.Lnumerator_ge:
         MOV     r3, r1
         MOV     r4, r2
-        JMP8    .Linitial_subtract
-.Lnumerator_less:
-        MOV     r4, r2
-        FSL1    r4, r1
-        ADD     r3, r1, r1
-        LD     r0, [r7 + 44]
-        ADDI    r0, -1
-        ST     r0, [r7 + 44]
-.Linitial_subtract:
         SLTU    r0, r3, r5
         SUB     r3, r3, r5
         SUB     r4, r4, r6
@@ -381,28 +217,59 @@ __divsf3:
 
         LDI     r1, 1
         LDI     r2, 0
-        LDI     r0, 13
-        MTS     s2, r0
 .Ldivide:
         .rept 2
         DIV_ROUND
         .endr
-        MFS     r0, s2
-        ADDI    r0, -1
-        MTS     s2, r0
-        BNEZ    .Ldivide
-
+        /* The leading one reaches bit 26 after thirteen pairs. */
+        LUI     r0, 4
+        AND     r0, r2, r0
+        BEQZ    .Ldivide
+#endif
         OR      r0, r3, r4
         BEQZ    .Lexact
         ORI     r1, 1
 .Lexact:
-        LD     r3, [r7 + 42]
-        LD     r4, [r7 + 44]
-        RESTORE_SREGS
+        LD      r3, [r7 + 6]
+        LD      r4, [r7 + 8]
         JUMP_PACK                      /* preserve the caller's link */
-#endif
+
 #ifdef __RISCC_MDU__
+        /* Append a zero limb to remainder r4:r3 and divide by r6:r5.
+         * Return q in r2. Subtract q*vlo from the estimate remainder
+         * shifted by 16, then add the divisor back until nonnegative. */
 .Lmdu_div_digit:
-        MDU_DIV_DIGIT
+        SUB     r0, r4, r6
+        BEQZ    .Lmdu_full_digit
+        DIVU    r4, r3, r6
+        MOV     r2, r3
+        MOV     r1, r3
+        MULHU   r3, r1, r5
+        LDI     r0, 0
+        SUB     r3, r0, r3
+        SLTU    r0, r0, r3
+        ADD     r1, r1, r0             /* high product plus low borrow */
+        SLTU    r0, r4, r1
+        SUB     r4, r4, r1
+        BEQZ    .Lmdu_done
+        JMP8    .Lmdu_correct
+.Lmdu_full_digit:
+        /* DIVU requires high < divisor. For equal high limbs, start
+         * with q = 2^16 and a negative remainder (r3 - vlo) << 16. */
+        SUB     r4, r3, r5
+        LDI     r3, 0
+        LDI     r2, 0
+.Lmdu_correct:
+        ADDI    r2, -1
+        ADD     r3, r3, r5
+        SLTU    r0, r3, r5
+        ADD     r4, r4, r0             /* a carry out here also ends correction */
+        SLTU    r0, r4, r0
+        ADD     r4, r4, r6
+        BNEZ    .Lmdu_done
+        SLTU    r0, r4, r6
+        BEQZ    .Lmdu_correct
+.Lmdu_done:
+        RET     s7
 #endif
         .size __divsf3, . - __divsf3

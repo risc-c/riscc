@@ -12,8 +12,10 @@
         .rept 6
         SRLI    \reg, \reg, 1
         .endr
+        ANDI    \reg, 255
 #else
-        SRLI    \reg, \source, 7
+        ADD     \reg, \source, \source
+        SRLI    \reg, \reg, 8
 #endif
         .endm
 
@@ -30,7 +32,7 @@
         LD      r6, [r7 + 4]
         LD      r5, [r7 + 2]
         LD      r4, [r7 + 0]
-        ADDI    r7, 46
+        ADDI    r7, 12
         RET     S3
         .endm
 
@@ -63,22 +65,20 @@
         .type __mulsf3,@function
 __mulsf3:
         /* Match the shared frame restored by __riscc_pack_sf. */
-        ADDI    r7, -46
+        ADDI    r7, -12
         ST      r4, [r7 + 0]
-        LD      r3, [r7 + 46]           /* second operand */
-        LD      r4, [r7 + 48]
+        LD      r3, [r7 + 12]           /* second operand */
+        LD      r4, [r7 + 14]
         ST      r5, [r7 + 2]
         ST      r6, [r7 + 4]
         XOR     r0, r2, r4
         LUI     r5, 0x80
         AND     r0, r0, r5
-        ST     r0, [r7 + 38]          /* result sign */
+        ST      r0, [r7 + 6]          /* result sign */
 
         /* Extract both exponent fields. */
         EXTRACT_EXP r5, r2
         EXTRACT_EXP r6, r4
-        ANDI    r5, 255
-        ANDI    r6, 255
 
         /* IEEE special operands. */
         LDI     r0, 255
@@ -129,7 +129,7 @@ __mulsf3:
 .Linfinity:
         LDI     r1, 0
         LDI16   r2, 0x7f80
-        LD     r0, [r7 + 38]
+        LD      r0, [r7 + 6]
         OR      r2, r2, r0
 
 .Lspecial_return:
@@ -137,7 +137,7 @@ __mulsf3:
 
 .Lzero:
         LDI     r1, 0
-        LD      r2, [r7 + 38]
+        LD      r2, [r7 + 6]
         JMP8    .Lspecial_return
 
         /* Only exponent-zero inputs need zero testing and normalization.
@@ -147,32 +147,22 @@ __mulsf3:
         BEQZ    .Lzero
         LDI     r5, 1
 .Lnormalize_left:
+        CMPI    r2, 64                 /* bit 6 becomes the hidden bit */
         FSL1    r2, r1
         ADD     r1, r1, r1
         ADDI    r5, -1
-#ifdef __RISCC_FULL__
-        SRLI    r0, r2, 7
-#else
-        MOV     r0, r2
-        ANDI    r0, 0x80
-#endif
-        BEQZ    .Lnormalize_left
+        BLTZ    .Lnormalize_left
         JMP8    .Lleft_ready
 .Lright_denormal:
         OR      r0, r3, r4
         BEQZ    .Lzero
         LDI     r6, 1
 .Lnormalize_right:
+        CMPI    r4, 64                 /* bit 6 becomes the hidden bit */
         FSL1    r4, r3
         ADD     r3, r3, r3
         ADDI    r6, -1
-#ifdef __RISCC_FULL__
-        SRLI    r0, r4, 7
-#else
-        MOV     r0, r4
-        ANDI    r0, 0x80
-#endif
-        BEQZ    .Lnormalize_right
+        BLTZ    .Lnormalize_right
         JMP8    .Lright_ready
 
 .Lfinite:
@@ -188,37 +178,17 @@ __mulsf3:
 .Lright_ready:
         ADD     r5, r5, r6
         ADDI    r5, -127
-        ST     r5, [r7 + 40]          /* signed biased result exponent */
+        ST      r5, [r7 + 8]          /* signed biased result exponent */
 #ifdef __RISCC_FULL__
-        /*
-         * The helper returns the exact 48-bit product in r3:r2:r1. Use a
-         * caller-saved link with the MDU. Standard Full needs S2 as multiply
-         * scratch, so use S6 as the link and preserve its ABI value locally.
-         */
-#ifdef __RISCC_MULHU__
-        JALL    s2, __riscc_umul24x24
-#else
-        MFS     r0, s6
-        ST      r0, [r7 + 42]
-        JALL    s6, __riscc_umul24x24
-        LD      r0, [r7 + 42]
-        MTS     s6, r0
-#endif
+        JALL    s2, __riscc_umul24x24  /* exact product in r3:r2:r1 */
 #else
         MOV     r6, r4                 /* preserve multiplier high */
 
         /* Align multiplicand at bits 24..47. */
-#ifndef __RISCC_FULL__
         .rept 8
         FSL1    r2, r1
         ADD     r1, r1, r1
         .endr
-#else
-        SLLI    r2, r2, 8
-        SRLI    r0, r1, 8
-        OR      r2, r2, r0
-        SLLI    r1, r1, 8
-#endif
         MOV     r4, r1
         MOV     r5, r2
 
@@ -243,33 +213,37 @@ __mulsf3:
          * Convert the 48-bit product to the packer's 27-bit extended
          * significand.  Everything below it is folded into sticky bit zero.
          */
-        MOV     r4, r2
+        LD      r4, [r7 + 8]
         MOV     r0, r3
-        BLTZ    .Lproduct_bit47
-        ANDI    r4, 0x0f
-        LDI     r0, 4
-        JMP8    .Lproduct_shift
-.Lproduct_bit47:
-        ANDI    r4, 0x1f
-        LD     r0, [r7 + 40]
-        ADDI    r0, 1
-        ST     r0, [r7 + 40]
-        LDI     r0, 5
-.Lproduct_shift:
-        OR      r4, r4, r1
-.Lproduct_shift_loop:
+        BGEZ    .Lproduct_bit46
+        MOV     r0, r2
+        ANDI    r0, 1
+        OR      r1, r1, r0             /* accumulate the extra discarded bit */
         FSR1    r2, r3
         SRLI    r3, r3, 1
-        ADDI    r0, -1
-        BNEZ    .Lproduct_shift_loop
-        MOV     r0, r4
-        BEQZ    .Lproduct_exact
-        ORI     r2, 1
-.Lproduct_exact:
+        ADDI    r4, 1
+.Lproduct_bit46:
+        MOV     r0, r2
+        ANDI    r0, 15
+        OR      r0, r0, r1
+#ifdef __RISCC_FULL__
+        SLLI    r1, r3, 8
+        SLLI    r1, r1, 4
+        SRLI    r2, r2, 4
+        OR      r1, r1, r2
+        SRLI    r2, r3, 4
+#else
+        .rept 4
+        FSR1    r2, r3
+        SRLI    r3, r3, 1
+        .endr
         MOV     r1, r2
         MOV     r2, r3
-        LD     r3, [r7 + 38]
-        LD     r4, [r7 + 40]
+#endif
+        BEQZ    .Lproduct_exact
+        ORI     r1, 1
+.Lproduct_exact:
+        LD      r3, [r7 + 6]
         JUMP_PACK                      /* preserve the caller's link */
 
         .size __mulsf3, . - __mulsf3

@@ -9,46 +9,33 @@ struct free_block
     struct free_block *next;
 };
 
-static struct free_block *free_head;
+/* A zero-length sentinel outside the heap makes head insertion ordinary. */
+static struct free_block head;
 
 extern void *sbrk(ptrdiff_t increment);
 
-static size_t block_size(size_t size)
-{
-    const size_t mask = sizeof(size_t) - 1u;
-    if (!size || size > SIZE_MAX - sizeof(size_t) - mask)
-        return 0;
-    size = (size + sizeof(size_t) + mask) & ~mask;
-    // A freed allocation must hold both its size and the next-block pointer.
-    return size < sizeof(struct free_block) ? sizeof(struct free_block) : size;
-}
+/* One nonempty, word-aligned payload must hold the free-list link. */
+_Static_assert(sizeof(struct free_block) == 2 * sizeof(size_t), "block layout");
 
 /* Keep the free-list walk out of both calloc and realloc. */
 __attribute__((noinline)) void *malloc(size_t size)
 {
-    size_t wanted = block_size(size);
-    struct free_block **link = &free_head;
+    const size_t mask = sizeof(size_t) - 1u;
+    struct free_block **link = &head.next;
     struct free_block *block;
 
-    if (!wanted)
-    {
-        if (size)
-            errno = ENOMEM;
+    if (!size)
         return (void *)0;
-    }
-    if (wanted > 32767u)
+    /* Enforce the block limit before adding the header and rounding up,
+     * so the size calculation cannot wrap, even with 16-bit size_t. */
+    if (size > 32767u - sizeof(size_t) - mask)
     {
         errno = ENOMEM;
         return (void *)0;
     }
+    size_t wanted = (size + sizeof(size_t) + mask) & ~mask;
     while ((block = *link) != NULL)
     {
-        while (block->next &&
-            (uintptr_t)block + block->total == (uintptr_t)block->next)
-        {
-            block->total += block->next->total;
-            block->next = block->next->next;
-        }
         if (block->total >= wanted)
         {
             size_t remainder = block->total - wanted;
@@ -74,18 +61,35 @@ __attribute__((noinline)) void *malloc(size_t size)
     return (unsigned char *)block + sizeof(size_t);
 }
 
-void free(void *ptr)
+/* Avoid duplicating the insertion walk at both free sites in realloc. */
+__attribute__((noinline)) void free(void *ptr)
 {
-    struct free_block *block;
-    struct free_block **link = &free_head;
-
     if (!ptr)
         return;
-    block = (struct free_block *)((unsigned char *)ptr - sizeof(size_t));
-    while (*link && (uintptr_t)*link < (uintptr_t)block)
-        link = &(*link)->next;
-    block->next = *link;
-    *link = block;
+    struct free_block *block =
+        (struct free_block *)((unsigned char *)ptr - sizeof(size_t));
+    struct free_block *previous = &head;
+    struct free_block *next = head.next;
+    while (next && (uintptr_t)next < (uintptr_t)block)
+    {
+        previous = next;
+        next = next->next;
+    }
+    /* Only the neighbours can touch this block. Merge both when freeing
+     * the gap between two runs, keeping subsequent list walks short. */
+    if ((uintptr_t)previous + previous->total == (uintptr_t)block)
+    {
+        previous->total += block->total;
+        block = previous;
+    }
+    else
+        previous->next = block;
+    if (next && (uintptr_t)block + block->total == (uintptr_t)next)
+    {
+        block->total += next->total;
+        next = next->next;
+    }
+    block->next = next;
 }
 
 void *calloc(size_t nmemb, size_t size)
@@ -93,16 +97,13 @@ void *calloc(size_t nmemb, size_t size)
     size_t total;
     void *ptr;
 
-    if (size && nmemb > SIZE_MAX / size)
+    if (__builtin_mul_overflow(nmemb, size, &total))
     {
         errno = ENOMEM;
         return (void *)0;
     }
-    total = nmemb * size;
     ptr = malloc(total);
-    if (ptr)
-        memset(ptr, 0, total);
-    return ptr;
+    return ptr ? memset(ptr, 0, total) : NULL;
 }
 
 void *realloc(void *ptr, size_t size)
@@ -120,11 +121,11 @@ void *realloc(void *ptr, size_t size)
     }
     block = (struct free_block *)((unsigned char *)ptr - sizeof(size_t));
     old_size = block->total - sizeof(size_t);
+    if (size <= old_size)
+        return ptr;
     replacement = malloc(size);
     if (!replacement)
         return (void *)0;
-    if (old_size > size)
-        old_size = size;
     memcpy(replacement, ptr, old_size);
     free(ptr);
     return replacement;

@@ -18,6 +18,9 @@
         .endm
 
         RC32_FUNCTION __mulsi3
+#ifdef __RISCC_FULL__
+        MUL     r1, r1, r2
+#else
         MOV     r0, r2
         LDI     r3, 0
         BEQZ    .Lmul_done
@@ -32,6 +35,7 @@
         BNEZ    .Lmul_loop
 .Lmul_done:
         MOV     r1, r3
+#endif
         RET     s3
         .size __mulsi3, . - __mulsi3
 
@@ -64,6 +68,13 @@ __divsi3:
         .hidden __udivsi3
         .type __udivsi3,@function
 __udivsi3:
+#ifdef __RISCC_MDU__
+        MOV     r0, r2
+        BEQZ    .Ludiv_return_zero
+        LDI     r3, 0
+        DIVU    r3, r1, r2
+        RET     s3
+#else
         // Quotient-only entries need no mode or sign bookkeeping here.
         // n/2 < d proves d is nonzero and the quotient is zero or one.
         SRLI    r0, r1, 1
@@ -79,6 +90,7 @@ __udivsi3:
         BEQZ    .Ludiv_return
         LDI     r3, 0
         JMP8    .Ludiv_normalize
+#endif
 .Ludiv_return_zero:
         LDI     r1, 0
         RET     s3
@@ -115,15 +127,16 @@ __divmodsi4:
 
 .Lsdiv_flags:
         OR      r0, r1, r2
-        BGEZ    SIGNED_DIV_COMMON    // both operands are nonnegative
+        BGEZ    SIGNED_DIV_COMMON
+        // With a nonnegative dividend the divisor must be negative.
         MOV     r0, r1
-        BGEZ    .Lsdiv_numerator_positive
+        BGEZ    .Lsdiv_negate_divisor
         LDI     r0, 0
         SUB     r1, r0, r1
         ORI     r3, 12
-.Lsdiv_numerator_positive:
         MOV     r0, r2
         BGEZ    SIGNED_DIV_COMMON
+.Lsdiv_negate_divisor:
         LDI     r0, 0
         SUB     r2, r0, r2
         XORI    r3, 4
@@ -165,6 +178,14 @@ __udivmodsi4:
         LDI     r3, 2
 
 .Ludiv_common:
+#ifdef __RISCC_MDU__
+        MOV     r0, r2
+        BEQZ    .Ludiv_quotient_zero
+        LDI     r0, 0
+        DIVU    r0, r1, r2
+        MOV     r2, r0
+        JMP8    .Ludiv_finish
+#else
         SLTU    r0, r1, r2
         BNEZ    .Ludiv_quotient_zero
         MOV     r0, r2
@@ -182,6 +203,17 @@ __udivmodsi4:
         SRLI    r1, r1, 1             // alignment limit, then quotient
         LDI     r6, 1                  // current quotient bit
 
+#if defined(__RISCC_FULL__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+        // Skip seven positions while one further doubling is guaranteed.
+        // Test against n >> 8 so even a large divisor cannot wrap.
+.Ludiv_align_group:
+        SRLI    r0, r1, 7
+        SLTU    r0, r0, r2
+        BNEZ    .Ludiv_align
+        SLLI    r2, r2, 7
+        SLLI    r6, r6, 7
+        JMP8    .Ludiv_align_group
+#endif
         // Quotient >= 2. Align the divisor, then process only useful bits.
 .Ludiv_align:
         ADD     r2, r2, r2
@@ -213,6 +245,7 @@ __udivmodsi4:
         SUB     r2, r1, r2
         LDI     r1, 1
         JMP8    .Ludiv_finish
+#endif
 .Ludiv_quotient_zero:
         MOV     r2, r1
         LDI     r1, 0
