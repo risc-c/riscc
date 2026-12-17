@@ -130,7 +130,8 @@ def simulate(image, width, suite, name, memory, agilex=False):
             tb = agilex_tb(width, memory)
         result, output = bench_compiler.run_core(memory if fast else 'cached-' + memory,
                                                 tb, image, memh, 30000000, 300, native=not fast,
-                                                mulhu=not agilex, adds=not agilex, vsh=not agilex)
+                                                mulhu=not agilex, adds=not agilex, vsh=not agilex,
+                                                xlen=width)
         log.write_text(output)
         if result['status'] != 'PASS':
             raise RuntimeError(f'{image}: {result["status"]}, see {log}')

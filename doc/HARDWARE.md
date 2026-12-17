@@ -742,7 +742,7 @@ Flat image sizes in bytes, including startup and runtime but excluding
 | Cortex-M4 | Speed | 2,435 | 16,312 | 7,017 |
 | VexRiscv full max perf (uncompressed) | Speed | 3,124 | 14,952 | 7,798 |
 | VexRiscv LiteX / PicoRV32 (compressed) | Speed | 2,284 | 11,560 | 6,354 |
-| RC32 Cached | `-Os` | **1,640** | **6,768** | **4,736** |
+| RC32 Cached | `-Os` | **1,640** | **6,784** | **4,725** |
 | Cortex-M4 | `-Os` | 1,839 | 6,960 | 4,772 |
 | VexRiscv full max perf (uncompressed) | `-Os` | 2,856 | 9,964 | 6,485 |
 | VexRiscv LiteX / PicoRV32 (compressed) | `-Os` | 2,012 | 7,580 | 4,998 |
