@@ -40,7 +40,8 @@ def agilex_tb(width, core):
 AGILEX_CORES = ('fast-dsp', 'fast-soft', 'sram', 'cache')
 
 
-def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=False):
+def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=False,
+                   *, suites=None, tools=TOOLS):
     root.mkdir(parents=True, exist_ok=True)
     targets = [f'build/compiler-rtl/cached/{w}/{FEATURES}/{mem}/Vriscc_cached_bench_tb'
                for w in (16, 32) for mem in ('sram', 'cache')]
@@ -48,19 +49,33 @@ def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=F
                    for cache in (0, 1))
     if agilex:
         targets = [agilex_tb(w, core) for w in (16, 32) for core in AGILEX_CORES]
+    if suites is not None:
+        targets = [t for t in targets if ('coremark' in t and suites & {'coremark', 'embench'})
+                   or ('compiler-rtl' in t and suites & {'local', 'micro', 'dhrystone'})]
+        targets.append('sim-headless')
     subprocess.run(['make', '-j4', *targets], check=True)
-    for opt in [*opts, *(['O3'] if 'O2' in opts and not agilex else [])]:
-        for width in ((32,) if opt == 'O3' else (16, 32)):
-            fw = root / f'fw{width}{opt}'
+    tuned = ('O2' in opts and not agilex if suites is None else
+             'coremark' in suites and 'O3' in opts)
+    for opt in [*opts, *(['tuned'] if tuned else [])]:
+        widths = (16, 32) if opt != 'tuned' else (32,)
+        if suites is not None and not suites & {'local', 'micro', 'dhrystone'}:
+            if opt != 'tuned' and 'embench' not in suites and not (opt == 'Os' and 'coremark' in suites):
+                continue
+            widths = (32,)
+        for width in widths:
+            level = 'O3' if opt == 'tuned' else opt
+            suffix = 'O3' if opt == 'tuned' and suites is None else opt
+            fw = root / f'fw{width}{suffix}'
             fw.mkdir(exist_ok=True)
             cmd = ['make', f'-j{jobs}', 'RISCC_TOOLCHAIN_READY=1', 'PROFILE=full',
                    f'RISCC_XLEN={width}', 'RISCC_TARGET_FEATURES=' + ('' if agilex else 'mulhu adds vsh'),
-                   f'RISCC_LIB_OPT=-{opt}', f'RISCC_FIRMWARE_BUILD={fw}', 'firmware']
+                   f'RISCC_LIB_OPT=-{level}', f'RISCC_FIRMWARE_BUILD={fw}',
+                   f'LLVM_BUILD={tools.parent}', 'firmware']
             if runtime_lto or fast_dsp:
                 tuning = '-flto' if runtime_lto else '-mllvm -riscc-fast-dsp-shifts'
                 cmd.append(f'RISCC_CFLAGS={tuning} -fno-pic -fno-pie -fno-unwind-tables '
                            '-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections')
-            elif opt == 'O3':
+            elif opt == 'tuned':
                 cmd.append('RISCC_CFLAGS=-O3 -fno-pic -fno-pie -fno-unwind-tables '
                            '-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections '
                            + ' '.join('-mllvm ' + option for option in TUNING))
@@ -68,7 +83,8 @@ def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=F
                 subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
-def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
+def prepare(root, manifest, opts, runtime_lto=False, agilex=False, *, suites=None,
+            tools=TOOLS, iterations=100):
     # Preserve the normal application boundaries. Only the C archives are
     # bitcode here; without -flto the driver omits the linker's target flags.
     def runtime_flags(width):
@@ -83,11 +99,11 @@ def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
         return args
 
     for opt in opts:
-        if not agilex:
+        if not agilex and (suites is None or 'embench' in suites):
             args = flags(32, opt) + ['-Iexternal/embench/support', '-DGLOBAL_SCALE_FACTOR=1',
                                      '-DWARMUP_HEAT=1']
             obj = root / f'main-{opt}.o'
-            subprocess.run([TOOLS / 'clang', '--target=riscc-none-elf', *args, '-Dmain=embench_main',
+            subprocess.run([tools / 'clang', '--target=riscc-none-elf', *args, '-Dmain=embench_main',
                             '-c', 'external/embench/support/main.c', '-o', obj], check=True)
             for name in sorted(run_embench.benchmark_names(manifest)):
                 sources = [Path('external/embench') / f for f in manifest['files']
@@ -95,12 +111,18 @@ def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
                 yield 32, opt, 'embench', name, [*args, *runtime_flags(32), *sources, obj,
                     'external/embench/support/beebsc.c', 'test/compiler/embench/boardsupport.c']
         for width in (16, 32):
-            for name in [*LOCAL, 'dhrystone']:
+            names = [*LOCAL, 'dhrystone']
+            if suites is not None and 'micro' in suites:
+                names.extend(['micro_instruction', 'micro_branch', 'micro_memory', 'micro_irq'])
+            for name in names:
+                suite = 'micro' if name.startswith('micro_') else 'dhrystone' if name == 'dhrystone' else 'local'
+                if suites is not None and suite not in suites:
+                    continue
                 args = [*flags(width, opt, agilex), *runtime_flags(width), BENCH / (name + '.c')]
                 if name == 'dhrystone':
                     args.append(BENCH / 'dhrystone_procs.c')
-                yield width, opt, 'dhrystone' if name == 'dhrystone' else 'local', name, args
-        if agilex:
+                yield width, opt, suite, name, args
+        if agilex or (suites is not None and ('coremark' not in suites or opt == 'O2')):
             continue
         level = 'O3' if opt == 'O2' else opt
         for mode in ('performance', 'validation'):
@@ -110,9 +132,15 @@ def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
                     args.extend(['-mllvm', option])
             else:
                 args.append('-flto')
-            args.extend(['-Itest/compiler/coremark', '-Iexternal/coremark', '-DITERATIONS=100',
-                         '-DCOREMARK_CLOCK_HZ=100000000', '-DTOTAL_DATA_SIZE=2000',
-                         '-DCOMPILER_FLAGS="CoreMark-cross-size LLVM23.1"',
+            count = iterations if level == 'O3' else 100
+            args.extend(['-Itest/compiler/coremark', '-Iexternal/coremark', f'-DITERATIONS={count}',
+                         '-DCOREMARK_CLOCK_HZ=100000000', '-DTOTAL_DATA_SIZE=2000'])
+            # The published speed binary embeds the complete command-line flags;
+            # the cross-size build uses the same short label on every ISA.
+            label = 'CoreMark-cross-size LLVM23.1'
+            if suites is not None and level == 'O3':
+                label = ' '.join(['--target=riscc-none-elf', *args])
+            args.extend([f'-DCOMPILER_FLAGS="{label}"',
                          f'-DPERFORMANCE_RUN={int(mode == "performance")}',
                          f'-DVALIDATION_RUN={int(mode == "validation")}'])
             args.extend(Path('external/coremark') / f'core_{f}.c'
@@ -120,11 +148,11 @@ def prepare(root, manifest, opts, runtime_lto=False, agilex=False):
             yield 32, level, 'coremark', mode, [*args, 'test/compiler/coremark/core_portme.c']
 
 
-def simulate(image, width, suite, name, memory, agilex=False):
+def simulate(image, width, suite, name, memory, agilex=False, iterations=100):
     fast = memory.startswith('fast-')
     memh = None if fast else bench_compiler.native_memh(image)
     log = image.with_suffix('.' + memory + '.log')
-    if suite in ('local', 'dhrystone'):
+    if suite in ('local', 'micro', 'dhrystone'):
         tb = Path('build/compiler-rtl/cached') / str(width) / FEATURES / memory / 'Vriscc_cached_bench_tb'
         if agilex:
             tb = agilex_tb(width, memory)
@@ -135,15 +163,18 @@ def simulate(image, width, suite, name, memory, agilex=False):
         log.write_text(output)
         if result['status'] != 'PASS':
             raise RuntimeError(f'{image}: {result["status"]}, see {log}')
+        if suite == 'dhrystone' and result.get('iterations') != 1000:
+            raise ValueError(f'{image}: expected 1000 Dhrystone iterations')
         return result.get('loop_cycles', result['cycles'])
     cached = memory == 'cache'
     tb = Path('build/coremark/rtl/btb32') / FEATURES / str(int(cached)) / 'Vriscc_coremark_tb'
-    run = subprocess.run([tb, f'+IMAGE={memh.resolve()}', '+MAX_CYCLES=500000000', '+CYCLE_BASE=0'],
-                         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+    limit = 2000000000 if iterations > 100 else 500000000
+    run = subprocess.run([tb, f'+IMAGE={memh.resolve()}', f'+MAX_CYCLES={limit}', '+CYCLE_BASE=0'],
+                         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
     log.write_text(run.stdout)
     run.check_returncode()
     if suite == 'coremark':
-        result = run_coremark.parse_rtl_output(run.stdout, name, 100, 100000000, cached,
+        result = run_coremark.parse_rtl_output(run.stdout, name, iterations, 100000000, cached,
                                                mulhu=True, adds=True, vsh=True)
     else:
         result = run_embench.parse_rtl_output(run.stdout, name, 1, 1, cached,
@@ -151,16 +182,19 @@ def simulate(image, width, suite, name, memory, agilex=False):
     return result['timed_cycles']
 
 
+def link_args(fw, width, suite, args):
+    script = (Path('test/compiler') / suite / 'link.ld' if suite in ('embench', 'coremark')
+              else Path('firmware') / f'rc{width}' / 'unified.ld')
+    libs = [fw / f'lib{lib}.a' for lib in ('c', 'm', 'bsp', 'irq', 'builtins')]
+    return ['-nostdlib', f'-Wl,--threads=1,--gc-sections,-T,{script}', fw / 'vectors.o',
+            fw / 'crt0.o', *args, *libs]
+
+
 def measure(root, case, agilex=False, experimental=False):
     width, opt, suite, name, args = case
     path = root / f'rc{width}-{opt}' / suite / name
     path.mkdir(parents=True, exist_ok=True)
-    fw = root / f'fw{width}{opt}'
-    script = (Path('test/compiler') / suite / 'link.ld' if suite in ('embench', 'coremark')
-              else Path('firmware') / f'rc{width}' / 'unified.ld')
-    libs = [fw / f'lib{lib}.a' for lib in ('c', 'm', 'bsp', 'irq', 'builtins')]
-    link = ['-nostdlib', f'-Wl,--threads=1,--gc-sections,-T,{script}', fw / 'vectors.o',
-            fw / 'crt0.o', *args, *libs]
+    link = link_args(root / f'fw{width}{opt}', width, suite, args)
     row = dict(width=width, opt=opt, suite=suite, name=name)
     variants = {'base': [TOOLS / 'clang', '--target=riscc-none-elf', '-fuse-ld=lld', *link]}
     if experimental:

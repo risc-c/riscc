@@ -29,7 +29,11 @@ module riscc_cached_bench_tb #(
         is_result = (&word_addr) && (XLEN == 32 ? (&mask[1:0]) : (&mask[3:2]));
     endfunction
     wire result_write = is_result(addr, sel);
-    wire ram_access = 32'(addr) < 32'd16384;
+    // TEST_IRQ: write to raise, read to acknowledge (RC16 upper halfword).
+    reg irq = 0;
+    wire irq_access = XLEN == 32 ? (32'(addr) == 32'h3ffffffd && (&sel[1:0])) :
+                                  (32'(addr) == 32'h3ffe && (&sel[3:2]));
+    wire ram_access = 32'(addr) < 32'd16384 && !irq_access;
     wire [15:0] result_data = XLEN == 32 ? wdata[15:0] : wdata[31:16];
     reg result_issued_q = 0;
     wire [XLEN-2:0] i_addr;
@@ -38,7 +42,7 @@ module riscc_cached_bench_tb #(
     reg [15:0] i_rdata = 0;
     generate if (CACHED != 0) begin : cached
         riscc_cached #(.XLEN(XLEN), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
-            .clk(clk), .rst(rst), .irq(1'b0),
+            .clk(clk), .rst(rst), .irq(irq),
             .mem_cacheable(), .mem_addr(addr), .mem_wdata(wdata), .mem_wmask(sel), .mem_we(we),
             .mem_rdata(rdata), .mem_cyc(cyc), .mem_stb(stb), .mem_stall(1'b0), .mem_ack(ack)
         );
@@ -54,7 +58,7 @@ module riscc_cached_bench_tb #(
         // Direct SRAM has the same held, one-clock replies as the board SRAM.
         riscc_cached_pipe #(.XLEN(XLEN), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
         .iflush_req(), .iflush_ack(1'b1),
-            .clk(clk), .rst(rst), .irq(1'b0),
+            .clk(clk), .rst(rst), .irq(irq),
             .imem_local(),
             .imem_addr(i_addr), .imem_rdata(i_rdata), .imem_cyc(i_cyc),
             .imem_stb(i_stb), .imem_stall(1'b0), .imem_ack(i_ack),
@@ -96,7 +100,8 @@ module riscc_cached_bench_tb #(
         if (!rst && i_refill) i_refills <= i_refills + 1;
         if (!rst && d_refill) d_refills <= d_refills + 1;
         if (!rst && cyc && stb) begin
-            rdata <= ram_access ?
+            if (irq_access) irq <= we;
+            rdata <= irq_access ? (32'(irq) << (XLEN == 32 ? 0 : 16)) : ram_access ?
                 {memory[{addr[13:0], 1'b1}], memory[{addr[13:0], 1'b0}]} : 0;
             if (we) begin
                 writes <= writes + 1;

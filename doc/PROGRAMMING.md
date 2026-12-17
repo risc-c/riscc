@@ -636,6 +636,41 @@ See the Hardware manual for [RTL traces and fuzzing](HARDWARE.md#4-validation),
 
 ## 7. Benchmarks
 
+### Automatic benchmark tables
+
+After building LLVM, run a local comparison without downloading any workloads:
+
+```sh
+make benchmark-tables BENCHMARK_ROOT=build/before BENCHMARK_ARGS='--suites local micro dhrystone firmware'
+# After rebuilding LLVM, or with LLVM_BUILD pointing to a second configured build:
+make benchmark-tables BENCHMARK_ROOT=build/after BENCHMARK_ARGS='--suites local micro dhrystone firmware'
+make benchmark-report BENCHMARK_ROOT=build/after BENCHMARK_BASELINE=build/before/results.json
+```
+
+Open `build/after/report.md`. Each measurement replaces `results.json` in its
+own root. Keep sources, RTL, host and `--jobs` fixed across compiler revisions.
+The report groups paired ratios by width, optimization, suite and metric. It
+lists regressions, missing pairs and the effect of excluding the largest
+absolute log-ratio or Embench `nsichneu`. Zero stack depths appear individually
+but do not enter geometric means. Use `--jobs 1` for less noisy wall times.
+Compilation includes application linking but excludes runtime builds, shared
+Embench startup compilation and simulation. The stock `-O2` Icepi Zero demo
+also includes Make and binary conversion overhead; its interactive board
+peripherals have no equivalent in the SRAM/cache fixtures.
+
+For just the arithmetic, branch/call, memory and interrupt tests, use
+`BENCHMARK_ARGS='--suites micro --opts O2 O3 Os'`. These and the local suite
+measure whole-image RTL cycles through the terminal result write. Each image
+runs twice in the ISS, comparing state, written memory, output and instruction
+and cycle counts. Microbenchmarks also check every retired byte PC against
+the unprofiled trace. The IRQ test requires 64 interrupts.
+
+The ISS option `--profile-json FILE` records per-PC counts and the largest
+observed downward ABI stack-pointer displacement after startup. Set
+`--stack-top ADDRESS` for nonstandard linker scripts (default `0xfff0` on
+RC16 and `0x10000` on RC32). This excludes IRQ execution and scratch below
+SP, assumes normal ABI use, and reports `null` if initialization was not seen.
+
 ### Benchmark comparison builds
 
 Run `make -j16 dhrystone`, `make -j16 embench` or `make -j16 coremark` for

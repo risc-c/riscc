@@ -236,6 +236,8 @@ help:
 	  '  compiler-features-rtl       feature tests on Nano RTL' \
 	  '  compiler-benchmarks         C benchmarks in ISS (RISCC_XLEN=16/32)' \
 	  '  compiler-benchmarks-rtl     C benchmark cycles on Full/Fast/Cached' \
+	  '  benchmark-tables            measure images and generate Markdown (BENCHMARK_ARGS=...)' \
+	  '  benchmark-report            regenerate from BENCHMARK_ROOT; optional BENCHMARK_BASELINE' \
 	  '  coremark                   RC32 CoreMark CRC checks and RTL cycle measurements' \
 	  '  coremark-full32            CoreMark on the base RC32 Full /32 core' \
 	  '  test-benchmark-fixture     Full /32 SRAM, UART and clock coherence checks' \

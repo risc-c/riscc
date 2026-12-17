@@ -104,11 +104,11 @@ separate development track, not a prerequisite for release.
 
 ## Benchmarking
 
-- [ ] Automate cross-ISA and compiler-revision comparisons against the
+- [x] [Automate cross-ISA and compiler-revision comparisons](doc/PROGRAMMING.md#automatic-benchmark-tables) against the
   [recorded results](doc/HARDWARE.md#benchmark-performance-per-mhz). Include `-O3`, RC16
   controls and real firmware. Separate SRAM and cached RTL cycles from size,
   peak stack and compile time. Report regressions and outlier sensitivity.
-- [ ] Add instruction, branch/call, memory and interrupt microbenchmarks.
+- [x] Add instruction, branch/call, memory and interrupt microbenchmarks.
   Verify per-PC profiles against uninstrumented runs.
 - [ ] Once RISC-C has a LiteX port, rerun Dhrystone, CoreMark and Embench
   for RISC-C, VexRiscv, PicoRV32 and SERV on the same FPGA and LiteX SoC.

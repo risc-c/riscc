@@ -254,6 +254,8 @@ struct Opts
     bool fast_soft = false;
     int width = 16;
     uint64_t max_insns = 2000000;
+    std::string profile_json;
+    uint32_t stack_top = 0;
     double mhz = 0.0;
     bool trace = false;
     bool state = false;
@@ -350,8 +352,68 @@ bool host_stdin_ready()
 #endif
 }
 
+struct Profile
+{
+    const uint32_t stack_top;
+    std::map<uint32_t, uint64_t> pc_counts;
+    uint64_t interrupts = 0;
+    uint64_t irq_depth = 0;
+    uint32_t peak_stack_bytes = 0;
+    bool stack_initialized = false;
+
+    explicit Profile(uint32_t top) : stack_top(top) {}
+
+    void enter_irq()
+    {
+        ++interrupts;
+        ++irq_depth;
+    }
+
+    void leave_irq()
+    {
+        if (irq_depth)
+            --irq_depth;
+    }
+
+    void retire(uint32_t byte_pc, uint32_t sp)
+    {
+        ++pc_counts[byte_pc];
+        if (irq_depth)
+            return;
+        // Require ABI startup to establish SP; reset and arbitrary register
+        // values before that are not stack allocations.
+        if (sp == stack_top)
+            stack_initialized = true;
+        else if (stack_initialized && sp < stack_top)
+            peak_stack_bytes = std::max(peak_stack_bytes, stack_top - sp);
+    }
+
+    void write(const std::string &path, uint64_t insns, uint64_t cycles) const
+    {
+        std::ofstream out(path);
+        if (!out)
+            throw std::runtime_error("cannot open profile: " + path);
+        out << "{\n  \"insns\": " << insns
+            << ",\n  \"cycles\": " << cycles
+            << ",\n  \"interrupts\": " << interrupts
+            << ",\n  \"peak_stack_bytes\": " << (stack_initialized ? std::to_string(peak_stack_bytes) : "null")
+            << ",\n  \"pc_counts\": {";
+        const char *separator = "\n";
+        for (const auto &[pc, count] : pc_counts)
+        {
+            out << separator << "    \"" << pc << "\": " << count;
+            separator = ",\n";
+        }
+        out << "\n  }\n}\n";
+        out.close();
+        if (!out)
+            throw std::runtime_error("cannot write profile: " + path);
+    }
+};
+
 struct Sim
 {
+    Profile *profile = nullptr;
     Opts opts;
     CycleTable cycle;
     std::array<uint16_t, 32768> mem{};
@@ -602,6 +664,8 @@ struct Sim
         uint16_t ir = mem[pc & 0x7fff];
         if (opts.has_sys() && ie && (irq_line || peripheral_irq()))
         {
+            if (profile)
+                profile->enter_irq();
             s[0] = static_cast<uint16_t>(pc << 1);
             ie = false;
             pc = 2;
@@ -911,6 +975,8 @@ struct Sim
                     pc_next = target;
                     pc = pc_next;
                     advance_cycles(cycle.reg_jump);
+                    if (profile)
+                        profile->retire(pc_before << 1, r[6]);
                     emit_trace(pc_before, ir);
                     return;
                 }
@@ -923,6 +989,8 @@ struct Sim
                     }
                     else if (rd == 5 && opts.has_sys())
                     {// RETI Sa
+                        if (profile)
+                            profile->leave_irq();
                         ie = true;
                         pc_next = static_cast<uint16_t>((s[ra] >> 1) & 0x7fff);
                         instr_cycles = cycle.ret;
@@ -981,6 +1049,8 @@ struct Sim
         }
         advance_cycles(instr_cycles);
         pc = pc_next;
+        if (profile)
+            profile->retire(pc_before << 1, r[opts.nano ? 6 : 7]);
         emit_trace(pc_before, ir);
     }
 };
@@ -991,6 +1061,7 @@ struct Sim
 // four GiB of host memory.
 struct RC32Sim
 {
+    Profile *profile = nullptr;
     Opts opts;
     std::map<uint32_t, uint16_t> mem;
     std::map<uint32_t, bool> mem_written;
@@ -1255,6 +1326,8 @@ struct RC32Sim
         const uint16_t ir = load_half(pc);
         if (opts.rc32_sys && ie && (irq_line || peripherals.peripheral_irq()))
         {
+            if (profile)
+                profile->enter_irq();
             s[0] = pc;
             ie = false;
             pc = 4;
@@ -1473,6 +1546,8 @@ struct RC32Sim
                         pc_next = s[ra];
                     else if (rd == 5 && opts.rc32_sys)
                     {
+                        if (profile)
+                            profile->leave_irq();
                         ie = true;
                         pc_next = s[ra];
                     }
@@ -1509,6 +1584,8 @@ struct RC32Sim
             }
         }
         pc = pc_next;
+        if (profile)
+            profile->retire(pc_before, r[7]);
         emit_trace(pc_before, ir);
     }
 };
@@ -1765,6 +1842,8 @@ void print_usage(const char *prog)
         << "  --nano\n"
         << "  --fast [--fast-soft]      approximate Fast timing; DSP by default (full ISA)\n"
         << "  --width W --max-insns N --mhz N --trace --state --require-result\n"
+        << "  --profile-json FILE       write retirement and stack statistics\n"
+        << "  --stack-top N             initial SP for profiling (RC16 0xfff0, RC32 0x10000)\n"
         << "    --dump WADDR LEN --dump-written\n"
         << "    --mhz also selects the 1 kHz timer clock; without it, ISS uses 50 MHz virtual time\n"
         << "  --uart                    UART console: RX from stdin, TX to stdout\n"
@@ -1865,6 +1944,19 @@ Opts parse_args(int argc, char **argv)
             opts.width = static_cast<int>(parse_u64(need_arg(argc, argv, i, opt)));
             (void)cycle_table_for_rc16_width(opts.width);
         }
+        else if (opt == "--profile-json")
+        {
+            opts.profile_json = need_arg(argc, argv, i, opt);
+            if (opts.profile_json.empty())
+                throw std::runtime_error("--profile-json needs a file name");
+        }
+        else if (opt == "--stack-top")
+        {
+            const uint64_t top = parse_u64(need_arg(argc, argv, i, opt));
+            if (!top || top > UINT32_MAX)
+                throw std::runtime_error("--stack-top must be a nonzero 32-bit address");
+            opts.stack_top = static_cast<uint32_t>(top);
+        }
         else if (opt == "--max-insns")
         {
             opts.max_insns = parse_u64(need_arg(argc, argv, i, opt));
@@ -1961,6 +2053,10 @@ Opts parse_args(int argc, char **argv)
         throw std::runtime_error("--iflush requires a sys/full profile");
     if (opts.fast && (opts.nano || opts.min))
         throw std::runtime_error("pipelined timing cannot be combined with --nano or --min");
+    if (!opts.stack_top)
+        opts.stack_top = opts.rc32 ? 0x10000 : 0xfff0;
+    if (!opts.rc32 && opts.stack_top > UINT16_MAX)
+        throw std::runtime_error("--stack-top exceeds RC16 address range");
     return opts;
 }
 
@@ -1972,6 +2068,9 @@ int main(int argc, char **argv)
     {
         Opts opts = parse_args(argc, argv);
         std::vector<uint8_t> image = read_file(opts.image);
+        std::unique_ptr<Profile> profile;
+        if (!opts.profile_json.empty())
+            profile = std::make_unique<Profile>(opts.stack_top);
 
         if (opts.rc32)
         {
@@ -1979,9 +2078,12 @@ int main(int argc, char **argv)
                 throw std::runtime_error("RC32 framebuffer requires --board-rc32");
 
             RC32Sim sim(image, opts);
+            sim.profile = profile.get();
             bool window_closed = false;
             const std::string outcome = opts.board_rc32 ?
                 run_sim(sim, opts, window_closed) : run_rc32_sim(sim, opts.max_insns);
+            if (profile)
+                profile->write(opts.profile_json, sim.insns, sim.cycles);
             const uint16_t result = sim.result;
             const bool normal_halt = !opts.require_result &&
                 outcome == "HALT" && result == 0;
@@ -2026,8 +2128,11 @@ int main(int argc, char **argv)
         }
 
         Sim sim(image, opts);
+        sim.profile = profile.get();
         bool window_closed = false;
         const std::string outcome = run_sim(sim, opts, window_closed);
+        if (profile)
+            profile->write(opts.profile_json, sim.insns, sim.cycles);
 
         uint16_t result = sim.mem[RESULT_W];
         bool result_pass = result == 0x600d;

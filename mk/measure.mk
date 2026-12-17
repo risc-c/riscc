@@ -504,7 +504,22 @@ fmax-all: fmax-lattice $(AGILEX_RESULTS)
 
 .PHONY: tables tables-lattice test-measure-tools
 
-test-measure-tools:
+BENCHMARK_ROOT ?= build/benchmark-tables
+BENCHMARK_ARGS ?=
+BENCHMARK_BASELINE ?=
+BENCHMARK_REPORT_ARGS = --root "$(BENCHMARK_ROOT)" $(if $(BENCHMARK_BASELINE),--baseline "$(BENCHMARK_BASELINE)")
+
+.PHONY: benchmark-tables benchmark-report test-benchmark-tables
+benchmark-tables:
+	$(PYTHON) -B tools/benchmark_tables.py $(BENCHMARK_REPORT_ARGS) --llvm-build "$(LLVM_BUILD)" $(BENCHMARK_ARGS)
+
+benchmark-report:
+	$(PYTHON) -B tools/benchmark_tables.py $(BENCHMARK_REPORT_ARGS) --report-only
+
+test-benchmark-tables:
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_benchmark_*.py'
+
+test-measure-tools: test-benchmark-tables
 	$(PYTHON) tools/test_lattice_tune.py
 	$(PYTHON) tools/test_agilex_core_characterize.py
 

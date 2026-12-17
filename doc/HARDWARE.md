@@ -758,6 +758,24 @@ rounding. At `-Oz`, Cortex-M4 produces smaller images than RC32 in all three sui
 
 #### Reproduce the published benchmarks
 
+To generate the comparison tables automatically, run:
+
+```sh
+make -j16 llvm-riscc coremark-fetch embench-fetch
+make benchmark-tables
+make benchmark-report  # regenerate Markdown from saved results only
+```
+
+`build/benchmark-tables/report.md` compares measured RC32 results with the
+recorded tables above. Other ISAs are published references, not new runs.
+`results.json` keeps per-image data, including RC16 controls. The default
+includes 4,000-iteration CoreMark runs on both memory systems; for a shorter
+check use `BENCHMARK_ARGS='--iterations 100'` (no qualified CoreMark score).
+See [automatic benchmark tables](PROGRAMMING.md#automatic-benchmark-tables)
+for compiler comparisons, workload selection and stack profiling.
+
+To run the individual measurements instead:
+
 From the repository root, run these commands in order after [host setup](../README.md#getting-started).
 They build the project's toolchain, fetch the pinned sources and run the RC32
 measurements. Plain `make coremark` and `make embench` use different defaults.
