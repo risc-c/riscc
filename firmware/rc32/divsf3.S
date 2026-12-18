@@ -147,8 +147,8 @@ __divsf3:
         LDI     r3, 1
 .Ldiv_normalize_left:
         ADD     r1, r1, r1
-        ADDI    r3, -1
         LDPC    r0, .Ldiv_hidden
+        ADDI    r3, -1
         AND     r0, r1, r0
         BEQZ    .Ldiv_normalize_left
         JMP8    .Ldiv_left_ready
@@ -158,8 +158,8 @@ __divsf3:
         LDI     r4, 1
 .Ldiv_normalize_right:
         ADD     r2, r2, r2
-        ADDI    r4, -1
         LDPC    r0, .Ldiv_hidden
+        ADDI    r4, -1
         AND     r0, r2, r0
         BEQZ    .Ldiv_normalize_right
         JMP8    .Ldiv_right_ready

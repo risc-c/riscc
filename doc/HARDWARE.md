@@ -223,6 +223,12 @@ same entry compete for it. A single conflict weakens a strong prediction
 rather than evicting the target, so an occasional call need not disrupt a
 frequently taken loop branch.
 
+With chained folding and `-mtune=branch-fold`, RC32 Cached on direct SRAM
+(32-entry BTB, block RF, MULHU + ADDS + VSH) reaches **1.4371 DMIPS/MHz**
+(`-O2`), **3.9749 CoreMark/MHz** (tuned `-O3`, 4,000 iterations) and
+**1.1105 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
+These scores include compiler tuning, not just the hardware change.
+
 Only Cached implements `IFLUSH`. It invalidates the instruction cache and BTB
 in 64 clocks on RC16 or 32 on RC32, plus any wait for outstanding instruction
 requests. Reset performs the same invalidation. Stores do not invalidate

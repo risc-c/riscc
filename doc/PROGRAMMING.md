@@ -193,6 +193,17 @@ The compiler schedules mainline code for the [Cached pipeline](HARDWARE.md#cache
 In handwritten assembly for that core, put an independent instruction between
 a load and its first use to avoid a stall.
 
+For RC16 and RC32 with hardware branch folding, add `-mtune=branch-fold`
+when compiling. It prioritizes loads into `r0` that feed conditional branches
+so independent work can separate them. The scheduler models a warm, eligible
+link-free jump as zero issue slots, and a conditional branch likewise when
+its taken probability exceeds 75%. The two-cycle recovery cost is unchanged.
+Speed builds discount simple folded backedges when unrolling and can rotate
+short loops to put a likely continuation on the taken edge without inserting
+a jump. The size model still counts the branch. This tuning does not require
+chaining or change the ISA or ABI. Omit the option or use `-mtune=generic`
+for the default.
+
 For **Fast with DSP multiplication** only, `-mllvm -riscc-fast-dsp-shifts`
 lets LLVM replace long constant left shifts with a power of two and a low
 product. Fast shifts one bit per cycle and its DSP multiply takes two cycles.
@@ -924,7 +935,10 @@ that baseline with two optional size experiments, separately and together:
 
 The driver keeps the smallest flat binary, preferring the original on ties.
 It skips overflowing trials, not explicit range errors in the original link.
-It does not measure cycles. Pass normal Clang arguments after `--`:
+It does not measure cycles. For speed-sensitive code, start with ordinary
+linker relaxation and time the selected image on the intended core before
+adopting it. Branch folding does not eliminate the `JALZ` link write or the
+indirect return from an outlined helper. Pass normal Clang arguments after `--`:
 
 ```sh
 python3 tools/riscc_jalz.py -o build/compact.elf -- \

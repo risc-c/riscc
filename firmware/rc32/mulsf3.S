@@ -157,8 +157,8 @@ __mulsf3:
         LDI     r3, 1
 .Lmul_normalize_left:
         ADD     r1, r1, r1
-        ADDI    r3, -1
         LDPC    r0, .Lmul_hidden
+        ADDI    r3, -1
         AND     r0, r1, r0
         BEQZ    .Lmul_normalize_left
         JMP8    .Lmul_left_ready
@@ -168,8 +168,8 @@ __mulsf3:
         LDI     r4, 1
 .Lmul_normalize_right:
         ADD     r2, r2, r2
-        ADDI    r4, -1
         LDPC    r0, .Lmul_hidden
+        ADDI    r4, -1
         AND     r0, r2, r0
         BEQZ    .Lmul_normalize_right
         JMP8    .Lmul_right_ready

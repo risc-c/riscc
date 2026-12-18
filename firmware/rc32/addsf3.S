@@ -156,8 +156,8 @@ __addsf3:
         XOR     r0, r1, r2
         MTS     s2, r0
         LDPC    r5, .Ladd_sign_mask
-        AND     r5, r1, r5
         LDPC    r0, .Ladd_fraction_mask
+        AND     r5, r1, r5
         AND     r1, r1, r0
         AND     r2, r2, r0
         MOV     r0, r4
