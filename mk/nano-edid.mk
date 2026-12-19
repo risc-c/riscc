@@ -6,6 +6,7 @@ EDID_SRC := firmware/vectors.S firmware/nano/crt0.S $(ICEPI_DIR)/sw/nano_uart.S 
 EDID_SIM := $(EDID_DIR)/sim/Vnano_edid_tb
 
 .PHONY: icepi-zero-nano-edid-bit icepi-zero-nano-edid-rtlsim test-nano-edid
+test-applications: test-nano-edid
 icepi-zero-nano-edid-bit: $(EDID_DIR)/nano_edid.bit
 icepi-zero-nano-edid-rtlsim test-nano-edid: $(EDID_SIM)
 	$<
@@ -32,7 +33,7 @@ $(EDID_DIR)/nano_edid.vh: $(EDID_DIR)/nano_edid.bin tools/bin_to_memh.py
 
 $(EDID_SIM): $(EDID_DIR)/nano_edid.vh $(EDID_RTL) $(ECP5_CELLS) $(ICEPI_DIR)/sim/nano_edid_tb.sv mk/nano-edid.mk
 	+$(VERILATOR) --binary --timing $(VERILATOR_MAKEFLAGS_ARG) --top-module nano_edid_tb \
-	  -DNO_INCLUDES -I$(dir $(ECP5_CELLS)) -I$(EDID_DIR) --Mdir $(@D) $(filter %.v %.sv,$^)
+	  -DNO_INCLUDES -DEDID_MIN_STACK=$(EDID_MIN_STACK) -I$(dir $(ECP5_CELLS)) -I$(EDID_DIR) --Mdir $(@D) $(filter %.v %.sv,$^)
 
 $(EDID_DIR)/nano_edid.json: $(EDID_DIR)/nano_edid.vh $(EDID_RTL) mk/nano-edid.mk
 	$(YOSYS) -ql $@.log -p "read_verilog -I$(EDID_DIR) $(EDID_RTL); \

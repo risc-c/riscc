@@ -1248,6 +1248,8 @@ Of the 1,920 bytes available to firmware, the image occupies 1,282 bytes
 and the EDID buffer 128 bytes, leaving 510 bytes for stack and growth.
 The linker requires at least 128 bytes of stack space by default. Override
 this in bytes with `make EDID_MIN_STACK=256 icepi-zero-nano-edid-bit`.
+`test-nano-edid` runs under `test-all` and checks the stack pointer against
+that reservation. The simulated normal and fault paths peak at 48 bytes.
 
 
 ### Terasic Atum A3 Nano

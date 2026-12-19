@@ -10,6 +10,26 @@ module nano_edid_tb;
     always #1 clk = ~clk;
     byte unsigned edid[128];
     int received;
+    localparam int STACK_TOP = 960 * 2;
+    int peak_stack;
+    bit sp_initialized;
+
+    // Sample completed r6 writes, including frames that never touch RAM.
+    always @(posedge clk) begin
+        if (dut.cpu.write_bit && !dut.cpu.store_data && dut.cpu.last && dut.cpu.rd == 6) begin
+            int sp;
+            sp = int'(dut.cpu.stage_d);
+            // Startup builds SP with LUI followed by ORI.
+            if (!sp_initialized)
+                sp_initialized <= sp == STACK_TOP;
+            else begin
+                if (sp[0] || sp > STACK_TOP || sp < STACK_TOP - `EDID_MIN_STACK)
+                    $fatal(1, "SP %h outside aligned %0d-byte stack", sp, `EDID_MIN_STACK);
+                if (STACK_TOP - sp > peak_stack)
+                    peak_stack <= STACK_TOP - sp;
+            end
+        end
+    end
 
     initial #300000000 $fatal(1, "timeout: LED=%b UART bytes=%0d", led, received);
     always @(posedge clk) begin
@@ -224,6 +244,8 @@ module nano_edid_tb;
         hpd = 1;
         start_condition();
         command('ha0, 1);
+        if (peak_stack == 0) $fatal(1, "no stack use observed");
+        $display("Peak stack: %0d of %0d reserved bytes", peak_stack, `EDID_MIN_STACK);
         $display("Minimum SCL low/high: %0d/%0d ns", min_low * 10, min_high * 10);
         $display("PASS Nano EDID: NACK, timeout, stretch, SDA recovery, header, checksum, timing descriptors, retry, repeat, hotplug, %0d UART bytes", received);
         $finish;
