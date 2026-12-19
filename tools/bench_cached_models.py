@@ -49,7 +49,8 @@ BTB = 32
 FLAGS = ['--rc32-full', '--mulhu', '--adds', '--vsh', '--require-result',
          '--max-insns', '200000000']
 COUNTERS = ('btb', 'cycles', 'ticks', 'folds', 'wrong', 'replays', 'redirects',
-            'load_stalls', 'mul_stalls', 'returns', 'return_misses', 'indirect_misses')
+            'load_stalls', 'mul_stalls', 'returns', 'return_misses', 'indirect_misses',
+            'cc_saved', 'cc_lost', 'cc_writer_saved', 'cc_writer_lost')
 # doc/HARDWARE.md: benchmark comparison (as in split.py) and chained folding.
 PUBLISHED = {'pre-fold': (1.4192, 3.6708, 1.0726), 'chained': (1.4371, 3.9749, 1.1105)}
 

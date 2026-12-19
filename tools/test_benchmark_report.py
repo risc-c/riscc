@@ -27,10 +27,13 @@ class ReportTests(unittest.TestCase):
         others = [row(width=16), row(opt='Os'), row(suite='local')]
         old = snapshot(row('nsichneu'), row(), row('removed'), *others, compiler='old')
         new = snapshot(*others, row(size=50), row('added'), row('nsichneu', 400))
+        new['tune'] = 'branch-fold'
         new['rows'][-1]['base'].update(sram=None, peak_stack_bytes=8)
         text = report.render(new, old)
         self.assertIn('Compiler: new', text)
         self.assertIn('Baseline compiler: old', text)
+        self.assertIn('Speed application tuning: branch-fold', text)
+        self.assertIn('Baseline speed application tuning: generic', text)
         self.assertIn('32 | O3 | embench | size | 2 | +41.42% | nsichneu | -50.00% | -50.00%', text)
         self.assertIn('32 | O3 | embench | sram | 1 | +0.00%', text)
         regressions, missing = text.split('## Regressions')[1].split('## Missing measurements')

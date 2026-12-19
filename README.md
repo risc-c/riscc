@@ -33,9 +33,10 @@ the board without any proprietary tools.
 RISC-C Nano fits a complete 16-bit CPU, including its register file, into
 just **57 LUT4s and one EBR** on ECP5.
 
-At the other end of the range, the four-stage RC32 Cached core uses
-**839.3 ALMs** and reaches **206.27 MHz** on Agilex 3. With direct SRAM it
-delivers **3.6708 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
+The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **905.9 ALMs**
+and reaches **201.53 MHz** on Agilex 3 (medians over nine seeds). With
+adaptive branch folding and direct SRAM it delivers **4.1897 CoreMark/MHz**,
+ahead of both Arm Cortex-M4 (3.54) and
 [VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
 
 | Core | FPGA | [Logic area](doc/HARDWARE.md#fpga-size-and-clock-comparison) | Fmax (MHz) |
@@ -45,29 +46,32 @@ delivers **3.6708 CoreMark/MHz**, ahead of both Arm Cortex-M4 (3.54) and
 | [SERV minimal](https://serv.readthedocs.io/en/stable/datasheet.html#area) (excluding register file) | iCE40 | 198 LUT4s | — |
 | SERV minimal (excluding register file) | Artix-7 | 125 LUT6 sites | — |
 | RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
-| RISC-C RC32 Cached + MULHU | Agilex 3 | 760.5 ALMs | 209.82 |
-| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 839.3 ALMs | 206.27 |
+| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,288 LUT4 sites | 67.35 |
+| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 905.9 ALMs | 201.53 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
 
+The full Cached configuration met 67 MHz on all nine ECP5 routes and
+200 MHz on seven of nine Agilex 3 routes. The complete Atum A3 Nano and
+DE23-Lite demos both pass timing at 200 MHz; Icepi Zero passes at 66.67 MHz.
+
 ### Benchmark performance and binary size
 
-RISC-C combines compact code with high performance per clock. RC32 Cached
-outperforms the Cortex-M4 reference on all three benchmark suites while
-producing smaller binaries than both Arm Thumb-2 and compressed RISC-V
-at `-Os`.
+RC32 Cached outperforms the Cortex-M4 reference per MHz on all three suites.
+Across the suites, its `-Os` images are 4.3% smaller than Thumb-2 by geometric mean.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4192** | **3.6708** | **1.0726** | **76.0%** | **95.1%** |
+| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1897** | **1.1556** | **76.3%** | **95.7%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-Speed builds use `-O2` for Dhrystone, tuned `-O3` for CoreMark and `-O3` for
-Embench. Sizes compare matched Clang 23.1.7 builds. Throughput figures come
+RC32 uses a 32-entry BTB, MULHU + ADDS + VSH and `-mtune=branch-fold` for
+speed builds: Dhrystone `-O2`, CoreMark tuned `-O3` (5,000 iterations) and
+Embench `-O3`. Sizes compare Clang 23.1.7 images. Throughput figures come
 from different memory systems and include published Arm and VexRiscv full
 max perf scores, not a common SoC test.
 

@@ -17,7 +17,8 @@ def line(model='base', ticks=100, **changes):
     arch = {'base': 'cached', 'biaspc': 'successor', 'prefold': 'prefold'}.get(model, 'split')
     data = dict(model=model, arch=arch, btb=32, cycles=300, ticks=ticks, folds=10, wrong=2,
                 replays=1, redirects=4, load_stalls=8, mul_stalls=3, returns=2,
-                return_misses=1, indirect_misses=2)
+                return_misses=1, indirect_misses=2, cc_saved=0, cc_lost=0,
+                cc_writer_saved=0, cc_writer_lost=0)
     return 'CACHED_MODEL ' + json.dumps({**data, **changes}) + '\n'
 
 

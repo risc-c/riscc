@@ -111,6 +111,6 @@ if {$::TimeQuestInfo(nameofexecutable) eq "quartus_fit"} {
     # The fixed HVIO input registers have a long clock-to-core handoff.
     # Keep 1.1 ns of fitting margin for that path at all timing corners.
     set_clock_uncertainty -setup 1.100 -from [get_clocks sdram_capture] -to [get_clocks sdram_capture]
-    # Leave routing margin for the 200 MHz CPU.
-    set_clock_uncertainty -setup 0.250 -from [get_clocks sys_clk] -to [get_clocks sys_clk]
+    # Reserve additional routing margin for the BTB-to-SRAM address path.
+    set_clock_uncertainty -setup 0.650 -from [get_clocks sys_clk] -to [get_clocks sys_clk]
 }

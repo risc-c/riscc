@@ -1,5 +1,6 @@
 build/
 __pycache__/
+/doc/CACHED_MODELS.md
 external/coremark/*
 !external/coremark/UPSTREAM.json
 external/embench/*

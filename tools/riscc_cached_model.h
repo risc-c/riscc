@@ -17,7 +17,7 @@ struct Instruction
     uint32_t pc, next, r0;
     unsigned rd, reads = 0, extra = 0;
     bool branch, conditional, jall, indirect, jump, skip, load, eligible, writes_flags;
-    bool call, ret;
+    bool call, ret, mul_low_r0;
     uint32_t target;
 
     Instruction(uint32_t pc, uint16_t ir, uint32_t next, uint32_t r0, unsigned shift)
@@ -36,6 +36,7 @@ struct Instruction
         load = (op == 1 && !(ir & 1)) || (op == 2 && a == 1) || (reg && (f == 8 || f == 10));
         eligible = !(branch || jall || indirect || control || (load && !rd));
         const bool store = (op == 1 && (ir & 1)) || (reg && f == 11);
+        mul_low_r0 = reg && f == 20 && !rd;
         writes_flags = (op == 2 && a == 3) || (reg && f == 20 && !a) ||
             (!rd && !store && !load && !jall && !branch && (!sys || b == 2));
         if (conditional) {
@@ -59,10 +60,11 @@ struct Instruction
             throw std::runtime_error("Cached timing does not model IFLUSH");
     }
 
-    bool condition(unsigned kind) const
+    static bool condition(unsigned kind, uint32_t value)
     {
-        return ((kind & 2) ? (r0 >> 31) : (r0 == 0)) != (kind & 1);
+        return ((kind & 2) ? (value >> 31) : (value == 0)) != (kind & 1);
     }
+    bool condition(unsigned kind) const { return condition(kind, r0); }
 };
 
 inline unsigned number(const std::string &text, unsigned limit)
@@ -85,8 +87,11 @@ class Direction
 public:
     bool guard = false, early = false, direct = false, ideal = false;
     enum class Initial { Taken, Weak, Strong, Backward } initial = Initial::Taken;
+    enum class CC { Off, Learn, Static, Local } cc = CC::Off;
     unsigned xor_shift = 0, ras_depth = 0, return_bits = 0;
-    bool linear = false, bypass_ret = false;
+    bool linear = false, bypass_ret = false, keep_cc = false;
+    bool stop = false, packed = false;
+    bool repair = false, protect_jumps = false, swap_index = false;
 
     explicit Direction(const std::string &spec)
     {
@@ -100,8 +105,17 @@ public:
             else if (option == "direct" && !direct) direct = true;
             else if (option == "early" && !early && !ideal) early = true;
             else if (option == "ideal" && !ideal && !early) ideal = true;
-            else if (option == "linear" && !linear && !xor_shift) linear = true;
-            else if (option.rfind("xor:", 0) == 0 && !xor_shift && !linear)
+            else if (option == "cc" && cc == CC::Off) cc = CC::Learn;
+            else if (option == "cc-static" && cc == CC::Off) cc = CC::Static;
+            else if (option == "cc-local" && cc == CC::Off) cc = CC::Local;
+            else if (option == "keep" && !keep_cc) keep_cc = true;
+            else if (option == "stop" && !stop) stop = true;
+            else if (option == "packed" && !packed) packed = true;
+            else if (option == "repair" && !repair) repair = true;
+            else if (option == "protect-jumps" && !protect_jumps) protect_jumps = true;
+            else if (option == "swap-index" && !swap_index && !linear && !xor_shift) swap_index = true;
+            else if (option == "linear" && !linear && !xor_shift && !swap_index) linear = true;
+            else if (option.rfind("xor:", 0) == 0 && !xor_shift && !linear && !swap_index)
                 xor_shift = number(option.substr(4), 21);
             else if (option == "noret" && !bypass_ret && !ras_depth) bypass_ret = true;
             else if (option.rfind("retbits:", 0) == 0 && !bypass_ret && !ras_depth) {
@@ -116,7 +130,18 @@ public:
             else throw std::runtime_error("invalid Cached option: " + option);
             pos = end;
         }
-        if (name != "biaspc" && (linear || xor_shift || bypass_ret || ras_depth || initial != Initial::Taken))
+        if ((stop || protect_jumps) && name != "biaspc")
+            throw std::runtime_error("+stop and +protect-jumps require successor");
+        if (packed && cc != CC::Learn)
+            throw std::runtime_error("+packed requires +cc");
+        if (repair && (name != "biaspc" || !direct))
+            throw std::runtime_error("+repair requires successor+direct");
+        if (keep_cc && cc != CC::Learn && cc != CC::Local)
+            throw std::runtime_error("+keep requires +cc or +cc-local");
+        if (cc != CC::Off && (name != "biaspc" || !direct))
+            throw std::runtime_error("early CC selection requires successor+direct");
+        if (name != "biaspc" && (linear || xor_shift || swap_index || bypass_ret || ras_depth ||
+                                 initial != Initial::Taken))
             throw std::runtime_error("index, return and initial strength options require successor");
         if (spec == "prefold") {
             type = PreFold;
@@ -202,7 +227,7 @@ class Model
     struct Row {
         uint32_t pc = 0, target = 0;
         unsigned kind = Empty;
-        bool strong = false;
+        bool strong = false, trust_cc = false;
         uint8_t count = 0;
     };
     struct Prediction {
@@ -211,10 +236,13 @@ class Model
         uint8_t counter = 0;
         bool strong = false, collision = false;
         uint32_t return_pc = 0;
+        bool disagree = false, used_cc = false, trust_cc = false;
+        bool overwritten = false;
     } x, prev;
     struct Stats {
         uint64_t folds = 0, wrong = 0, replays = 0, redirects = 0, load_stalls = 0, mul_stalls = 0;
         uint64_t returns = 0, return_misses = 0, indirect_misses = 0;
+        uint64_t cc_saved = 0, cc_lost = 0, cc_writer_saved = 0, cc_writer_lost = 0;
     } stats, measured;
     std::string name;
     Direction dir;
@@ -224,6 +252,8 @@ class Model
     unsigned bits = 0, mask, written, last_row = 0;
     uint64_t cycle, start = 0, ticks = 0;
     uint32_t expected = 0, prev_pc = 0;
+    uint32_t last_r0 = 0, before_load = 0;
+    bool prev_writes_flags = false;
     unsigned load_mask = 0, chain_kind = 0;
     bool pair = false, extend = false, verify = false, skip_one = false;
     std::ofstream trace;
@@ -232,10 +262,14 @@ class Model
     unsigned hash(uint32_t pc) const
     {
         unsigned p = pc >> 1;
-        return (dir.linear ? p : p ^ (p >> bits)) & mask;
+        unsigned upper = p >> bits;
+        // Swap only the endpoints of the upper XOR input, not the tag.
+        if (dir.swap_index && ((upper ^ (upper >> (bits - 1))) & 1))
+            upper ^= 1u | (1u << (bits - 1));
+        return (dir.linear ? p : p ^ upper) & mask;
     }
 
-    Prediction lookup(uint32_t pc) const
+    Prediction lookup(uint32_t pc, uint32_t decode_r0 = 0) const
     {
         unsigned i = hash(pc);
         const auto &r = rows[i];
@@ -250,6 +284,13 @@ class Model
         uint8_t counter = dir.split() ? dir.read(index) : 0;
         if (dir.split() && kind < Jump && !dir.predict(counter, r.target < pc + 4))
             kind ^= 13; // fall-through kind, inverted low condition bit
+        // The stored low condition bit already includes the history direction.
+        // Invert it together with the direction for verification and recovery.
+        const bool disagree = dir.cc != Direction::CC::Off && (kind < Jump || kind >= 12) &&
+            (dir.cc != Direction::CC::Local || (r.target >> 10) == ((pc + 4) >> 10)) &&
+            !Instruction::condition(kind, decode_r0);
+        const bool used_cc = disagree && r.trust_cc;
+        if (used_cc) kind ^= 13;
         // Kind 6 identifies a return without waiting for instruction decode.
         // On underflow the BTB still predicts its last resolved destination.
         uint32_t target = r.target;
@@ -262,7 +303,7 @@ class Model
         }
         // Decode sees the stack before the current Execute edge pushes/pops.
         return {target, kind, index, counter, r.strong, collision,
-                depth ? returns[depth - 1] : pc + 2};
+                depth ? returns[depth - 1] : pc + 2, disagree, used_cc, r.trust_cc};
     }
 
     void event(uint64_t at, uint32_t pc, unsigned kind, bool redirect, bool check, bool miss, bool update)
@@ -278,7 +319,15 @@ class Model
     // its original PHT index even if another branch has changed history.
     void feedback(const Prediction &p, uint32_t pc, bool wrong, bool allocating = false)
     {
-        if (!allocating && (dir.bias() || dir.guard)) rows[hash(pc)].strong = !wrong;
+        if (!allocating && (dir.bias() || dir.guard)) {
+            auto &row = rows[hash(pc)];
+            row.strong = !wrong;
+            // A joint strength/chooser write uses the sampled bit, not a
+            // second lookup of the possibly newer row on the feedback edge.
+            if (dir.packed) row.trust_cc = p.trust_cc != (p.disagree && wrong);
+            else if (p.disagree && dir.cc != Direction::CC::Static)
+                row.trust_cc = p.used_cc != wrong;
+        }
         if (dir.split() && (p.kind < Jump || p.kind >= 12))
             dir.train(p.index, p.counter, (p.kind >= 12) == wrong, p.target < pc + 4);
     }
@@ -380,7 +429,7 @@ public:
         const bool indirect_wrong = ins.indirect && predicted != ins.next;
         const bool redirect = (!hit && (taken || ins.jall)) || indirect_wrong;
         const bool chain = chain_kind && ins.jall && ins.jump;
-        const bool shortcut = extend && (((ins.pc ^ prev_pc) >> 1) & mask) && ins.jump;
+        const bool shortcut = extend && (!dir.stop || !hit) && (((ins.pc ^ prev_pc) >> 1) & mask) && ins.jump;
         const bool fold = chain || (pair && (ins.conditional || ins.jump));
         const bool skip = pair && ins.skip;
         const bool allocation = !return_path && !x.collision && !(fold && prev.collision) &&
@@ -404,7 +453,20 @@ public:
         const uint32_t successor = nt && (dir.split() || dir.direct) ? ins.pc + 4 : x.target;
         expected = folded || (hit && !ins.indirect) ? successor : ins.next;
         skip_one = folded && !replay;
+        // Decode precedes this Execute edge. A prior load to r0 is also
+        // invisible until that edge, unless a stall let it write back first.
+        // MULHU commits its low half one edge before its high half.
+        const uint32_t decode_r0 = ins.mul_low_r0 ? ins.r0 :
+            load_mask == 1 && !stalls ? before_load : last_r0;
+        before_load = last_r0;
+        last_r0 = ins.r0;
         load_mask = ins.load ? 1u << ins.rd : 0;
+        if (x.used_cc) {
+            stats.cc_saved += !wrong;
+            stats.cc_lost += wrong;
+            stats.cc_writer_saved += ins.writes_flags && !wrong;
+            stats.cc_writer_lost += ins.writes_flags && wrong;
+        }
         stats.redirects += redirect;
         stats.returns += ins.ret;
         stats.return_misses += ins.ret && indirect_wrong;
@@ -414,7 +476,7 @@ public:
         // Decode samples the next row *before* this edge's training. A
         // redirect instead reads after the write, with collision suppression.
         Prediction next;
-        if (!redirect && !wrong) next = lookup(expected);
+        if (!redirect && !wrong) next = lookup(expected, decode_r0);
         if (ins.call && !returns.empty()) {
             // Overflow discards only the oldest prediction. The architectural
             // link and the target checked at return are never taken from here.
@@ -433,11 +495,14 @@ public:
         // the successful verification belongs to a different BTB row.
         if (verify) feedback(prev, prev_pc, false, allocation && !shortcut);
         if ((dir.bias() || dir.guard) && allocation && !shortcut)
-            rows[wi].strong = ins.conditional && !blocked &&
-                              dir.initial_strength(taken, ins.target < ins.pc + 2);
+            rows[wi].strong = !blocked && (ins.conditional ? dir.initial_strength(taken, ins.target < ins.pc + 2)
+                                                          : dir.protect_jumps && ins.jump);
+        if (dir.packed && allocation && blocked)
+            rows[wi].trust_cc = fold ? prev.trust_cc : x.trust_cc;
         if (update) {
             if (!shortcut) {
                 rows[wi].pc = key;
+                rows[wi].trust_cc = ins.conditional && !prev_writes_flags;
                 rows[wi].kind = chain ? chain_kind : ins.conditional ? ins.rd : fold ? Jump : Normal;
                 if (dir.return_bits && ins.ret) rows[wi].kind = Return;
                 if (dir.bias() && ins.conditional && !taken) rows[wi].kind ^= 13;
@@ -445,6 +510,10 @@ public:
             rows[wi].target = hit && !ins.indirect ? x.target :
                 dir.bias() && !dir.direct && ins.conditional && !taken ? ins.next : ins.target;
             last_row = written = wi;
+            // Decode sampled the old row. Carry the alias through stalls so
+            // delayed repair cannot patch the replacement's kind.
+            if (dir.repair && !redirect && !wrong && wi == hash(expected))
+                next.overwritten = true;
         }
         // A cold pair has the lookup sample from its predecessor. Unpaired
         // or replayed branches have no such sample and never train twice.
@@ -456,6 +525,7 @@ public:
         if (!skip) {
             prev = x;
             prev_pc = ins.pc;
+            prev_writes_flags = ins.writes_flags;
         }
         verify = checking && !wrong;
 
@@ -468,14 +538,19 @@ public:
             if (!early) event(cycle, 0, Empty, true, true, true, false);
             feedback(x, ins.pc, true);
             expected = nt ? (replay ? ins.pc + 2 : x.target) : ins.pc + (x.kind >= 8 ? 8 : 4);
-            if (dir.bias() && !x.strong) {
+            // Repair supersedes +keep for short rows. Invert the selected
+            // direction, which may already differ from the stored direction.
+            const bool repair = dir.repair && (x.kind < Jump || nt);
+            if (dir.bias() && !x.strong && (repair || !(dir.keep_cc && x.disagree))) {
                 written = hash(ins.pc);
-                rows[written].kind = Empty;
+                auto &row = rows[written];
+                if (repair) row.trust_cc = false;
+                row.kind = repair && !x.overwritten ? x.kind ^ 13 : Empty;
             }
             cycle += early ? 1 : 2;
         }
         if (redirect || wrong) {
-            next = lookup(expected);
+            next = lookup(expected, ins.r0);
             written = rows.size();
         }
         x = next;
@@ -497,6 +572,8 @@ public:
                   << ",\"replays\":" << s.replays << ",\"redirects\":" << s.redirects
                   << ",\"returns\":" << s.returns << ",\"return_misses\":" << s.return_misses
                   << ",\"indirect_misses\":" << s.indirect_misses
+                  << ",\"cc_saved\":" << s.cc_saved << ",\"cc_lost\":" << s.cc_lost
+                  << ",\"cc_writer_saved\":" << s.cc_writer_saved << ",\"cc_writer_lost\":" << s.cc_writer_lost
                   << ",\"load_stalls\":" << s.load_stalls << ",\"mul_stalls\":" << s.mul_stalls << "}\n";
     }
 };

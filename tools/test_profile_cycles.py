@@ -9,12 +9,12 @@ import subprocess
 import unittest
 
 import profile_cycles as profile
-from test_cached_models import generate
+from test_cached_models import RTL_POLICY, generate
 
 
 def check(tb, iss, image):
     raw = image.with_suffix('.raw')
-    model = subprocess.check_output([iss, image, '--arch', 'successor+direct', '--require-result'],
+    model = subprocess.check_output([iss, image, '--arch', 'successor' + RTL_POLICY, '--require-result'],
                                     text=True, timeout=30)
     record = json.loads(next(line.removeprefix('CACHED_MODEL ') for line in model.splitlines()
                              if line.startswith('CACHED_MODEL ')))

@@ -113,12 +113,13 @@ def _measure(rows, baseline=None):
     cycles = metric(dhry, 'sram')
     dmips = 1_000_000_000 / (1757 * cycles) if cycles else None
     perf = index.get(('O3', 'coremark', 'performance'), {})
-    validation = core('O3', 'validation', 4000)
+    iterations = perf.get('iterations')
+    validation = core('O3', 'validation', iterations)
     ticks = metric(perf, 'sram')
     cm = None
-    if (perf.get('iterations') == 4000 and
+    if (iterations in (4000, 5000) and
             min(ticks or 0, metric(validation, 'sram') or 0) >= 10 * 100_000_000):
-        cm = perf['iterations'] * 1_000_000 / ticks
+        cm = iterations * 1_000_000 / ticks
     sizes = {
         'Speed': [metric(dhry, 'size'), metric(perf, 'size'), embench('O3', 'size')],
         '`-Os`': [metric(index.get(('Os', 'dhrystone', 'dhrystone'), {}), 'size'),
@@ -181,7 +182,7 @@ def render(rows: list[dict], baseline=None) -> str:
               f'- Embench/MHz, cache (M4 = 1): {_fmt(cache)} vs {_fmt(recorded_cache)} recorded '
               f'({_delta(cache / recorded_cache if cache else None)})', '',
               'Speed: Dhrystone `-O2`, tuned CoreMark `-O3`, Embench `-O3`. '
-              'Measured CoreMark/MHz requires both 4,000-iteration seeds to run for at least '
+              'Measured CoreMark/MHz requires matching 4,000- or 5,000-iteration seeds running at least '
               '10 seconds at 100 MHz. Short runs are not qualified.', '', *binary, '',
               'Bytes; Embench is the geometric mean of 19 images. CoreMark `-Os` uses LTO '
               'and 100 iterations.', '', *size_notes, '']

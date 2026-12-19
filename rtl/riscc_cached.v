@@ -477,15 +477,17 @@ module riscc_cached_pipe #(
     localparam KIND_BITS = 4;
     // 0..3 test Z/N, 4 skips a jump, 5 predicts normally, 7 is empty.
     // 8..11 skip a long conditional sequence; 12..15 predict fall-through
-    // and test the inverted condition. The target always holds the next PC.
+    // and test the inverted condition. The target always holds the taken PC.
     localparam [KIND_BITS-1:0] F_JUMP = 4, F_NORMAL = 5, F_EMPTY = 7;
     wire [KIND_BITS-1:0] btb_kind;
     wire btb_taken;
     wire btb_clearing, btb_collision;
     wire [XLEN-2:0] btb_target;
     reg [KIND_BITS-1:0] x_kind_q;
-    reg [8:0] x_delta_q;
-    wire raw_nt;
+    reg [XLEN-2:0] x_alternate_q;
+    wire [XLEN-2:2] next_quad;
+    wire [XLEN-2:0] alternate_pc;
+    wire btb_skip;
     wire x_predict_q = x_kind_q == F_NORMAL;
     reg [XLEN-2:0] prev_pc_q;
     reg prev_pair_q, prev_collision_q, verify_q;
@@ -722,7 +724,7 @@ module riscc_cached_pipe #(
         if (!rst && x_slot_available) begin
             x_pc_q <= f_pc_q;
             x_kind_q <= btb_kind;
-            x_delta_q <= btb_target[8:0];
+            x_alternate_q <= alternate_pc;
             x_collision_q <= btb_collision;
             x_instr_q <= d_instr[13:0];
             x_dst_q <= d_dst;
@@ -1001,10 +1003,15 @@ module riscc_cached_pipe #(
         x_instr_q[7:0] == 8'h04;
     wire chained = x_kind_q[3:2] == 2'b10;
     wire x_nt_q = x_kind_q[3:2] == 2'b11;
-    // The correction is relative to the predecessor, not the skipped opcode.
-    wire [XLEN-2:0] recovery_offset = x_nt_q ?
-        {{(XLEN-10){x_delta_q[8]}}, x_delta_q} :
-        {{(XLEN-4){1'b0}}, chained, x_kind_q[3:2] == 0, 1'b0};
+    // The alternate PC doubles as the allocation key on a cold lookup.
+    // Select it in Decode, in parallel with the speculative fetch address.
+    wire save_target = btb_kind[3:2] == 2'b11;
+    wire save_short = btb_kind[3:2] == 2'b00;
+    wire save_quad = btb_kind[3:2] == 2'b10 || (save_short && f_pc_q[1]);
+    wire save_pc = !save_quad && !save_target;
+    assign alternate_pc = (btb_target & {XLEN-1{save_target}}) |
+        ({next_quad, f_pc_q[1] && !save_short, f_pc_q[0]} & {XLEN-1{save_quad}}) |
+        ({f_pc_q[XLEN-2:2], f_pc_q[1] ^ save_short, f_pc_q[0]} & {XLEN-1{save_pc}});
     always @(posedge clk) begin
         if (rst) begin
             verify_q <= 0;
@@ -1021,7 +1028,7 @@ module riscc_cached_pipe #(
             if (x_finish) begin
                 expected_q <= skip_candidate ? {x_ddd[1], !x_ddd[0]} : x_kind_q[1:0];
                 if (!skip_candidate) begin
-                    prev_pc_q <= x_pc_q + recovery_offset;
+                    prev_pc_q <= x_alternate_q;
                     prev_collision_q <= x_collision_q;
                 end
             end
@@ -1270,13 +1277,15 @@ module riscc_cached_pipe #(
         (!in_iflush || iflush_done) && i_ready;
     assign imem_stb = fetch_ready && (take_irq || fetch_space);
     assign imem_cyc = !rst && (i_pending_q || imem_stb);
-    // A fall-through row already holds the high bits of P+4. The low
-    // field holds the correction instead. Rebuild only those PC bits.
-    wire [XLEN-2:0] sequential_fetch_pc = f_pc_q + {{(XLEN-2){1'b0}}, f_advance_q};
-    wire [8:0] skip_low = {f_pc_q[8:1] + 1'b1, f_pc_q[0]};
-    wire [XLEN-2:0] hit_pc = {btb_target[XLEN-2:9], raw_nt ? skip_low : btb_target[8:0]};
-    // A full-tag taken hit skips the JALL payload.
-    // A miss fetches the payload and redirects directly on its response.
+    // P+2, P+4 and P+8 (bytes) share one unconditional incrementer.
+    assign next_quad = f_pc_q[XLEN-2:2] + 1'b1;
+    // A folded fall-through advances one word, preserving the halfword
+    // selector. All other hits use the full target, including shortcuts.
+    wire fold_skip = !in_iflush && f_advance_q && btb_skip;
+    wire advance_word = fold_skip || (f_advance_q && f_pc_q[0]);
+    wire [XLEN-2:0] sequential_fetch_pc = {
+        advance_word && f_pc_q[1] ? next_quad : f_pc_q[XLEN-2:2],
+        f_pc_q[1] ^ advance_word, f_pc_q[0] ^ (f_advance_q && !fold_skip)};
     wire predict_btb = !in_iflush && f_advance_q && btb_taken;
     // Only the low cache index bits need an early PC-relative sum.
     wire [9:0] branch_index = x_pc_q[9:0] + pc_offset[10:1] + 10'd1;
@@ -1291,7 +1300,13 @@ module riscc_cached_pipe #(
     wire fetch_predicted = !take_irq && !resolved_redirect && predict_btb;
     wire fetch_sequential = !take_irq && !resolved_redirect && !predict_btb;
     // Resolve the speculative PC while checking the indirect target.
-    wire [XLEN-2:0] speculative_pc = predict_btb ? hit_pc : sequential_fetch_pc;
+    wire step_quad = !predict_btb && advance_word && f_pc_q[1];
+    wire hold_quad = !predict_btb && !(advance_word && f_pc_q[1]);
+    wire [XLEN-2:0] speculative_pc = {
+        (next_quad & {XLEN-3{step_quad}}) |
+        (f_pc_q[XLEN-2:2] & {XLEN-3{hold_quad}}) |
+        (btb_target[XLEN-2:2] & {XLEN-3{predict_btb}}),
+        predict_btb ? btb_target[1:0] : sequential_fetch_pc[1:0]};
     wire [XLEN-2:0] other_pc = take_irq ? {{(XLEN-3){1'b0}}, 2'b10} : resolved_target;
     wire force_target = direct_redirect || take_irq;
     assign imem_addr = (force_target || (redirect_indirect && successor_wrong)) ? other_pc : speculative_pc;
@@ -1304,7 +1319,7 @@ module riscc_cached_pipe #(
         (({pc_sum, 1'b0} >> LOCAL_ADDR_BITS) == 0);
     assign imem_local = LOCAL_ADDR_BITS != 0 &&
         (take_irq || (resolved_redirect && target_local) ||
-         (fetch_predicted && (({hit_pc, 1'b0} >> LOCAL_ADDR_BITS) == 0)) ||
+         (fetch_predicted && (({btb_target, 1'b0} >> LOCAL_ADDR_BITS) == 0)) ||
          (fetch_sequential && (({sequential_fetch_pc, 1'b0} >> LOCAL_ADDR_BITS) == 0)));
     assign i_accept = imem_stb && !imem_stall;
     // A redirect and normal issue both consume Decode. Do not feed
@@ -1370,82 +1385,98 @@ module riscc_cached_pipe #(
             wire tag_match = read_tag == f_pc_q[PC_BITS-1:INDEX_BITS];
             assign btb_collision = written_q && read_index_q == write_index_q;
             wire hit = !clearing_q && !btb_collision && tag_match;
-            assign raw_nt = read_kind[3:2] == 2'b11;
-            assign btb_taken = hit && read_kind != F_EMPTY;
-            assign btb_kind = hit ? read_kind : F_EMPTY;
+            // A short row's low bits test the stored direction. Only the
+            // speculative choice uses Decode flags; verify after the producer.
+            (* ram_style = "distributed", ramstyle = "MLAB" *)
+            reg [1:0] state_mem [0:(1 << INDEX_BITS)-1];
+            wire [1:0] read_state = state_mem[read_index_q];
+            wire short_row = read_kind[3] == read_kind[2];
+            wire mismatch = (read_kind[1] ? r0_negative_q : r0_zero_q) == read_kind[0];
+            wire disagree = short_row && mismatch;
+            wire override_cc = read_state[0] && mismatch;
+            wire raw_nt = short_row && (read_kind[3] ^ override_cc);
+            wire [3:0] selected_kind = short_row ?
+                {raw_nt, raw_nt, read_kind[1], read_kind[0] ^ override_cc} : read_kind;
+            assign btb_skip = hit && raw_nt;
+            assign btb_taken = hit && read_kind != F_EMPTY && !raw_nt;
+            assign btb_kind = hit ? selected_kind : F_EMPTY;
             assign btb_clearing = clearing_q;
 
             // Only a sequential pair can allocate at the predecessor. Keep
             // ordinary prediction for unpaired jumps, calls and indirects.
             wire conditional = x_branch_q && !x_ddd[2];
             wire jmpl = x_jall_q && !(|x_ddd);
+            wire link_free = jmpl || (x_branch_q && x_ddd == 4);
             wire fixed_long = jmpl && x_instr_q[5:0] == 6'h34 &&
                 (XLEN == 32 || !(|x_instr_q[10:6]));
             wire chain = skip_q && fixed_long;
             // No intervening BTB write is possible: keep the last allocated
             // row across stalls, extending only through link-free jumps.
             reg extend_q;
-            // Stop on a possible self-loop so it can train its own row.
+            // A predicted jump lacks a payload. Stop there or at a possible self-loop.
             // A low-bit alias merely ends the shortcut one hop early.
-            wire shortcut = extend_q &&
+            wire shortcut = extend_q && !x_predict_q &&
                 x_pc_q[INDEX_BITS-1:0] != prev_pc_q[INDEX_BITS-1:0] &&
                 (fixed_long || (x_branch_q && x_ddd == 4));
             wire fold = chain || (prev_pair_q && ((x_branch_q && !x_jalz_q) || jmpl));
             wire [PC_BITS-1:0] key = fold ? prev_pc_q : x_pc_q;
             wire [INDEX_BITS-1:0] write_index = shortcut ? write_index_q :
                 fold ? verify_index_q : x_index_q;
-            wire [INDEX_BITS-1:0] read_index =
-                imem_addr[INDEX_BITS-1:0] ^ imem_addr[2*INDEX_BITS-1:INDEX_BITS];
+            // Exchange the outer two XOR inputs on the 32-row table only.
+            wire [INDEX_BITS-1:0] upper = imem_addr[2*INDEX_BITS-1:INDEX_BITS];
+            wire [INDEX_BITS-1:0] read_index = imem_addr[INDEX_BITS-1:0] ^
+                (INDEX_BITS == 5 ? {upper[0], upper[INDEX_BITS-2:1], upper[INDEX_BITS-1]} : upper);
             wire fallthrough = conditional && !x_branch_taken;
             wire [3:0] kind = chain ? {2'b10, expected_q} :
                 fallthrough ? {2'b11, x_ddd[1], !x_ddd[0]} :
                 conditional ? {1'b0, x_ddd} : fold ? F_JUMP : F_NORMAL;
-            wire allocate = x_finish &&
+            wire request_row =
                 !x_collision_q && !(fold && prev_collision_q) &&
-                (shortcut || (!x_predict_q && (fold || (x_branch_q && !conditional) ||
+                ((!x_predict_q && (fold || (x_branch_q && !conditional) ||
                     x_jall_q || x_indirect_q)) || (x_indirect_q && successor_wrong));
 
             // Correct predictions make the row strong. One miss or conflict
-            // weakens it. A weak miss invalidates the fold for retraining.
-            (* ram_style = "distributed", ramstyle = "MLAB" *)
-            reg strong_mem [0:(1 << INDEX_BITS)-1];
+            // weakens it. Retain the new choice if one predictor was right.
+            reg x_trust_q, prev_trust_q;
             reg x_strong_q, prev_strong_q;
+            reg x_disagree_q, prev_disagree_q;
+            reg prev_preserves_q;
             always @(posedge clk) begin
                 if (x_slot_available) begin
-                    x_strong_q <= strong_mem[read_index_q];
+                    {x_strong_q, x_trust_q} <= read_state;
+                    x_disagree_q <= disagree;
                     x_index_q <= read_index_q;
                 end
                 if (x_finish && !skip_candidate) begin
                     prev_strong_q <= x_strong_q;
+                    prev_trust_q <= x_trust_q;
+                    prev_disagree_q <= x_disagree_q;
+                    prev_preserves_q <= !flags_from_execute && !(x_mulh_q && !(|x_instr_q[13:11]));
                     verify_index_q <= x_index_q;
                 end
             end
             wire block_row = !shortcut && !x_predict_q && (fold ? prev_strong_q : x_strong_q);
+            wire allocate = x_finish && request_row;
             wire update = allocate && !block_row;
             wire train = allocate && !shortcut;
             wire [INDEX_BITS-1:0] feedback_index = clearing_q ? clear_q :
-                (train && !fold) ? x_index_q : verify_index_q;
+                (!fold && !shortcut && request_row && (!verify_q || (x_valid_q && x_ready))) ?
+                    x_index_q : verify_index_q;
+            wire train_trust = block_row ? (fold ? prev_trust_q : x_trust_q) : prev_preserves_q;
+            wire next_trust = prev_trust_q ^ (prev_disagree_q && fold_wrong);
             always @(posedge clk) begin
                 if (clearing_q || train || (verify_q && core_advance))
-                    strong_mem[feedback_index] <= !clearing_q &&
-                        (train ? (conditional && x_branch_taken) && !block_row : !fold_wrong);
+                    state_mem[feedback_index] <= {
+                        !clearing_q && (train ? ((conditional && x_branch_taken) || link_free) && !block_row : !fold_wrong),
+                        train ? train_trust : next_trust};
             end
-            wire expire = fold_miss && !prev_strong_q;
+            wire expire = fold_miss && !prev_strong_q && !prev_disagree_q;
             always @(posedge clk) begin
                 if (rst || take_irq || iflush_start)
                     extend_q <= 0;
                 else if (x_finish)
-                    // A hit supplies an already trained path. Stop there,
-                    // including when a cycle has collapsed into a self-hit.
-                    extend_q <= update && !x_indirect_q && !x_predict_q && !fallthrough;
+                    extend_q <= update && !x_indirect_q && !fallthrough;
             end
-            // On predicted direct jumps the payload is absent. Use the
-            // selected successor, held even on fetch stalls. Indirect misses
-            // must still write the resolved register value.
-            wire [8:0] relative_target = {{2{x_instr_q[0]}}, x_instr_q[7:1]} + 9'd2;
-            wire [PC_BITS-1:0] nt_word = {f_pc_q[PC_BITS-1:9], relative_target[8:0]};
-            wire [PC_BITS-1:0] write_target = fallthrough ? nt_word : (x_predict_q && !x_indirect_q) ?
-                f_pc_q : resolved_target;
 
             // Never consume a mixed-port collision: both the skipped opcode
             // and its successor are authoritative until instruction flush.
@@ -1459,17 +1490,17 @@ module riscc_cached_pipe #(
                     clearing_q <= 1;
                     clear_q <= 0;
                 end else if (clearing_q) begin
-                    meta_mem[clear_q] <= {{TAG_BITS{1'bx}}, F_EMPTY};
                     clear_q <= clear_q + 1'b1;
                     if (&clear_q)
                         clearing_q <= 0;
-                end else if (expire) begin
-                    meta_mem[verify_index_q] <= {{TAG_BITS{1'bx}}, F_EMPTY};
-                end else if (update) begin
-                    if (!shortcut)
-                        meta_mem[write_index] <= {key[PC_BITS-1:INDEX_BITS], kind};
-                    target_mem[write_index] <= write_target;
                 end
+                // Shortcuts change only the target. Other writes already
+                // address the row selected for strength/trust feedback.
+                if (clearing_q || expire || (train && !block_row))
+                    meta_mem[feedback_index] <= {key[PC_BITS-1:INDEX_BITS],
+                        clearing_q || expire ? F_EMPTY : kind};
+                if (update && !clearing_q && !rst && !iflush_start)
+                    target_mem[write_index] <= resolved_target;
             end
         end
     endgenerate

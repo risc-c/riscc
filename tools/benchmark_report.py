@@ -82,9 +82,11 @@ def render(snapshot, baseline=None) -> str:
     """Render current measurements and, optionally, paired revision changes."""
     current = _index(snapshot)
     previous = _index(baseline) if baseline is not None else {}
-    lines = ['# Benchmark report', '', f"Compiler: {snapshot['compiler']}"]
+    lines = ['# Benchmark report', '', f"Compiler: {snapshot['compiler']}",
+             f"Speed application tuning: {snapshot.get('tune', 'generic')}"]
     if baseline is not None:
-        lines += ['', f"Baseline compiler: {baseline['compiler']}"]
+        lines += ['', f"Baseline compiler: {baseline['compiler']}",
+                  f"Baseline speed application tuning: {baseline.get('tune', 'generic')}"]
     lines += ['', '## Per-image metrics', '',
               'Size and peak stack in bytes, compile time in ms, SRAM and cache in cycles. '
               'Revision changes show baseline → current; — indicates unavailable data.', '',

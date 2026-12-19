@@ -64,14 +64,16 @@ def profile(image, width, name, board=False):
     return data['peak_stack_bytes']
 
 
-def measure(root, case, tools, iterations):
+def measure(root, case, tools, iterations, tune):
     width, opt, suite, name, args = case
     path = root / f'rc{width}-{opt}' / suite / name
     path.mkdir(parents=True, exist_ok=True)
     elf, image = path / (name + '.elf'), path / (name + '.bin')
     tuned = suite == 'coremark' and opt == 'O3'
     fw = root / ('fw32tuned' if tuned else f'fw{width}{opt}')
-    command = [tools / 'clang', '--target=riscc-none-elf', '-fuse-ld=lld',
+    # Keep runtime archives, the shared Embench driver and cross-ISA size builds fixed.
+    tuning = ['-mtune=' + tune] if opt != 'Os' and tune != 'generic' else []
+    command = [tools / 'clang', '--target=riscc-none-elf', '-fuse-ld=lld', *tuning,
                *bench.link_args(fw, width, suite, args), '-o', elf]
     start = time.perf_counter()
     subprocess.run(command, check=True, timeout=180)
@@ -113,14 +115,14 @@ def snapshot(args):
     cases = list(bench.prepare(root, manifest, args.opts, suites=suites, tools=tools,
                                iterations=args.iterations))
     with ThreadPoolExecutor(args.jobs) as pool:
-        rows = list(pool.map(lambda c: measure(root, c, tools, args.iterations), cases))
+        rows = list(pool.map(lambda c: measure(root, c, tools, args.iterations, args.tune), cases))
     if 'firmware' in suites and 'O2' in args.opts:
         rows.append(benchmark_firmware.measure(root, args.llvm_build, args.jobs, profile))
     if not rows:
         raise ValueError('No images selected: firmware requires O2, CoreMark requires O3 or Os')
     if tag != toolchain_id(tools):
         raise RuntimeError('LLVM tools changed during measurement; rerun with a stable build')
-    result = dict(schema=1, compiler=f'{compiler} ({tag})', rows=rows)
+    result = dict(schema=1, compiler=f'{compiler} ({tag})', tune=args.tune, rows=rows)
     if manifest:
         result['embench_ms'] = json.loads(benchmark_reference.BASELINE.read_text())
     return result
@@ -135,7 +137,9 @@ def main():
     parser.add_argument('--suites', nargs='+', choices=benchmark_report.SUITES,
                         default=benchmark_report.SUITES)
     parser.add_argument('--opts', nargs='+', choices=['O2', 'O3', 'Os'], default=['O2', 'O3', 'Os'])
-    parser.add_argument('--iterations', type=int, choices=[100, 4000], default=4000,
+    parser.add_argument('--tune', choices=['generic', 'branch-fold'], default='generic',
+                        help='application tuning for O2/O3 benchmark images (not board firmware)')
+    parser.add_argument('--iterations', type=int, choices=[100, 4000, 5000], default=5000,
                         help='tuned CoreMark iterations (100 is unqualified)')
     parser.add_argument('--jobs', type=int, default=6)
     args = parser.parse_args()

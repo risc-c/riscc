@@ -47,10 +47,10 @@ class ReferenceTests(unittest.TestCase):
         small = geometric_mean([1640 / 1839, 6784 / 6960, 4725 / 4772])
         self.assertIn(f'(measured) | 1.4192 | 3.6708 | {emb:.4f} | {throughput:.4f}× | '
                       f'{speed:.1%} | {small:.1%} |', text)
-        self.assertIn('cache (M4 = 1): 0.5000 vs 0.7854', text)
-        self.assertIn(f'{emb / 1.0726 - 1:+.2%}', text)
+        self.assertIn('cache (M4 = 1): 0.5000 vs 0.8457', text)
+        self.assertIn(f'{emb / 1.1556 - 1:+.2%}', text)
         self.assertIn(f'Speed | 2,001 | 10,696 | {image:,.0f} |', text)
-        self.assertIn(f'{image / 5721 - 1:+.2%}', text)
+        self.assertIn(f'{image / 5742 - 1:+.2%}', text)
         self.assertIn('`-Os` | 1,640 | 6,784 | 4,725 |', text)
 
     def test_round_only_after_normalization(self):
@@ -65,10 +65,18 @@ class ReferenceTests(unittest.TestCase):
     def test_references_without_measurements(self):
         text = ref.render([])
         self.assertIn('(measured) | — | — | — | — | — | — |', text)
-        self.assertIn('(recorded) | 1.4192 | 3.6708 | 1.0726 | 1.0809×', text)
+        self.assertIn('(recorded) | 1.4555 | 4.1897 | 1.1556 | 1.1678× | 76.3% | 95.7%', text)
         self.assertIn('Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 1.0000×', text)
         self.assertIn('PicoRV32 | 0.1471 | — | 0.2949 | — | 84.4% | 107.7%', text)
         self.assertIn('VexRiscv full max perf (uncompressed) | Speed | 3,124', text)
+
+    def test_folding_coremark_requires_matching_long_runs(self):
+        self.rows[1].update(iterations=5000, base=dict(sram=1193413233, size=10760))
+        self.assertIsNone(ref._measure(self.rows)[0][1])
+        self.rows[2]['iterations'] = 5000
+        self.assertAlmostEqual(ref._measure(self.rows)[0][1], 5e9 / 1193413233)
+        self.rows[2]['base']['sram'] = 999999999
+        self.assertIsNone(ref._measure(self.rows)[0][1])
 
     def test_no_short_or_unvalidated_score(self):
         for seed in (1, 2):

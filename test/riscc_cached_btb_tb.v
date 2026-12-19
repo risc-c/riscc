@@ -68,7 +68,7 @@ module riscc_cached_btb_tb #(
 `ifdef RISCC_ECP5
     localparam integer CONFLICT_PC = 16;
 `else
-    localparam integer CONFLICT_PC = 32;
+    localparam integer CONFLICT_PC = 49; // 17 XOR 16 aliases PC1
 `endif
     integer visits = 0, misses = 0;
     always @(posedge clk) begin
@@ -196,8 +196,8 @@ module riscc_cached_btb_tb #(
     integer case_r3_writes = 0;
     reg case_branch_not_taken = 0;
     reg case9_fallthrough = 0;
-    reg case15_jall33_seen = 0;
-    reg case15_jall33_hit = 0;
+    reg case15_jall_seen = 0;
+    reg case15_jall_hit = 0;
     integer link_value;
     initial begin
         for (i = 0; i < 64; i = i + 1) mem[i] = 16'hffff;
@@ -227,12 +227,13 @@ module riscc_cached_btb_tb #(
         end else if (CASE == 6) begin
             // Train a conditional branch as taken.  Its second, not-taken
             // instance must redirect before the predicted store can execute.
+            // Cases 6-9 use ADDI r0,0 to seed history rather than early CC.
             mem[0] = movi(3'd7, 8'h20);
             mem[1] = movi(3'd6, 8'd0);
             mem[2] = movi(3'd1, 8'd42);
             mem[3] = movi(3'd6, 8'd0);
             mem[4] = movi(3'd0, 8'd1);
-            mem[5] = movi(3'd6, 8'd0);
+            mem[5] = {2'b10, 3'd0, 3'd2, 8'h00};
             mem[6] = branch(3'd1, 3); // BNEZ -> 10
             mem[7] = movi(3'd6, 8'd0);
             mem[8] = jump(-1);         // safe not-taken loop
@@ -251,7 +252,7 @@ module riscc_cached_btb_tb #(
             mem[2] = movi(3'd2, 8'd4);
             mem[3] = movi(3'd6, 8'd0);
             mem[4] = movi(3'd0, 8'd1);
-            mem[5] = movi(3'd6, 8'd0);
+            mem[5] = {2'b10, 3'd0, 3'd2, 8'h00};
             mem[6] = branch(3'd1, 3); // BNEZ -> 10
             mem[7] = movi(3'd6, 8'd0);
             mem[8] = jump(-1);
@@ -267,7 +268,7 @@ module riscc_cached_btb_tb #(
             // r0=0 prepare the second not-taken branch.  A predicted younger
             // STI must not re-enable interrupts after recovery.
             mem[0] = movi(3'd0, 8'd1);
-            mem[1] = movi(3'd6, 8'd0);
+            mem[1] = {2'b10, 3'd0, 3'd2, 8'h00};
             mem[2] = branch(3'd1, 3); // BNEZ -> 6
             mem[3] = movi(3'd6, 8'd0);
             mem[4] = jump(-1);
@@ -287,7 +288,7 @@ module riscc_cached_btb_tb #(
             mem[0] = movi(3'd0, 8'd0);
             mem[1] = movi(3'd6, 8'd0);
             mem[2] = jump(2);
-            mem[5] = movi(3'd6, 8'd0);
+            mem[5] = {2'b10, 3'd0, 3'd2, 8'h00};
             mem[6] = branch(3'd0, 3); // BEQZ -> 10, then not taken
             mem[7] = movi(3'd6, 8'd0);
             mem[8] = jump(-1);
@@ -320,17 +321,17 @@ module riscc_cached_btb_tb #(
             mem[10] = movi(3'd3, 8'h55);
             mem[11] = jump(-1);
         end else if (CASE == 15) begin
-            // PC0 and PC33 conflict in the direct-mapped XOR index.  The
+            // PC0 and PC48 conflict in the 32-row XOR index. The
             // second JALL must replace the old row even though the row is
             // already occupied, then hit after the return loop warms it.
-            mem[0] = jall(3'd1, 96);       // target byte 96 -> PC48
-            mem[1] = 96;
-            mem[2] = jump(30);             // PC2 -> PC33
-            mem[33] = jall(3'd1, 100);     // target byte 100 -> PC50
-            mem[34] = 100;
-            mem[35] = jump(-3);            // PC35 -> PC33
-            mem[48] = regop(3'd0, 3'd1, 5'h1f, 3'd0); // RET S1
-            mem[50] = regop(3'd0, 3'd1, 5'h1f, 3'd0); // RET S1
+            mem[0] = jall(3'd1, 48);
+            mem[1] = 48;
+            mem[2] = jump(45);             // PC2 -> PC48
+            mem[48] = jall(3'd1, 52);
+            mem[49] = 52;
+            mem[50] = jump(-3);            // PC50 -> PC48
+            mem[24] = regop(3'd0, 3'd1, 5'h1f, 3'd0); // RET S1
+            mem[26] = regop(3'd0, 3'd1, 5'h1f, 3'd0); // RET S1
         end else if (CASE == 16) begin
             // Warm calls across the full address range must retain one IPC.
             dmem_rdata = 32'hffff_fff0;
@@ -359,7 +360,7 @@ module riscc_cached_btb_tb #(
             mem[25] = jump(-26);
         end else if (CASE == 23) begin
             // Prewarm the JMPL. On re-entry from PC11 the payload is
-            // absent; the shortcut must copy its predicted successor.
+            // absent; stop extending rather than training on a missing word.
             mem[0] = jall(0, 16);
             mem[1] = 16;
             mem[8] = movi(2, 37);
@@ -371,8 +372,8 @@ module riscc_cached_btb_tb #(
             mem[1] = jall(0, 2);
             mem[2] = 2;
         end else if (CASE == 25) begin
-            // BLTZ sees N,N,N,T,T,T,T. The first wrong fold must weaken
-            // a strong row, the second must expire it for retraining.
+            // BLTZ sees N,N,N,T,T,T,T. At visit 4 both predictors miss.
+            // At 5 only the old sign is right. Keep the weak row and switch trust.
             mem[0] = movi(0, 3);
             mem[1] = {2'b10, 3'd0, 3'd2, 8'hff}; // ADDI r0,-1
             mem[2] = branch(2, 5);
@@ -484,10 +485,13 @@ module riscc_cached_btb_tb #(
         if (!rst && CASE == 25 && dut.x_finish) begin
             if (dut.x_pc_q == 1) begin
                 visits = visits + 1;
-                if (dut.x_kind_q != ((visits == 1 || visits == 6) ? 7 : visits < 6 ? 15 : 2))
+                if (dut.x_kind_q != (visits == 1 ? 7 : visits < 6 ? 15 : 2))
                     $fatal(1, "incorrect fold direction at visit %0d", visits);
+                if (visits > 1 && (dut.g_btb.x_trust_q != (visits >= 6) ||
+                    dut.g_btb.x_disagree_q != (visits >= 5)))
+                    $fatal(1, "stale sign chooser history at visit %0d", visits);
             end
-            if (dut.x_pc_q == 2 && visits != 1 && visits != 6)
+            if (dut.x_pc_q == 2 && visits != 1)
                 $fatal(1, "branch issued despite a live fold");
             if ((dut.x_pc_q == 3 && visits > 3) || (dut.x_pc_q == 8 && visits <= 3))
                 $fatal(1, "wrong-path instruction committed");
@@ -520,12 +524,12 @@ module riscc_cached_btb_tb #(
                 $fatal(1, "shortcut expected PC%0d, got PC%0d", expected_pc, dut.x_pc_q);
             if (CASE == 23) begin
                 if (expected_pc == 0 && commits != 0 &&
-                    !(dut.x_predict_q && dut.g_btb.shortcut && dut.g_btb.update))
-                    $fatal(1, "did not extend through the predicted JMPL");
+                    (!dut.x_predict_q || dut.g_btb.shortcut || dut.g_btb.update))
+                    $fatal(1, "predicted JMPL must keep its own row");
                 if (expected_pc == 8) chain_targets = chain_targets + 1;
                 expected_pc = expected_pc == 0 ? 8 : expected_pc == 8 ? 9 :
                     expected_pc == 9 ? 10 : expected_pc == 11 ? 0 :
-                    chain_targets == 1 ? 11 : 8;
+                    chain_targets == 1 ? 11 : 0;
             end else begin
                 if (expected_pc == 1 && CASE == 22 &&
                     (!dut.x_we_q || dut.x_dst_q != 11 || dut.x_result != 6))
@@ -610,11 +614,11 @@ module riscc_cached_btb_tb #(
                               expected_pc == 2 ? HIGH_PC :
                               expected_pc == HIGH_PC ? 3 : 2;
             else if (CASE == 15)
-                expected_pc = expected_pc == 0 ? 48 :
-                              expected_pc == 48 ? 2 :
-                              expected_pc == 2 ? 33 :
-                              expected_pc == 33 ? 50 :
-                              expected_pc == 50 ? 35 : 33;
+                expected_pc = expected_pc == 0 ? 24 :
+                              expected_pc == 24 ? 2 :
+                              expected_pc == 2 ? 48 :
+                              expected_pc == 48 ? 26 :
+                              expected_pc == 26 ? 50 : 48;
             else if (CASE < 21)
                 expected_pc = 0;
             if (CASE == 2 && dut.x_pc_q == 4096)
@@ -647,14 +651,14 @@ module riscc_cached_btb_tb #(
                     $fatal(1, "delayed aligned JALL link: expected 4 actual %0d", link_value);
                 case5_jall_seen <= 1;
             end
-            if (CASE == 15 && dut.x_pc_q == 33) begin
+            if (CASE == 15 && dut.x_pc_q == 48) begin
                 link_value = {{(32-XLEN){1'b0}}, dut.x_result};
-                if (link_value != 70)
-                    $fatal(1, "CASE15 JALL link: expected byte 70 actual %0d",
+                if (link_value != 100)
+                    $fatal(1, "CASE15 JALL link: expected byte 100 actual %0d",
                            link_value);
-                if (case15_jall33_seen && dut.x_predict_q)
-                    case15_jall33_hit <= 1;
-                case15_jall33_seen <= 1;
+                if (case15_jall_seen && dut.x_predict_q)
+                    case15_jall_hit <= 1;
+                case15_jall_seen <= 1;
             end
             if ((CASE == 0 || CASE == 1 || CASE == 4 || (CASE >= 12 && CASE <= 16)) && commits >= 24 &&
                 cycles != previous + 1) begin
@@ -704,7 +708,7 @@ module riscc_cached_btb_tb #(
                                   !case9_fallthrough || dut.r0_zero_q)) begin
                     $fatal(1, "CASE9 expected one target commit and preserved flags");
                 end
-                if (CASE == 15 && (!case15_jall33_seen || !case15_jall33_hit))
+                if (CASE == 15 && (!case15_jall_seen || !case15_jall_hit))
                     $fatal(1, "CASE15 JALL conflict did not warm a BTB hit");
                 if (CASE < 2)
                     $display("PASS BTB XLEN=%0d CASE=%0d warm consecutive commits=76", XLEN, CASE);

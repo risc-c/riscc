@@ -24,10 +24,6 @@ separate development track, not a prerequisite for release.
 
 - [ ] *HIGH* Compare plain `-O2`, plain `-O3` and the [tuned CoreMark flags](doc/HARDWARE.md#reproduce-the-published-benchmarks)
   individually and together. Change defaults only for gains that generalize.
-- [ ] Reduce hot spills and moves across calls. Improve shifts, rotates,
-  multiword arithmetic, branch scheduling, switches and reductions.
-- [ ] Improve `-Os` and `-Oz` code generation for conditional negation,
-  literal pools and layout. Check cache effects across different link orders.
 
 ### JALZ
 

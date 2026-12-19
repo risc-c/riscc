@@ -82,6 +82,7 @@ selects the matching runtime and linker script.
 | Scheduling | `RISCC_TUNE=generic` (default) or `branch-fold` | `-mtune=generic` or `-mtune=branch-fold` |
 | Runtime optimization | `RISCC_LIB_OPT=-Oz` (default), `-Os`, `-O2`, etc. | Optimization used when building the libraries |
 
+
 Direct Clang invocations also need `--target=riscc-none-elf`. Application,
 runtime, simulator, and hardware must agree on the profile, width, and enabled
 instructions. RC32X is not supported; `-mrc32x` is rejected.
@@ -412,13 +413,19 @@ and `--fast-soft` estimate RC16 Fast timing with DSP and fabric multiplication. 
 RTL simulation whenever exact cycle behavior matters.
 
 Repeat `--arch TARGET` to compare RC32 Full direct-SRAM front ends on one
-execution, for example `--arch prefold --arch cached --arch successor+direct`.
-`successor+direct` matches the RTL; `cached` is the taken-only control.
-This selects MULHU, ADDS and VSH.
-Read the `CACHED_MODEL` JSON
-records, not the ordinary ISS cycle summary. The [timing model guide](CACHED_MODELS.md)
-covers direct-SRAM assumptions, benchmark markers, predictor options and
-Verilator trace comparison. Cache misses and interrupts are not modeled.
+execution. This selects MULHU, ADDS and VSH. For example, compare the
+taken-only control, the previous packed predictor and the current 32-row RTL:
+
+```sh
+build/tools/riscc_sim-headless program.bin --arch cached --arch successor+direct \
+  --arch successor+direct+cc+keep+packed+stop+protect-jumps+swap-index
+```
+
+For the 16-row predictor, add `--cached-btb 16` and omit `+swap-index`.
+Read the `CACHED_MODEL` JSON records, not the ordinary ISS cycle summary.
+Use `--help` for predictor options and `make test-cached-models` to compare
+[direct-SRAM](HARDWARE.md#benchmark-memory-configuration) traces against
+Verilator. Cache misses and interrupts are not modeled.
 
 The ISS stops when the program halts, exceeds its instruction limit, or writes
 the test result register. This register (`0xfffe` on RC16, `0xfffffffc` on
@@ -754,7 +761,11 @@ make benchmark-report BENCHMARK_ROOT=build/after BENCHMARK_BASELINE=build/before
 ```
 
 Open `build/after/report.md`. Each measurement replaces `results.json` in its
-own root. Keep sources, RTL, host and `--jobs` fixed across compiler revisions.
+own root. Keep sources, RTL, tuning, iteration count, host and `--jobs` fixed
+across compiler revisions. The table runner defaults to generic scheduling.
+Use `--tune branch-fold` for the [published folding comparison](HARDWARE.md#reproduce-the-published-benchmarks).
+This tunes `-O2` and `-O3` applications, not the runtime archives, shared
+Embench driver, `-Os` images or board firmware.
 The report groups paired ratios by width, optimization, suite and metric. It
 lists regressions, missing pairs and the effect of excluding the largest
 absolute log-ratio or Embench `nsichneu`. Zero stack depths appear individually
@@ -863,17 +874,19 @@ default). Increase `COREMARK_ITERATIONS`, `COREMARK_MAX_CYCLES` and
 `COREMARK_TIMEOUT` for longer runs. The JSON includes CoreMark/MHz only when
 the performance run meets the duration requirement and validation checks.
 
-For a 4,000-iteration run at the default 100 MHz:
+Use 5,000 iterations at 100 MHz. At 4.1897 CoreMark/MHz, 4,000 iterations
+would last only about 9.55 simulated seconds.
 
 ```sh
-make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
+make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=5000 \
+  RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
   COREMARK_MAX_CYCLES=2000000000 \
   COREMARK_MAX_INSNS=2000000000 COREMARK_TIMEOUT=900 coremark
 ```
 
-For the [published tuned `-O3` run](HARDWARE.md#reproduce-the-published-benchmarks),
-use the same flags for the application and runtime, in separate build
-directories from plain `-O3`.
+This standalone command uses plain `-O3`. To reproduce the [published tuned
+`-O3` run](HARDWARE.md#reproduce-the-published-benchmarks), use the benchmark
+table runner, which also applies the CoreMark-specific optimization flags.
 
 #### Application-only LTO
 

@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOP = "riscc_coremark_tb"
 FIELDS = "cycle pc kind redirect verify miss update"
+RTL_POLICY = "+direct+cc+keep+packed+stop+protect-jumps+swap-index"
 
 # Use the common compact encodings only: RC32 replaces LUI with LDPC and
 # changes the native memory displacement encoding (zero is unchanged).
@@ -58,6 +59,62 @@ PROGRAMS = {
         ldi r2, 1
         beqz back
         jmp8 check
+    """,
+    # The second compare writes r0, but its stale Decode flags from the
+    # first compare predict every alternating outcome. Start with a weak row.
+    "cc-writer": """
+        ldi r1, 1
+        ldi r2, 6
+    loop:
+        xori r1, 1
+        cmpi r1, 1
+        ldi r3, 1
+        cmpi r1, 1
+        bgez skip
+        nop
+    skip:
+        addi r2, -1
+        cmpi r2, 0
+        bnez loop
+    """,
+    # Decode of the second LDI still sees zero; the load only finishes
+    # on that edge. The first stale override should teach the chooser to stop.
+    "cc-load": """
+        ldi r6, 192
+        ldi r1, 1
+        st r1, [r6]
+        ldi r2, 3
+    loop:
+        ldi r0, 0
+        ld r0, [r6]
+        ldi r3, 1
+        ldi r4, 1
+        bnez skip
+        jmp8 fail
+    skip:
+        addi r2, -1
+        cmpi r2, 0
+        bnez loop
+    """,
+    # With +swap-index, byte PCs 508 and 512 share row 8. The first
+    # pair replaces the second on the edge that samples its weak NT hit.
+    # The miss after MUL stalls must invalidate, not repair the first pair.
+    "repair-alias": """
+        ldi r1, 1
+        jmpl second
+        .space 502
+    first:
+        ldi r0, 1
+        bltz fail
+    second:
+        mul r0, r1, r1
+        beqz hit
+        ldi r1, 0
+        jmp8 first
+    hit:
+        addi r2, 1
+        cmpi r2, 2
+        bltz first
     """,
     "warm-r0": """
         ldi r0, 6
@@ -370,7 +427,32 @@ def check_observers(iss: Path, image: Path) -> None:
                for line in output.splitlines() if line.startswith("CACHED_MODEL ")]
     if [(r["returns"], r["return_misses"]) for r in records] != [(8, 8), (8, 8), (8, 1)]:
         raise ValueError(f"incorrect tagged return prediction: {output}")
-    for spec in ("bimodal:63", "gselect:4:3", "base+guard", "last:64+taken",
+    for case, expected in (("cc-writer", [(0, 0), (0, 0), (2, 0)]),
+                           ("cc-load", [(0, 2), (0, 1), (0, 1)])):
+        output = run([str(iss), str(image.with_name(case + ".bin")), "--require-result",
+                      "--arch", "successor+direct+cc-static", "--arch", "successor+direct+cc",
+                      "--arch", "successor+direct+cc-local+keep"])
+        records = [json.loads(line.removeprefix("CACHED_MODEL ")) for line in output.splitlines()
+                   if line.startswith("CACHED_MODEL ")]
+        if [(r["cc_saved"], r["cc_lost"]) for r in records] != expected:
+            raise ValueError(f"incorrect Decode CC prediction for {case}: {output}")
+    packed = "successor+direct+cc+keep+packed+stop"
+    for case, suffix, expected in (
+        ("cc-writer", "+repair", (101, 10, 6)),
+        ("alias", "+protect-jumps", (77, 3, 1)),
+        ("repair-alias", "+repair", (74, 4, 2)),
+        ("repair-alias", "+repair+protect-jumps+swap-index", (77, 2, 2)),
+    ):
+        output = run([str(iss), str(image.with_name(case + ".bin")), "--require-result",
+                      "--arch", packed + suffix])
+        record, = [json.loads(line.removeprefix("CACHED_MODEL ")) for line in output.splitlines()
+                   if line.startswith("CACHED_MODEL ")]
+        if (record["cycles"], record["folds"], record["wrong"]) != expected:
+            raise ValueError(f"incorrect training for {case} {suffix}: {output}")
+    for spec in ("biaspc+cc", "bimodal:64+direct+cc", "biaspc+direct+cc+cc-local", "biaspc+direct+keep",
+                 "base+stop", "biaspc+direct+packed", "biaspc+repair", "bimodal:64+direct+repair",
+                 "base+protect-jumps", "base+swap-index", "biaspc+linear+swap-index", "biaspc+swap-index+xor:5",
+                 "bimodal:63", "gselect:4:3", "base+guard", "last:64+taken",
                  "base+direct", "biaspc+ideal+early", "biaspc+linear+xor:7", "biaspc+xor:0",
                  "biaspc+weak+strong", "biaspc+ras:0", "biaspc+ras:2+noret", "base+ras:2",
                  "biaspc+retbits:32", "biaspc+retbits:1+ras:1", "biaspc+noret+retbits:8"):
@@ -384,7 +466,7 @@ def main() -> int:
     parser.add_argument("--iss", type=Path, default=Path("build/tools/riscc_sim-headless"))
     parser.add_argument("--verilator", default="verilator")
     parser.add_argument("--rtl", type=Path, default=Path("rtl/riscc_cached.v"))
-    parser.add_argument("--model", default="biaspc+direct")
+    parser.add_argument("--model", default="biaspc" + RTL_POLICY)
     parser.add_argument("--build-dir", type=Path, default=Path("build/test-cached-models"))
     parser.add_argument("--image", type=Path, help="run a flat .bin instead of the generated cases")
     parser.add_argument("--limit", type=int, default=0,

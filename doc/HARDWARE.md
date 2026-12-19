@@ -213,12 +213,9 @@ delay an instruction fetch that misses the cache.
 
 Cached always enables branch folding and single-target chaining. Its branch
 target buffer (BTB) has 16 rows on ECP5 and 32 on Agilex. Each row holds
-a tag, one target word, a four-bit kind and a confidence bit. The index XORs
-the two lowest groups of four or five halfword PC bits. A taken conditional
-starts strong, a fall-through starts weak. A correct verification strengthens
-the row. A conflicting allocation weakens a strong row instead of replacing
-it. A wrong fold weakens a strong row or expires a weak one for retraining.
-Allocation has priority over simultaneous confidence feedback.
+a tag, one full target, a four-bit kind, a strength bit and a trust bit.
+The index XORs the two lowest groups of four or five halfword PC bits.
+The 32-row table swaps the outer bits of the upper group before the XOR.
 
 A short conditional in either direction, `JMP8` or `JMPL` can train at the
 preceding instruction's PC, even across a tag boundary. A warm hit skips
@@ -226,66 +223,68 @@ the transfer, including the `JMPL` payload. Calls and register transfers use
 ordinary target prediction. A pair cannot start with a control transfer,
 `IFLUSH`, an IE change or a load to `r0`.
 
-One clock after the predecessor finishes, the core checks the predicted
-condition using registered `r0` flags. A mismatch cancels the speculative
-successor and requests the alternate path immediately, without refetching
-the branch. With one-clock fetches the correct successor executes three
-clocks after the predecessor instead of one. A cold taken short branch
-costs one extra clock.
+On a short conditional hit, the trust bit selects either the stored direction
+or the condition evaluated using the registered zero and sign bits of `r0`
+in Decode. These flags can be stale. The row initially trusts the flags if
+the predecessor preserves them, otherwise it uses the stored direction.
+When the two predictions disagree and the selected one is wrong, the trust
+bit flips. This lets a branch learn to use stale flags when they predict its
+outcome, even after an instruction that writes `r0`.
 
-For a fall-through prediction the target word holds the high bits of the
-successor and a signed nine-bit correction in halfwords. Fetch reconstructs
-the low PC bits in parallel with tag comparison. Execute prepares the taken
-address for recovery. A fall-through entry cannot extend a jump shortcut.
+One clock after the predecessor finishes, the core verifies the prediction
+using the updated flags. A mismatch cancels the speculative successor and
+requests the alternate path without refetching the branch. With one-clock
+fetches the correct successor executes three clocks after the predecessor
+instead of one. A cold taken short branch costs one extra clock. Fetch shares
+an incrementer for `P+2`, `P+4` and `P+8`. Decode saves the alternate PC on
+a conditional hit or the original PC for allocation on a miss.
+
+Taken conditionals and link-free jumps start strong; fall-through starts
+weak. Correct verification strengthens the row. A conflict or a wrong fold
+weakens a strong row. A weak miss expires the row unless the other prediction
+was correct, in which case the row keeps its target and switches trust.
+Allocation takes priority over simultaneous feedback. A fall-through entry
+cannot extend a jump shortcut.
 
 When a conditional branch falls through to a link-free
 `JMPL` that it would skip exactly, the core can train the predecessor's row
 with the inverted condition and the jump target. A hit bypasses both
-transfers. Recovery advances four halfwords from the predecessor instead
-of two. A previously folded taken branch does not train on recovery.
+transfers. This longer fold always uses the stored direction. Recovery
+advances four halfwords from the predecessor instead of two. A previously
+folded taken branch does not train on recovery.
 
 After allocating a direct transfer, each consecutive link-free `JMP8` or
 `JMPL` can overwrite just the target of that row. The original tag and kind
 stay together in a separate array. The core reuses the write index and port;
 there is no second target or additional register-file access. A predicted
-jump supplies its cached successor and ends training. A possible self-loop
+jump ends training without copying its cached successor. A possible self-loop
 (matching low PC bits), a collision, an interrupt or `IFLUSH` also stops
 extension. Calls still execute and write their links. For example, a warm
 `JALZ` through a zero-page `JMPL` stub can bypass the stub, but the call
 still issues and writes `S7`. A cold or displaced entry pays for the jump.
 Indirect transfers cannot start or extend a shortcut.
 
-With chained folding and `-mtune=branch-fold`, RC32 Cached on direct SRAM
-(32-entry BTB, block RF, MULHU + ADDS + VSH) reaches **1.4371 DMIPS/MHz**
-(`-O2`), **4.1447 CoreMark/MHz** (tuned `-O3`, 5,000 iterations) and
-**1.1540 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
-These scores include compiler tuning, not just the hardware change.
+`make test-cached-models` checks RC32 direct-SRAM ISS events and cycle
+profiles against Verilator. The [benchmark runner](../tools/bench_cached_models.py)
+accepts `--arch successor+direct+cc+keep+packed+stop+protect-jumps+swap-index`
+for the 32-row RTL. For 16 rows, pass `--btb 16` and omit `+swap-index`.
 
-For predictor experiments, `make test-cached-models` compares RC32 direct-SRAM
-ISS events with Verilator. The [timing model guide](CACHED_MODELS.md) describes
-four-suite comparisons across the in-house benchmarks, Dhrystone, CoreMark
-and Embench. With LLVM `c957ab336e20`, the four-suite short-run gain over
-the original branch-PC BTB is 7.08% on the same direct-SRAM images. Through
-caches it gains 1.79% over taken-only folding at equal clocks.
+Compared with the previous packed predictor at equal clocks, adaptive folding
+improves RC32 cached throughput by **0.55% with 32 rows** and **0.13% with
+16 rows**. These are geometric means across four equally weighted suites:
+the in-house benchmarks, Dhrystone, 100-iteration CoreMark and Embench.
+The in-house suite alone regresses 0.29% and 0.13%, respectively. Each pair
+uses identical binaries; the 32- and 16-row runs use different compiler
+revisions (`626f9d7bcc46` and `c957ab336e20`). See [timing and area](#current-folding-rtl)
+for the tradeoff at routed frequency.
 
-The [packed single-target implementation](CACHED_MODELS.md#packed-single-target-implementation)
-passed the fixed seeds 1–9 median timing gate.
-With all three arithmetic options, RC32 reached **67.99 MHz** on ECP5
-(2,294 timed LUT4 sites, 6/9 passing). On Agilex 3, reducing the upper two
-bytes for the R0 zero check before the product mux gives **205.42 MHz**
-restricted at **908.8 median ALMs** (9/9 passing). This improves median
-throughput per kLE by 1.84% over the previous compact mapping (200.68 MHz,
-906.0 ALMs, 5/9) without changing cycles. Under the same compact settings the
-earlier taken-only predictor reached 206.48 MHz at 882.6 ALMs (8/9), giving
-it better cached throughput per kLE. With the standard DSP-only demo
-configuration, median system clocks were **200.20 MHz** on Atum A3 Nano
-(7/9 passing) and **200.96 MHz** on DE23-Lite (5/9 passing).
-Each board image must also pass its own timing checks.
+`make bench-cached` measures the eight kernels on the DSP-only core.
+The [throughput tables](#rc16-benchmark-throughput) use the cache path.
 
-`make bench-cached` measures both memory paths. With caches the eight kernels
-take 3,616 clocks on RC16 and 3,644 on RC32 on both targets. The base DSP
-cores meet standalone timing, but neither complete demo meets 200 MHz.
-See [Atum A3 Nano](#terasic-atum-a3-nano) and [DE23-Lite](#terasic-de23-lite).
+| Core | ECP5 SRAM clocks | ECP5 cache clocks | Agilex SRAM clocks | Agilex cache clocks |
+|---|---:|---:|---:|---:|
+| RC16 | 3,313 | 3,616 | 3,323 | 3,610 |
+| RC32 | 3,244 | 3,640 | 3,256 | 3,636 |
 
 Only Cached implements `IFLUSH`. It invalidates the instruction cache and BTB
 in 64 clocks on RC16 or 32 on RC32, plus any wait for outstanding instruction
@@ -590,8 +589,8 @@ the area of the same timed design.
 | RC16 Fast soft | 504 | 560 | 563 | 236.9 |
 | RC32 Fast DSP | 778 | 870 | 873 | 402.0 |
 | RC32 Fast soft | 893 | 980 | 980 | 401.1 |
-| RC16 Cached DSP | — | 1389 | 1394 | 556.1 |
-| RC32 Cached DSP | — | 2092 | 2104 | 890.9 |
+| RC16 Cached DSP | — | 1369 | 1385 | 559.0 |
+| RC32 Cached DSP | — | 2090 | 2101 | 810.1 |
 
 All three block-RAM Nano configurations use one EBR. Only Nano ECP5 RAM
 includes [program and data memory](#ecp5-memory-options) in that block.
@@ -653,11 +652,12 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 112.89 | 268.74 |
 | RC32 Fast DSP | 103.76 | 229.31 |
 | RC32 Fast soft | 98.96 | 252.40 |
-| RC16 Cached DSP | 71.68 | 206.31 |
-| RC32 Cached DSP | 68.18 | 200.76 |
+| RC16 Cached DSP | 70.50 | 208.99 |
+| RC32 Cached DSP | 68.40 | 201.09 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32. Cached uses medians over
-seeds 1–9, including the median of each route's throughput/area ratio.
+[seeds 1–9](#current-folding-rtl). For efficiency, divide throughput by area
+on each route before taking the median.
 
 ### RC16 benchmark throughput
 
@@ -671,7 +671,7 @@ Fast benchmarks use registered one-clock SRAM responses in Verilator; Cached
 uses one-clock native 32-bit SRAM and includes cold-cache initialization and
 misses; serial/wide benchmarks use the ready-memory fixture.
 
-Throughput combines the clock rates above with recorded Verilator timing.
+Throughput combines the clock rates above with [recorded Verilator timing](#branch-prediction-and-instruction-invalidation).
 ECP5 uses LUTRAM for Fast and Cached and the block RF for the other cores.
 The two Cached BTB sizes can give different cycle counts. MIPS for Cached
 counts the original instruction stream, including folded transfers, so it
@@ -691,7 +691,7 @@ measures equivalent work rather than Execute-stage issues.
 | Nano ECP5 RAM | 2.41 | — | 32.6 | — |
 | RC16 Fast DSP | 84.79 | 187.47 | 165.9 | 276.2 |
 | RC16 Fast soft | 76.52 | 182.16 | 135.9 | 260.7 |
-| RC16 Cached DSP | 64.81 | 186.86 | 46.5 | 114.6 |
+| RC16 Cached DSP | 63.13 | 187.45 | 45.6 | 114.4 |
 
 ### RC32 benchmark throughput
 
@@ -711,7 +711,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 0.81656 | 53.51 | 136.49 | 54.6 | 115.4 |
 | RC32 Fast DSP | 0.83452 | 67.30 | 148.73 | 77.1 | 125.4 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 59.06 | 174.01 | 28.1 | 66.2 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 58.68 | 172.72 | 27.9 | 71.7 |
 
 ¹ The Dhrystone column retains the original FPGA comparison, including the
 pre-folding predictor for Cached.
@@ -770,25 +770,24 @@ returns the high half. The fixture UART uses the board addresses
 
 #### Benchmark performance per MHz
 
-This published comparison uses the pre-folding predictor. For current
-folding results see [branch prediction](#branch-prediction-and-instruction-invalidation).
-RC32 Cached uses **LLVM 23.1.7**, MULHU + ADDS + VSH, a 32-entry BTB and
-[direct SRAM](#benchmark-memory-configuration). Speed builds use Dhrystone
-`-O2`, tuned CoreMark `-O3` and Embench `-O3`. Both size columns compare
-matching Clang builds, not the binaries behind vendor-published scores.
+RC32 Cached uses [adaptive branch folding](#branch-prediction-and-instruction-invalidation),
+MULHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
+Clang 23.1.7 (`626f9d7bcc46`) targets `-mtune=branch-fold` for the applications:
+Dhrystone `-O2`, tuned CoreMark `-O3` and Embench `-O3`. The size columns use
+Clang builds, not the binaries behind vendor-published scores.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | Speed build size vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| RC32 Cached, SRAM | **1.4192** | **3.6708** | **1.0726** | **76.0%** | **95.1%** |
+| RC32 Cached, SRAM | **1.4555** | **4.1897** | **1.1556** | **76.3%** | **95.7%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-Giving each suite equal weight, RC32 delivers **1.0809×** the M4 reference
-throughput per MHz: the cube root of `(1.4192 / 1.25) × (3.6708 / 3.54) × 1.0726`.
-Embench counts once, as the geometric mean of 19 workloads. With caches
-instead of direct SRAM, the same RC32 Embench build scores **0.7854**.
+RC32 delivers **1.1678×** the M4 reference throughput per MHz, the geometric
+mean of the three suite ratios. Embench counts once, as the geometric mean
+of 19 workloads. With caches instead of direct SRAM, the same RC32
+Embench build scores **0.8457**.
 
 These are reference results, not a comparison on a common SoC. The cores
 use different memory systems and not all scores use the same compiler. Arm publishes
@@ -808,11 +807,11 @@ Flat image sizes in bytes, including startup and runtime but excluding
 
 | Target | Build | Dhrystone | CoreMark | Embench |
 |---|---|---:|---:|---:|
-| RC32 Cached | Speed | **2,001** | **10,696** | **5,721** |
+| RC32 Cached | Speed | **2,001** | **10,760** | **5,742** |
 | Cortex-M4 | Speed | 2,435 | 16,312 | 7,017 |
 | VexRiscv full max perf (uncompressed) | Speed | 3,124 | 14,952 | 7,798 |
 | VexRiscv LiteX / PicoRV32 (compressed) | Speed | 2,284 | 11,560 | 6,354 |
-| RC32 Cached | `-Os` | **1,640** | **6,784** | **4,725** |
+| RC32 Cached | `-Os` | **1,640** | **6,824** | **4,777** |
 | Cortex-M4 | `-Os` | 1,839 | 6,960 | 4,772 |
 | VexRiscv full max perf (uncompressed) | `-Os` | 2,856 | 9,964 | 6,485 |
 | VexRiscv LiteX / PicoRV32 (compressed) | `-Os` | 2,012 | 7,580 | 4,998 |
@@ -820,85 +819,54 @@ Flat image sizes in bytes, including startup and runtime but excluding
 The performance table lists hardware ISAs. For size, Clang/LLD 23.1.7
 builds all targets with software division, even where hardware division is
 available. M4 uses Thumb-2. VexRiscv full max perf targets `rv32i_zmmul`;
-LiteX and PicoRV32 share `rv32ic_zmmul` binaries. Only CoreMark `-Os` uses
-application LTO (100 iterations, native runtime).
+LiteX and PicoRV32 share `rv32ic_zmmul` binaries. CoreMark size builds use
+application LTO (100 iterations, native runtime); speed builds do not.
 
 Size percentages are geometric means of the three suite ratios to M4 before
-rounding. At `-Oz`, Cortex-M4 produces smaller images than RC32 in all three suites.
+rounding. At `-Os`, RC32 is smaller on Dhrystone and CoreMark; the Embench
+geometric mean is five bytes larger than M4. The RC32 speed image uses 5,000
+CoreMark iterations; the recorded M4 and RV32 speed images use 4,000.
+
+At `-Oz`, RC32 uses **1,624 / 6,784 / 4,686 bytes** for Dhrystone, CoreMark
+and the Embench geometric mean, respectively. Reproduce these size builds
+with `python3 -B tools/bench_jalz.py --root build/benchmark-oz --opts Oz --jobs 4`.
 
 #### Reproduce the published benchmarks
 
-To generate the comparison tables automatically, run:
+From the repository root after [host setup](../README.md#getting-started):
 
 ```sh
 make -j16 llvm-riscc coremark-fetch embench-fetch
-make benchmark-tables
-make benchmark-report  # regenerate Markdown from saved results only
+make benchmark-tables BENCHMARK_ROOT=build/benchmark-fold \
+  BENCHMARK_ARGS='--suites dhrystone coremark embench --tune branch-fold --iterations 5000'
+make benchmark-report BENCHMARK_ROOT=build/benchmark-fold  # saved results only
 ```
 
-`build/benchmark-tables/report.md` compares measured RC32 results with the
-recorded tables above. Other ISAs are published references, not new runs.
-`results.json` keeps per-image data, including RC16 controls. The default
-includes 4,000-iteration CoreMark runs on both memory systems; for a shorter
-check use `BENCHMARK_ARGS='--iterations 100'` (no qualified CoreMark score).
+`build/benchmark-fold/report.md` compares the measured results with the tables
+above. `results.json` contains per-image sizes and Verilator cycles for SRAM
+and caches. The [runner](../tools/benchmark_tables.py) tunes speed applications
+while keeping generic scheduling for the runtime archives, shared Embench
+driver and `-Os` comparison. CoreMark `-O3` also uses the [tuning flags](../tools/bench_jalz.py)
+for the application and runtime. Plain `make coremark` is not this build.
+
+Check the RC32 **SRAM** timing windows, not total simulation cycles or ISS counts:
+
+- **Dhrystone:** 391,033 loop cycles for 1,000 iterations;
+  `1000000000 / (1757 × 391033)` DMIPS/MHz.
+- **CoreMark:** both 5,000-iteration seeds must validate and run for at least
+  one billion clocks at 100 MHz. Performance takes 1,193,413,233 clocks; validation takes
+  1,195,165,299. Only performance contributes to `5000000000 / 1193413233`.
+  The cache path takes 1,244,112,694 and 1,242,520,643 clocks, respectively.
+  Use `--iterations 100` for a short check, not a qualified score.
+- **Embench:** geometric mean of the 19 Cortex-M4-relative rates at scale 1,
+  after one untimed warmup. Sizes use `base.size` and the performance seed
+  only for CoreMark.
+
 See [automatic benchmark tables](PROGRAMMING.md#automatic-benchmark-tables)
-for compiler comparisons, workload selection and stack profiling.
-
-To run the individual measurements instead:
-
-From the repository root, run these commands in order after [host setup](../README.md#getting-started).
-They build the project's toolchain, fetch the pinned sources and run the RC32
-measurements. These historical comparisons use generic scheduling. For the
-current branch-fold tuning, omit `RISCC_TUNE=generic` and use a separate
-`RISCC_FIRMWARE_BUILD` for CoreMark's custom runtime. Plain `make coremark`
-and `make embench` use different optimization levels from the recipes below.
-
-```sh
-make -j16 llvm-riscc coremark-fetch embench-fetch
-
-make -j16 RISCC_TUNE=generic RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
-  DHRYSTONE_OPT=-O2 BENCHMARK_CACHED_MEMORY=sram dhrystone
-
-make -j16 RISCC_TUNE=generic COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
-  RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
-  COREMARK_BUILD=build/coremark/rc32/fast-mulhu-adds-vsh \
-  RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-fast-mulhu-adds-vsh \
-  RISCC_CFLAGS="-O3 -fno-pic -fno-pie -fno-unwind-tables \
-    -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
-    -mllvm -inline-threshold=500 -mllvm -enable-loop-flatten \
-    -mllvm -greedy-reverse-local-assignment -mllvm -tail-dup-size=8 \
-    -mllvm -join-globalcopies=false" \
-  COREMARK_MAX_CYCLES=2000000000 COREMARK_MAX_INSNS=2000000000 \
-  COREMARK_TIMEOUT=900 coremark
-
-make -j16 RISCC_TUNE=generic RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
-  EMBENCH_OPT=-O3 EMBENCH_SCALE=1 EMBENCH_WARMUP=1 embench
-
-python3 -B tools/bench_jalz.py --root build/benchmark-size --opts Os --jobs 8
-```
-
-Use the passing **SRAM** runs, not total simulation cycles or ISS counts:
-
-- **Dhrystone:** `cached-sram-dsp` reports 401,029 loop cycles for 1,000
-  iterations. Compute `1000000000 / (1757 × loop_cycles)`.
-- **CoreMark:** in `build/coremark/rc32/fast-mulhu-adds-vsh/results-rtl.json`,
-  read `coremark_per_mhz` from the `performance` run with `core=sram` after
-  both seed sets pass (1,089,684,395 timed cycles for 4,000 iterations).
-- **Embench:** read `relative_throughput_per_mhz.sram` in
-  `build/embench/rc32/O3/mulhu-adds-vsh/scale1-warm1/results-rtl.json`.
-- **Speed image sizes:** measure `dhrystone.bin` and the performance
-  `coremark.bin` in bytes. Take the geometric mean of `image_bytes` for
-  the 19 `sram` runs in the Embench report.
-- **`-Os` sizes:** use the three `32 Os` suite summaries, excluding `local`.
-  The raw sizes are `base.size` in `build/benchmark-size/results.json`;
-  use the performance image only for CoreMark.
-
-The other cores are reference inputs, not outputs of these commands.
-The [cross-target Embench recipe](PROGRAMMING.md#embench) rebuilds the M4
-and compressed RV32 `-Os` images. M4 and RV32 speed builds use the same
-optimization levels and CoreMark tuning flags as RC32, including 4,000
-iterations. The repository does not include the other targets' Dhrystone
-and CoreMark size fixtures or the RISC-V RTL benchmark harnesses.
+for compiler comparisons. Other ISAs are reference inputs, not new runs.
+The [cross-target Embench recipe](PROGRAMMING.md#embench) rebuilds M4 and
+compressed RV32 `-Os` images. The repository does not include the other
+targets' Dhrystone and CoreMark size fixtures or the RISC-V RTL harnesses.
 
 #### FPGA size and clock comparison
 
@@ -915,7 +883,8 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Cached + MULHU (with RF) | 2 KiB I-cache + 2 KiB D-cache, 32-entry BTB, DSP multiply/high product, `MULH=1` | Agilex 3 | 760.5 ALMs | 209.82 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,288 LUT4 sites | 67.35 | [9/9 routes pass](#current-folding-rtl) |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 905.9 ALMs | 201.53 | [7/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | Artix-7 | 125 LUT6 sites | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Cyclone V | 1,166 ALMs | 141 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
@@ -931,12 +900,14 @@ carry and packing resources also differ across FPGA families.
 
 Both ECP5 Nano rows use the median Fmax over seeds 1–128 and one EBR for
 the register file. The Agilex 3 rows include MLAB register files and use
-Quartus Pro 26.1, device `A3CZ135BB18AE7S`, seed 1 and the post-fit
-restricted-Fmax estimate. On Agilex 3, Nano, Min `/1` and Full `/32` use
-no block RAM or DSP blocks. Cached's ALM count includes the MLAB register
+Quartus Pro 26.1, device `A3CZ135BB18AE7S`, and post-fit restricted Fmax.
+Cached uses medians over seeds 1–9. The ECP5 Cached mapping includes the
+distributed RF and uses two EBRs and four DSP blocks. Other Agilex rows use
+seed 1. Nano, Min `/1` and Full `/32` use
+no block RAM or DSP blocks. The Agilex Cached ALM count includes the MLAB register
 file and cache metadata; Cached also uses two M20Ks, with Quartus estimating
 two DSP blocks needed after dense packing.
-The source snapshot for this fit matches the current RTL. VexRiscv reports
+VexRiscv reports
 its fastest Cyclone V speed grade with neutral synthesis options and an
 aggressive clock constraint; those conditions differ from the Agilex fit.
 
@@ -970,7 +941,8 @@ compact ABC mappings, use the individual Make targets, setting `PNR_SEED`
 and forcing a rebuild for each route, e.g.
 `make -B PNR_SEED=1 build/fmax/ecp5/rc32/sys/32.mhz`.
 
-To reproduce only the recorded Cached ECP5 area and timing recipes:
+To reproduce the Cached ECP5 DSP-only recipes at seed 1 (replace `dsp`
+with `dsp-mulh-vsh-adds` for Full):
 
 ```sh
 make -j6 PNR_SEED=1 \
@@ -981,7 +953,8 @@ make -j6 PNR_SEED=1 \
   build/fmax/ecp5/cached/dsp.mhz build/fmax/ecp5/cached32/dsp.mhz
 ```
 
-For Cached, `ecp5-lutram` reports minimum area. Use `ecp5-timed` with the
+For each additional seed, force a new route with `-B PNR_SEED=N` on the
+`.mhz` targets. `ecp5-lutram` reports minimum area. Use `ecp5-timed` with the
 corresponding Fmax for efficiency calculations. Both include the LUTRAM
 register file and both caches.
 
@@ -1092,8 +1065,10 @@ underrun blanks the affected row.
 Each word is 32 bits. Icepi needs two transfers per word on its 16-bit bus;
 Atum and DE23-Lite transfer a word per clock on their 32-bit buses. Both
 Agilex boards use IS42VM32160G-6BLI SDRAM with CAS latency 3 and registered
-I/O. The demo builds check the complete SoC at 200 MHz: `sys_clk` must
-reach that restricted Fmax and all reported timing slacks must be nonnegative.
+I/O. The fitter reserves 0.650 ns of CPU setup uncertainty for internal
+routing. Final analysis uses derived uncertainty. The complete SoC must
+reach 200 MHz restricted Fmax on `sys_clk` with all reported timing slacks
+nonnegative.
 
 Shared test logic: [boards/shared/test/sdram](../boards/shared/test/sdram).
 
@@ -1157,9 +1132,9 @@ The CPU arithmetic, full 64 MiB memory and benchmark verification checks passed.
 
 The [Icepi demo](../boards/icepi_zero) targets RC32 Cached at 66.67 MHz and
 scales the 640×360 framebuffer 2× to 1280×720 DVI at 60 Hz.
-The build uses 4,301 packed `TRELLIS_COMB` cells, 1,562 registers, 12 EBRs
-and three DSP blocks. At routing seed 1, CPU Fmax is 67.28 MHz and SDRAM
-Fmax is 172.35 MHz. All five internal clock targets pass.
+The build uses 4,471 packed `TRELLIS_COMB` cells, 1,647 registers, 12 EBRs
+and three DSP blocks. At routing seed 1, CPU Fmax is 69.33 MHz and SDRAM
+Fmax is 173.04 MHz. All five internal clock targets pass.
 
 ```sh
 make icepi-zero-demo-iss
@@ -1286,8 +1261,8 @@ quartus_pgm -c "Atum A3 Nano [USB-0]" -m jtag \
   -o "p;build/atum_a3_nano/quartus/output_files/atum_a3_nano.sof"
 ```
 
-The seed-1 build uses 1,659 ALMs and reaches 201.53 MHz restricted on the
-CPU clock. All 35 timing checks pass (minimum reported slack +0.000 ns).
+The seed-1 build uses 1,663 ALMs and reaches 201.53 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.007 ns).
 
 Persistent QSPI programming is outside the normal flow; see Terasic's
 [Atum A3 Nano documentation](https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=44&Language=English&No=1373&PartNo=4).
@@ -1314,8 +1289,8 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,710 ALMs and reaches 201.53 MHz restricted on the
-CPU clock. All 35 timing checks pass (minimum reported slack +0.006 ns).
+The seed-1 build uses 1,721 ALMs and reaches 201.53 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.012 ns).
 
 ## Appendix. Cached options
 
@@ -1350,10 +1325,66 @@ unchanged.
 
 ### Cached option measurements
 
-The option comparisons below use the pre-folding predictor, LLVM 23.1.7
-and MULHU throughout the RC32 software benchmarks.
-These comparisons use Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations,
-not the 4,000 used for the published score) and Embench `-O3` (19 workloads).
+#### Current folding RTL
+
+The 32-row RC32 fixture uses MULHU + ADDS + VSH and the same binaries on
+both memory paths. Both CoreMark seeds pass validation and the ten-second
+minimum at 100 MHz with 5,000 iterations. The 100-iteration runs are for
+predictor comparisons only, not qualified scores.
+
+| Memory | DMIPS/MHz | CoreMark/MHz (5,000) | CM100/MHz | Embench/MHz (M4 = 1) |
+|---|---:|---:|---:|---:|
+| Direct SRAM | 1.4555 | 4.1897 | 4.1896 | 1.1556 |
+| Caches | 1.0470 | 4.0189 | 4.0186 | 0.8457 |
+
+Standalone timing with both caches. Full enables MULHU, ADDS and VSH;
+DSP uses none of the three. Area is for the timed mapping, including the
+RF. The gates are 67 MHz on ECP5 and 200 MHz restricted on Agilex 3.
+
+| Configuration | Timed area | Min / median / max MHz | Passing |
+|---|---:|---:|---:|
+| ECP5 RC16 DSP | 1,385 sites / 471 FF | 68.06 / 70.50 / 73.17 | 9/9 |
+| ECP5 RC16 Full | 1,446 sites / 496 FF | 67.65 / 69.21 / 72.49 | 9/9 |
+| ECP5 RC32 DSP | 2,101 sites / 718 FF | 67.11 / 68.40 / 69.62 | 9/9 |
+| ECP5 RC32 Full | 2,288 sites / 759 FF | 67.10 / 67.35 / 69.96 | 9/9 |
+| Agilex RC16 DSP | 559.0 ALMs | 205.38 / 208.99 / 217.96 | 9/9 |
+| Agilex RC16 Full | 594.2 ALMs | 204.42 / 205.21 / 209.95 | 9/9 |
+| Agilex RC32 DSP | 810.1 ALMs | 192.60 / 201.09 / 207.60 | 6/9 |
+| Agilex RC32 Full | 905.9 ALMs | 196.81 / 201.53 / 214.00 | 7/9 |
+
+<details>
+<summary>Standalone Fmax by routing seed (MHz)</summary>
+
+| Configuration | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ECP5 RC16 DSP | 68.54 | 70.50 | 70.95 | 73.17 | 69.17 | 70.20 | 71.34 | 70.99 | 68.06 |
+| ECP5 RC16 Full | 69.65 | 68.77 | 71.12 | 68.36 | 69.16 | 72.49 | 67.65 | 69.21 | 71.49 |
+| ECP5 RC32 DSP | 69.62 | 68.40 | 67.11 | 68.43 | 67.90 | 67.13 | 68.79 | 68.07 | 68.57 |
+| ECP5 RC32 Full | 68.76 | 67.55 | 67.15 | 67.35 | 67.28 | 67.10 | 69.77 | 67.33 | 69.96 |
+| Agilex RC16 DSP | 205.59 | 212.27 | 217.96 | 207.77 | 208.99 | 205.38 | 208.99 | 209.25 | 215.56 |
+| Agilex RC16 Full | 204.62 | 205.38 | 205.21 | 207.94 | 209.03 | 204.92 | 209.95 | 204.42 | 204.42 |
+| Agilex RC32 DSP | 201.53 | 207.60 | 192.60 | 201.53 | 195.35 | 201.53 | 201.09 | 200.72 | 198.37 |
+| Agilex RC32 Full | 203.58 | 197.75 | 196.81 | 201.53 | 201.53 | 214.00 | 201.53 | 211.06 | 201.53 |
+
+</details>
+
+The RC32 DSP and Full ECP5 timing recipes use `dff`, heap timing weight 90
+and `--tmg-ripup`. RC16 Full and RC32 Full use the same mapping for area
+and timing. The previous packed RC32 Full predictor reached 67.99 MHz at
+2,294 timed sites on ECP5 and 205.42 MHz at 908.8 median ALMs on Agilex.
+At equal clocks, cached throughput per area improves 0.40% on ECP5 and
+0.87% on Agilex. At routed frequency it falls 0.55% and 0.83%, respectively,
+using each target's BTB size and the median of the per-route MHz/area ratios.
+These measurements do not qualify other combinations of arithmetic options.
+
+#### Historical pre-folding comparisons
+
+Both tables below predate folding. The historical 4,000-iteration comparison
+used 1.4192 DMIPS/MHz, 3.6708 CoreMark/MHz and 1.0726 Embench/MHz for the
+pre-folding core and 1.4371, 3.9749 and 1.1105 for taken-only chaining.
+Neither is the current cross-core comparison. The extension sweep below
+uses LLVM 23.1.7 and MULHU throughout:
+Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations) and Embench `-O3`.
 
 | Memory | Additional options | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) |
 |---|---|---:|---:|---:|
@@ -1391,18 +1422,6 @@ All rows in the FPGA table include both caches and the distributed register file
 | RC32 Cached | ADDS | 1873 | 1886 | 68.88 | 721.1 | 211.19 |
 | RC32 Cached | MULH + ADDS | 1970 | 1999 | 70.15 | 760.0 | 212.63 |
 | RC32 Cached | MULH + ADDS + VSH | 2049 | 2062 | 69.45 | 839.3 | 206.27 |
-
-The table above records pre-folding measurements. With folding and all three
-options enabled, the standalone medians across seeds 1–9 are:
-
-| Core | ECP5 area sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
-|---|---:|---:|---:|---:|---:|
-| RC16 Cached | 1458 | 1458 | 71.05 | 603.9 | 204.00 |
-| RC32 Cached | 2301 | 2294 | 67.99 | 908.8 | 205.42 |
-
-The full configuration's timing does not extend to every subset. The
-[Agilex RC32 partial-extension sweeps](CACHED_MODELS.md#timing-qualification)
-with MULH, VSH, MULH + VSH or MULH + ADDS missed 200 MHz by median.
 
 See [`mk/measure.mk`](../mk/measure.mk) for synthesis options and
 heap timing weights, and [`CACHED_RECIPES`](../tools/agilex_core_characterize.py)

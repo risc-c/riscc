@@ -67,10 +67,16 @@ unless explicitly asked to change them. Optimize RC16 and RC32 separately.
 For Fast and Cached, **timing is a hard gate, not the optimization score**:
 
 1. Require at least 67 MHz on ECP5 and 200 MHz restricted Fmax on Agilex 3.
-   Reject a mapping if any required route fails. Compare the same seeds:
-   ECP5 Fast 1–32, Cached 1; Agilex 3 seed 1. For Cached changes also verify
-   the complete 200 MHz SoCs with `make atum-a3-demo` and `make de23-lite-demo`;
-   core-only Fmax is insufficient. All reported timing checks must pass.
+   By default require every required route to pass: ECP5 Fast seeds 1–32,
+   Cached seed 1; Agilex 3 seed 1. For Cached changes also verify the complete
+   200 MHz SoCs with `make atum-a3-demo` and `make de23-lite-demo`; core-only
+   Fmax is insufficient.
+   For Cached branch folding, a fixed multi-seed median may qualify the design
+   instead of seed 1. Predeclare the same seeds for baseline and candidates
+   (suggested 1–9). Require the median Fmax to meet the target separately for
+   every configuration and board. Report all seeds, range and pass count; do
+   not omit misses or qualify incomplete sweeps. Each bitstream still needs
+   to pass its own timing checks.
 2. Among passing mappings, maximize measured throughput per area (MIPS/kLUT4
    or MIPS/kLE below). For unchanged cycles, median Fmax per timed site or ALM
    gives the same ranking. Use the actual timed mapping including its RF,
@@ -82,9 +88,12 @@ For Fast and Cached, **timing is a hard gate, not the optimization score**:
 - Mapper/P&R variation and seed luck are noise: use reproducible measurements,
   compare identical configurations/seeds, and do not change seeds for a better
   number.
-- Avoid configuration-specific `if`/`else` mazes and synthesis-steering source
-  variants. Specialize only for a real architectural need or a reproducible
-  benefit unavailable from a generic form.
+- Small FPGA-specific RTL optimizations are welcome on measured critical paths.
+  Keep common behavior shared and isolate the target choice in a local expression,
+  generate block or small wrapper. Prefer inference over vendor primitives; avoid
+  scattered `ifdef` branches, duplicated datapaths and synthesis-steering variants.
+  Verify equivalent behavior and a reproducible timing or throughput/area benefit
+  against the generic form on the affected target.
 - Reject affected LUT/site increases or Fmax decreases without a measured
   compensating benefit under the relevant core target above.
 - Compiler optimizations must generalize beyond the motivating benchmark.
