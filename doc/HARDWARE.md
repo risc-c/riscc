@@ -270,14 +270,16 @@ caches it gains 1.79% over taken-only folding at equal clocks.
 
 The [packed single-target implementation](CACHED_MODELS.md#packed-single-target-implementation)
 passed the fixed seeds 1–9 median timing gate.
-With all three arithmetic options, RC32 reached **68.18 MHz** on ECP5
-(2,306 LUT4 sites, 6/9 passing). On Agilex 3 the compact mapping reached
-**200.68 MHz** restricted at **906.0 median ALMs** (5/9 passing), versus
-206.02 MHz and 1,003.2 ALMs with balanced synthesis (7/9). Under the same
-compact settings the earlier taken-only predictor reached 206.48 MHz at 882.6 ALMs
-(8/9), giving it better cached throughput per kLE. With the standard
-DSP-only demo configuration, median system clocks were **201.53 MHz** on
-Atum A3 Nano (5/9 passing) and **201.41 MHz** on DE23-Lite (7/9 passing).
+With all three arithmetic options, RC32 reached **67.99 MHz** on ECP5
+(2,294 timed LUT4 sites, 6/9 passing). On Agilex 3, reducing the upper two
+bytes for the R0 zero check before the product mux gives **205.42 MHz**
+restricted at **908.8 median ALMs** (9/9 passing). This improves median
+throughput per kLE by 1.84% over the previous compact mapping (200.68 MHz,
+906.0 ALMs, 5/9) without changing cycles. Under the same compact settings the
+earlier taken-only predictor reached 206.48 MHz at 882.6 ALMs (8/9), giving
+it better cached throughput per kLE. With the standard DSP-only demo
+configuration, median system clocks were **200.20 MHz** on Atum A3 Nano
+(7/9 passing) and **200.96 MHz** on DE23-Lite (5/9 passing).
 Each board image must also pass its own timing checks.
 
 `make bench-cached` measures both memory paths. With caches the eight kernels
@@ -589,7 +591,7 @@ the area of the same timed design.
 | RC32 Fast DSP | 778 | 870 | 873 | 402.0 |
 | RC32 Fast soft | 893 | 980 | 980 | 401.1 |
 | RC16 Cached DSP | — | 1389 | 1394 | 556.1 |
-| RC32 Cached DSP | — | 2095 | 2104 | 890.9 |
+| RC32 Cached DSP | — | 2092 | 2104 | 890.9 |
 
 All three block-RAM Nano configurations use one EBR. Only Nano ECP5 RAM
 includes [program and data memory](#ecp5-memory-options) in that block.
@@ -651,8 +653,8 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 112.89 | 268.74 |
 | RC32 Fast DSP | 103.76 | 229.31 |
 | RC32 Fast soft | 98.96 | 252.40 |
-| RC16 Cached DSP | 73.16 | 208.38 |
-| RC32 Cached DSP | 68.72 | 200.76 |
+| RC16 Cached DSP | 71.68 | 206.31 |
+| RC32 Cached DSP | 68.18 | 200.76 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32. Cached uses medians over
 seeds 1–9, including the median of each route's throughput/area ratio.
@@ -689,7 +691,7 @@ measures equivalent work rather than Execute-stage issues.
 | Nano ECP5 RAM | 2.41 | — | 32.6 | — |
 | RC16 Fast DSP | 84.79 | 187.47 | 165.9 | 276.2 |
 | RC16 Fast soft | 76.52 | 182.16 | 135.9 | 260.7 |
-| RC16 Cached DSP | 66.15 | 188.74 | 47.5 | 114.8 |
+| RC16 Cached DSP | 64.81 | 186.86 | 46.5 | 114.6 |
 
 ### RC32 benchmark throughput
 
@@ -709,7 +711,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 0.81656 | 53.51 | 136.49 | 54.6 | 115.4 |
 | RC32 Fast DSP | 0.83452 | 67.30 | 148.73 | 77.1 | 125.4 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 59.53 | 174.01 | 28.3 | 66.2 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 59.06 | 174.01 | 28.1 | 66.2 |
 
 ¹ The Dhrystone column retains the original FPGA comparison, including the
 pre-folding predictor for Cached.
@@ -1312,7 +1314,7 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,710 ALMs and reaches 201.41 MHz restricted on the
+The seed-1 build uses 1,710 ALMs and reaches 201.53 MHz restricted on the
 CPU clock. All 35 timing checks pass (minimum reported slack +0.006 ns).
 
 ## Appendix. Cached options
@@ -1395,8 +1397,12 @@ options enabled, the standalone medians across seeds 1–9 are:
 
 | Core | ECP5 area sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
 |---|---:|---:|---:|---:|---:|
-| RC16 Cached | 1458 | 1458 | 70.66 | 603.9 | 207.00 |
-| RC32 Cached | 2293 | 2306 | 68.18 | 906.0 | 200.68 |
+| RC16 Cached | 1458 | 1458 | 71.05 | 603.9 | 204.00 |
+| RC32 Cached | 2301 | 2294 | 67.99 | 908.8 | 205.42 |
+
+The full configuration's timing does not extend to every subset. The
+[Agilex RC32 partial-extension sweeps](CACHED_MODELS.md#timing-qualification)
+with MULH, VSH, MULH + VSH or MULH + ADDS missed 200 MHz by median.
 
 See [`mk/measure.mk`](../mk/measure.mk) for synthesis options and
 heap timing weights, and [`CACHED_RECIPES`](../tools/agilex_core_characterize.py)

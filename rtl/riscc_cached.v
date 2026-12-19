@@ -1128,10 +1128,22 @@ module riscc_cached_pipe #(
     wire multiply_result = in_mul || in_mul_high;
     wire result_high = result_zero || (!result_alu && !multiply_result);
     wire result_low = !result_zero && !result_alu && (multiply_result || !x_compare);
-    wire [XLEN-1:0] x_result = result_high ?
+
+    // Only the full Agilex RC32 mapping benefits from reducing the upper
+    // bytes before the final mux: those bits wait for the DSP cross products.
+`ifdef RISCC_ECP5
+    localparam SPLIT_PRODUCT_FLAGS = 0;
+`else
+    localparam SPLIT_PRODUCT_FLAGS = XLEN == 32 && HAS_MULH && HAS_VSH && (ADDS != 0);
+`endif
+    wire [XLEN-1:0] non_mul_result = result_high ?
         (result_low ? run_result :
             {{(XLEN-1){1'b0}}, compare_value && !result_zero}) :
-        (result_low ? mul_write_data : address_result);
+        address_result;
+    wire use_product = !result_high && result_low;
+    wire [XLEN-1:0] x_result = SPLIT_PRODUCT_FLAGS ?
+        (use_product ? mul_write_data : non_mul_result) :
+        (result_high ? non_mul_result : (result_low ? mul_write_data : address_result));
 
     always @(posedge clk) begin
         if (rst) begin
@@ -1177,7 +1189,9 @@ module riscc_cached_pipe #(
                 if (rf_we && data_pending_q && !(|w_dst_q))
                     r0_nonzero_q[flag_byte] <= load_nonzero;
                 if (flags_from_execute)
-                    r0_nonzero_q[flag_byte] <= |x_result[flag_byte*8 +: 8];
+                    r0_nonzero_q[flag_byte] <= !SPLIT_PRODUCT_FLAGS || flag_byte < 2 ?
+                        |x_result[flag_byte*8 +: 8] : use_product ?
+                        |mul_write_data[flag_byte*8 +: 8] : |non_mul_result[flag_byte*8 +: 8];
             end
         end
     endgenerate

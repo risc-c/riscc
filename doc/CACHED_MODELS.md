@@ -289,10 +289,10 @@ CoreMark/MHz qualification above is a direct-SRAM **32-row** measurement.
 
 | Configuration | ECP5 sites | MHz (pass) | Agilex ALMs | Restricted MHz (pass) |
 |---|---:|---:|---:|---:|
-| RC16 DSP | 1394 | 73.16 (9/9) | 556.1 | 208.38 (9/9) |
-| RC16 full | 1458 | 70.66 (9/9) | 603.9 | 207.00 (9/9) |
-| RC32 DSP | 2104 | 68.72 (8/9) | 890.9 | 200.76 (7/9) |
-| RC32 full | 2306 | 68.18 (6/9) | 906.0 | 200.68 (5/9) |
+| RC16 DSP | 1394 | 71.68 (9/9) | 556.1 | 206.31 (9/9) |
+| RC16 full | 1458 | 71.05 (9/9) | 603.9 | 204.00 (9/9) |
+| RC32 DSP | 2104 | 68.18 (7/9) | 890.9 | 200.76 (7/9) |
+| RC32 full | 2294 | 67.99 (6/9) | 908.8 | 205.42 (9/9) |
 
 For Agilex RC32 full the compact mapping uses High Performance Effort,
 3.750 ns, `OPTIMIZATION_TECHNIQUE AREA` and two additional QSF assignments
@@ -303,15 +303,23 @@ set_global_assignment -name MUX_RESTRUCTURE OFF
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"
 ```
 
-Restricted Fmax ranged from 196.81 to 201.53 MHz. All nine setup-only
-results exceeded 200 MHz, but four routes missed the DSP minimum period.
-Compared with balanced synthesis, the compact mapping reduces median area
-by 9.69% and improves median clock/area by 8.92%. It is **not** an efficiency
-win over the taken-only predictor with the same settings: that control reached
-882.6 ALMs at 206.48 MHz (8/9). Including the 1.79% equal-clock cached
-four-suite speedup, projected throughput per kLE is 4.46% lower.
+On full Agilex RC32, bits 31:16 of the low product depend on late DSP cross
+products. For each of those two bytes, Execute reduces the product and
+non-product results separately and selects one bit for the R0 zero shadow.
+The low bytes and other configurations reduce the selected result. The
+configuration choice is static; no predictor state, register port or cycle
+is added. All 31 LLVM `626f9d7bcc46` images matched the previous RTL's
+cycles and counters with 32 rows, both with caches and on direct SRAM.
 
-For more timing margin, High Performance Effort at 4.000 ns with balanced
+The previous compact mapping reached 906.0 ALMs and 200.68 MHz (5/9);
+four routes passed setup but missed the DSP minimum period. The split raises
+median restricted Fmax by 4.74 MHz for 2.8 ALMs and improves the median of
+per-route MHz/ALM by 1.84%. The taken-only predictor with the same settings
+reached 882.6 ALMs at 206.48 MHz (8/9). Using the earlier `c957ab336e20`
+equal-clock cached four-suite gain of 1.79%, projected throughput per kLE
+is still 2.71% below that control.
+
+Before the split, High Performance Effort at 4.000 ns with balanced
 synthesis (omit all three overrides) gave 1,003.2 ALMs at 206.02 MHz (7/9).
 The earlier area recipe without the mux and shifter overrides gave 923.8
 ALMs but only 196.81 MHz restricted, 1/9 passing. With the same balanced
@@ -331,16 +339,26 @@ The boards use DSP only. Standalone ECP5 and Agilex 3 gates are 67 and 200 MHz.
 
 | Target | Min–max | Pass | Seeds 1–9 |
 |---|---:|---:|---|
-| ECP5 RC16 DSP | 70.71–75.95 | 9/9 | 71.21 75.67 71.61 73.16 70.97 75.95 70.71 73.53 74.04 |
-| ECP5 RC16 full | 69.50–73.49 | 9/9 | 70.66 69.50 69.87 70.85 71.12 69.68 70.44 71.83 73.49 |
-| ECP5 RC32 DSP | 61.17–72.71 | 8/9 | 72.71 67.63 69.22 68.72 67.29 61.17 68.48 69.04 72.06 |
-| ECP5 RC32 full | 65.20–69.62 | 6/9 | 66.28 67.80 69.14 68.94 66.60 68.53 69.62 65.20 68.18 |
-| Agilex RC16 DSP | 201.13–212.49 | 9/9 | 201.13 205.00 210.17 208.38 204.75 210.53 204.54 212.49 208.77 |
-| Agilex RC16 full | 202.27–219.68 | 9/9 | 208.86 204.04 209.82 219.68 202.51 207.00 202.27 202.92 207.51 |
+| ECP5 RC16 DSP | 69.26–77.37 | 9/9 | 69.26 73.72 70.85 71.68 70.65 74.26 72.26 70.63 77.37 |
+| ECP5 RC16 full | 67.05–72.90 | 9/9 | 71.05 71.90 72.90 72.38 70.31 67.05 70.36 72.35 70.69 |
+| ECP5 RC32 DSP | 66.42–71.24 | 7/9 | 66.66 66.42 68.18 70.40 67.75 70.71 71.24 68.99 67.20 |
+| ECP5 RC32 full | 64.16–70.70 | 6/9 | 66.87 67.15 69.02 68.34 66.51 67.99 64.16 68.08 70.70 |
+| Agilex RC16 DSP | 203.79–212.63 | 9/9 | 211.51 206.31 205.34 205.21 203.79 210.53 204.54 212.63 210.79 |
+| Agilex RC16 full | 200.84–222.87 | 9/9 | 209.07 202.39 209.82 222.87 202.51 207.86 201.61 204.00 200.84 |
 | Agilex RC32 DSP | 196.81–201.53 | 7/9 | 201.53 198.57 201.53 200.76 200.32 200.24 196.81 201.05 201.53 |
-| Agilex RC32 full | 196.81–201.53 | 5/9 | 200.68 201.53 196.81 196.81 201.53 196.81 196.81 201.53 201.53 |
-| Atum A3 Nano | 197.94–201.53 | 5/9 | 201.53 201.53 197.94 201.53 198.41 201.53 198.22 198.02 201.53 |
-| DE23-Lite | 194.55–201.53 | 7/9 | 201.41 194.55 199.32 200.48 201.53 201.53 200.40 201.53 201.53 |
+| Agilex RC32 full | 201.45–213.40 | 9/9 | 205.42 201.53 207.94 201.53 201.53 201.45 212.54 213.40 211.42 |
+| Atum A3 Nano | 198.29–201.53 | 7/9 | 201.53 201.53 198.29 201.53 198.41 201.37 200.20 200.00 200.04 |
+| DE23-Lite | 194.55–201.53 | 5/9 | 201.53 194.55 199.32 200.96 201.53 201.53 199.72 201.53 199.84 |
+
+These additional Agilex RC32 DSP configurations **do not qualify** at 200 MHz.
+Each also missed the median gate before the split. They retain the unsplit path.
+
+| Options | ALMs | Min / median / max MHz | Pass | Seeds 1–9 MHz |
+|---|---:|---|---:|---|
+| MULH | 872.3 | 196.81 / 196.81 / 211.33 | 3/9 | 196.81 199.36 201.53 200.32 196.81 196.81 196.81 196.81 211.33 |
+| VSH | 893.6 | 189.75 / 196.81 / 197.12 | 0/9 | 192.75 196.81 196.81 196.81 190.37 196.81 193.42 197.12 189.75 |
+| MULH + VSH | 919.4 | 188.22 / 192.79 / 196.81 | 0/9 | 196.81 196.35 192.46 192.79 188.22 194.74 195.92 192.01 192.16 |
+| MULH + ADDS | 880.7 | 192.23 / 196.81 / 196.81 | 0/9 | 192.23 196.81 196.81 196.81 196.81 196.81 196.81 196.81 196.81 |
 
 ## Recovery cost
 
