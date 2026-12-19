@@ -57,18 +57,15 @@ endif
 .PHONY: coremark coremark-build coremark-iss coremark-check coremark-fetch \
 	coremark-build32 coremark-iss32 coremark-rtl32
 coremark: coremark-check
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(COREMARK_OPT) coremark-rtl32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(COREMARK_OPT) coremark-rtl32
 coremark-build: coremark-fetch
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(COREMARK_OPT) coremark-build32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(COREMARK_OPT) coremark-build32
 coremark-full32: coremark-check
 	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES= \
 	  RISCC_LIB_OPT=$(COREMARK_OPT) COREMARK_BUILD=$(COREMARK_FULL32_BUILD) \
 	  coremark-full32-rtl32
 coremark-iss: coremark-check
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(COREMARK_OPT) coremark-iss32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(COREMARK_OPT) coremark-iss32
 coremark-fetch:
 	$(PYTHON) tools/fetch_coremark.py
 

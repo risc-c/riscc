@@ -258,7 +258,7 @@ Indirect transfers cannot start or extend a shortcut.
 With chained folding and `-mtune=branch-fold`, RC32 Cached on direct SRAM
 (32-entry BTB, block RF, MULHU + ADDS + VSH) reaches **1.4371 DMIPS/MHz**
 (`-O2`), **4.1447 CoreMark/MHz** (tuned `-O3`, 5,000 iterations) and
-**1.1419 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
+**1.1492 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
 These scores include compiler tuning, not just the hardware change.
 
 For predictor experiments, `make test-cached-models` compares RC32 direct-SRAM
@@ -846,15 +846,18 @@ To run the individual measurements instead:
 
 From the repository root, run these commands in order after [host setup](../README.md#getting-started).
 They build the project's toolchain, fetch the pinned sources and run the RC32
-measurements. Plain `make coremark` and `make embench` use different defaults.
+measurements. These historical comparisons use generic scheduling. For the
+current branch-fold tuning, omit `RISCC_TUNE=generic` and use a separate
+`RISCC_FIRMWARE_BUILD` for CoreMark's custom runtime. Plain `make coremark`
+and `make embench` use different optimization levels from the recipes below.
 
 ```sh
 make -j16 llvm-riscc coremark-fetch embench-fetch
 
-make -j16 RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
+make -j16 RISCC_TUNE=generic RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
   DHRYSTONE_OPT=-O2 BENCHMARK_CACHED_MEMORY=sram dhrystone
 
-make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
+make -j16 RISCC_TUNE=generic COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
   RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
   COREMARK_BUILD=build/coremark/rc32/fast-mulhu-adds-vsh \
   RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-fast-mulhu-adds-vsh \
@@ -866,7 +869,7 @@ make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=4000 \
   COREMARK_MAX_CYCLES=2000000000 COREMARK_MAX_INSNS=2000000000 \
   COREMARK_TIMEOUT=900 coremark
 
-make -j16 RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
+make -j16 RISCC_TUNE=generic RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
   EMBENCH_OPT=-O3 EMBENCH_SCALE=1 EMBENCH_WARMUP=1 embench
 
 python3 -B tools/bench_jalz.py --root build/benchmark-size --opts Os --jobs 8

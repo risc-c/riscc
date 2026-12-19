@@ -1,20 +1,5 @@
-FIRMWARE_RULES := Makefile mk/firmware.mk
-
-# Keep library variants separate so changing optimization cannot reuse stale
-# archives. The default retains the established compact-runtime paths.
-RISCC_TARGET_FEATURES ?=
-RISCC_FEATURE_FLAGS := $(addprefix -m,$(RISCC_TARGET_FEATURES))
-RISCC_FEATURE_EMPTY :=
-RISCC_FEATURE_SPACE := $(RISCC_FEATURE_EMPTY) $(RISCC_FEATURE_EMPTY)
-# Sort feature names before incorporating them into an archive directory.  The
-# empty list deliberately preserves all pre-existing no-feature paths.
-RISCC_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(sort $(RISCC_TARGET_FEATURES)))
-RISCC_FEATURE_RUNTIME_SUFFIX := $(if $(RISCC_FEATURE_TAG),-$(RISCC_FEATURE_TAG))
-RISCC_LIB_OPT ?= -Oz
-ifeq ($(filter $(RISCC_LIB_OPT),-O0 -O1 -O2 -O3 -Os -Oz),)
-$(error RISCC_LIB_OPT must be -O0, -O1, -O2, -O3, -Os or -Oz)
-endif
-RISCC_RUNTIME_SUFFIX := $(RISCC_FEATURE_RUNTIME_SUFFIX)$(if $(filter -Oz,$(RISCC_LIB_OPT)),,$(RISCC_LIB_OPT))
+FIRMWARE_RULES := Makefile mk/firmware.mk firmware/target.mk
+include firmware/target.mk
 
 RISCC_XLEN ?= 16
 ifeq ($(filter $(RISCC_XLEN),16 32),)
@@ -56,7 +41,7 @@ SIM_PROFILE_FLAGS := $(SIM_FLAGS_$(PROFILE)) \
 	$(patsubst adds,--adds,$(filter adds,$(RISCC_TARGET_FEATURES))) \
 	$(patsubst vsh,--vsh,$(filter vsh,$(RISCC_TARGET_FEATURES)))
 RISCC_ASFLAGS ?= -ffreestanding
-RISCC_CFLAGS ?= $(if $(filter nano min,$(PROFILE)),-Oz,-Os) -fno-pic -fno-pie \
+RISCC_CFLAGS ?= $(RISCC_APP_OPT) -fno-pic -fno-pie \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables \
 	-ffunction-sections -fdata-sections
 RISCC_CXXFLAGS ?= $(RISCC_CFLAGS) -std=c++17 -fno-exceptions -fno-rtti \

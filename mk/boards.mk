@@ -69,7 +69,7 @@ icepi-zero-test-bit: icepi-zero-demo-bit icepi-zero-test-bin tools/update_ecp5_b
 DEMO_RAM_LENGTH ?= 0x4000
 # Board images use RC32 Full and compact libraries, independent of application
 # defaults. Their fixed runtime directory is separate from application builds.
-DEMO_TARGET_FLAGS := --target=riscc-none-elf -mcpu=full -mrc32 -DRISCC_BOARD_DEMO
+DEMO_TARGET_FLAGS := --target=riscc-none-elf -mcpu=full -mrc32 -mtune=branch-fold -DRISCC_BOARD_DEMO
 DEMO_FIRMWARE_BUILD := build/firmware/boards-rc32/full
 DEMO_VECTORS := $(DEMO_FIRMWARE_BUILD)/vectors.o
 DEMO_CRT0 := $(DEMO_FIRMWARE_BUILD)/crt0.o

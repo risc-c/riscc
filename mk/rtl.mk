@@ -81,7 +81,7 @@ CACHED_LOCAL_CASES := int32 softfloat libm32 matrix structures memory_copy memor
 .PHONY: cached-model-images
 cached-model-images:
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full \
-	  RISCC_TARGET_FEATURES='mulhu adds vsh' RISCC_LIB_OPT=-O2 \
+	  RISCC_TARGET_FEATURES='mulhu adds vsh' RISCC_TUNE=branch-fold RISCC_LIB_OPT=-O2 \
 	  COMPILER_BUILD=$(CACHED_LOCAL_BUILD) BENCH_OPT_LEVELS=o2 \
 	  $(addprefix $(CACHED_LOCAL_BUILD)/benchmarks/o2/,$(addsuffix .bin,$(CACHED_LOCAL_CASES)))
 
@@ -245,12 +245,13 @@ test-rc32: $(RISCC_SIM) llvm-riscc \
 	  --outdir build/test/rc32
 
 # Reuse the runtimes from the application tests before switching configurations
-# in one output directory. RC16 Full and the two library variants are additional.
+# in one output directory. Also build RC16 Full and the RC32 runtime variants.
 test-applications: test-rc16-application test-nano-application \
 		test-rc32-application build/test/rc16/native/full/16/tb
 	+$(MAKE) --no-print-directory RISCC_XLEN=16 PROFILE=full firmware
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mulhu firmware
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_LIB_OPT=-O2 firmware
+	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TUNE=branch-fold firmware
 	MAKEFLAGS= $(PYTHON) test/application/check_build.py $(RISCC_SIM)
 
 test-rc16-application: $(RISCC_SIM) \

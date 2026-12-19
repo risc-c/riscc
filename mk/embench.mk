@@ -63,26 +63,23 @@ endif
 .PHONY: embench embench-build embench-iss embench-size embench-fetch embench-check \
 	embench-build32 embench-iss32 embench-rtl32 embench-config-force
 embench: embench-check
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(EMBENCH_OPT) embench-rtl32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(EMBENCH_OPT) embench-rtl32
 embench-build: embench-fetch
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(EMBENCH_OPT) embench-build32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(EMBENCH_OPT) embench-build32
 embench-full32: embench-check
 	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES= \
 	  RISCC_LIB_OPT=$(EMBENCH_OPT) EMBENCH_BUILD=$(EMBENCH_FULL32_BUILD) \
 	  embench-full32-rtl32
 embench-iss: embench-check
-	+$(MAKE) RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
-	  RISCC_LIB_OPT=$(EMBENCH_OPT) embench-iss32
+	+$(MAKE) $(RISCC_BENCHMARK_TARGET) RISCC_LIB_OPT=$(EMBENCH_OPT) embench-iss32
 # Extend the existing LLVM tree; keep its configuration, objects and ccache.
 embench-size: embench-fetch $(LLVM_CACHE) $(RISCC_SIM)
 	$(CMAKE) -S $(LLVM_SOURCE) -B $(LLVM_BUILD) \
 	  '-DLLVM_TARGETS_TO_BUILD=ARM;RISCV' -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=RISCC
 	$(CMAKE) --build $(LLVM_BUILD) --target clang lld llvm-ar llvm-objcopy llvm-size llvm-nm llvm-objdump \
 	  --parallel $(RISCC_BUILD_JOBS)
-	+$(MAKE) RISCC_TOOLCHAIN_READY=1 EMBENCH_OPT=-O2 embench-build
-	+$(MAKE) RISCC_TOOLCHAIN_READY=1 EMBENCH_OPT=-Os embench-build
+	+$(MAKE) RISCC_TOOLCHAIN_READY=1 RISCC_TUNE=generic EMBENCH_OPT=-O2 embench-build
+	+$(MAKE) RISCC_TOOLCHAIN_READY=1 RISCC_TUNE=generic EMBENCH_OPT=-Os embench-build
 	$(PYTHON) tools/compare_embench_size.py --benchmarks $(EMBENCH_SELECTED) \
 	  --jobs $(EMBENCH_SIZE_JOBS) --unicorn-path $(EMBENCH_UNICORN_PATH)
 embench-fetch:

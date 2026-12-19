@@ -79,6 +79,7 @@ selects the matching runtime and linker script.
 | Profile | `PROFILE=full` (default), `sys`, `min`, or `nano` | `-mcpu=<profile>` |
 | Native data width | `RISCC_XLEN=16` (default) or `32` | RC16 by default; `-mrc32` for RC32 |
 | Optional instructions | `RISCC_TARGET_FEATURES=mulhu`, for example | `-mmulhu` |
+| Scheduling | `RISCC_TUNE=generic` (default) or `branch-fold` | `-mtune=generic` or `-mtune=branch-fold` |
 | Runtime optimization | `RISCC_LIB_OPT=-Oz` (default), `-Os`, `-O2`, etc. | Optimization used when building the libraries |
 
 Direct Clang invocations also need `--target=riscc-none-elf`. Application,
@@ -130,11 +131,21 @@ build/tools/riscc_sim build/application-rc32-mulhu/application.bin \
 
 ### Optimization settings
 
-The application fragment defaults to `-Oz` for Nano/Min and `-Os` for Sys/Full.
-Append `-O2` or `-O3` to `RISCC_CFLAGS` for speed-oriented builds, or pass
-`APP_OPT=-O2` to the Hello World Makefile. Libraries
-have a separate `RISCC_LIB_OPT` setting, defaulting to `-Oz`; changing application
-flags does not rebuild or change prebuilt libraries.
+Generic applications default to `-Oz` for Nano/Min and `-Os` for Sys/Full.
+On RC16 or RC32 with hardware branch folding, set `RISCC_TUNE=branch-fold`
+for both the runtime and application. This selects `-mtune=branch-fold` and
+an application default of `-O2`. It does not enable any optional instructions.
+For example, on RC32 Full with MULHU, ADDS and VSH:
+
+```sh
+make -j16 RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mulhu adds vsh' firmware
+make -C firmware/hello RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mulhu adds vsh'
+```
+
+Override `RISCC_APP_OPT` with `-O3` for throughput or `-Oz` for size. Libraries
+have a separate `RISCC_LIB_OPT` setting, defaulting to `-Oz`. Tuned libraries
+use a separate directory with a `-branch-fold` suffix before the optimization
+level. Changing application flags does not rebuild prebuilt libraries.
 
 Use the same `RISCC_LIB_OPT` and target selection when building the runtime and
 including the application fragment. Runtime directories distinguish these
@@ -773,7 +784,10 @@ RC32 Full RTL measurements. The corresponding `embench-iss` and `coremark-iss`
 targets check correctness, not timing. See the [Hardware manual](HARDWARE.md#comparison-with-other-cores)
 for results, memory configurations and cross-platform comparisons.
 
-The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu`. Use
+The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu` and
+`RISCC_TUNE=branch-fold` for both SRAM and cached memory. Set
+`RISCC_TUNE=generic` to compare with the untuned compiler. The `*-full32`
+wrappers and `embench-size` retain generic tuning by default. Use
 `RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` for the full-feature Cached
 results. Follow the [published benchmark recipes](HARDWARE.md#reproduce-the-published-benchmarks)
 for the optimization levels and iteration counts. An empty

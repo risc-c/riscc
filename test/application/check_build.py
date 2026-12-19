@@ -12,12 +12,20 @@ PROFILE_FLAGS = {'nano': 0x40, 'min': 0x20, 'sys': 0x30, 'full': 0x10}
 GREETING = 'Hello, RISC-C!'
 
 
-def build(app, xlen, profile, features='', opt='', lib_opt='-Oz'):
+def build(app, xlen, profile, features='', opt='', lib_opt='-Oz', tune='generic'):
     directory = 'firmware/hello' if app == 'hello' else 'test/application'
     subprocess.run(['make', '-s', '-C', directory, f'RISCC_ROOT={Path.cwd()}',
                     f'BUILD={BUILD}', f'RISCC_XLEN={xlen}', f'PROFILE={profile}',
                     f'RISCC_TARGET_FEATURES={features}', f'APP_OPT={opt}',
-                    f'RISCC_LIB_OPT={lib_opt}'], check=True)
+                    f'RISCC_LIB_OPT={lib_opt}', f'RISCC_TUNE={tune}'], check=True)
+    config = dict(line.split('=', 1) for line in (BUILD / f'.{app}.riscc-config').read_text().splitlines())
+    folded = tune == 'branch-fold'
+    if ('-mtune=branch-fold' in config['RISCC_TARGET_FLAGS'].split()) != folded:
+        raise AssertionError(f'wrong target flags for {tune}')
+    if ('-branch-fold/' in config['RISCC_STARTFILES']) != folded:
+        raise AssertionError(f'wrong runtime for {tune}')
+    if folded and '-O2' not in config['RISCC_CFLAGS'].split():
+        raise AssertionError('branch-fold applications should default to -O2')
     expected = 0x02 | PROFILE_FLAGS[profile] | (0x100 if xlen == 32 else 0)
     objects = ['hello.o'] if app == 'hello' else ['main.o', 'helper.o', 'cpp_helper.o']
     for name in objects + [app + '.elf']:
@@ -52,7 +60,8 @@ for profile, mode16, mode32 in [('min', ['--min'], '--rc32'), ('sys', [], '--rc3
 for app in ('hello', 'application'):
     build(app, 16, 'sys')
     previous = build(app, 32, 'full')
-    for settings in ({'features': 'mulhu'}, {}, {'opt': '-O2'}, {}, {'lib_opt': '-O2'}, {}):
+    for settings in ({'features': 'mulhu'}, {}, {'opt': '-O2'}, {}, {'lib_opt': '-O2'}, {},
+                     {'tune': 'branch-fold'}, {}):
         current = build(app, 32, 'full', **settings)
         for name in previous:
             if current[name] == previous[name]:

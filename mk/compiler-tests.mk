@@ -901,8 +901,7 @@ $(foreach xlen,16 32,$(foreach memory,sram cache,$(foreach feature,adds mulhu mu
 DHRYSTONE_OPT ?= -O2
 .PHONY: dhrystone
 dhrystone: llvm-riscc
-	+$(MAKE) RISCC_TOOLCHAIN_READY=1 RISCC_XLEN=32 PROFILE=full \
-	  RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)' \
+	+$(MAKE) RISCC_TOOLCHAIN_READY=1 $(RISCC_BENCHMARK_TARGET) \
 	  RISCC_LIB_OPT=$(DHRYSTONE_OPT) BENCHMARKS=dhrystone \
 	  BENCH_OPT_LEVELS=$(patsubst -O%,o%,$(DHRYSTONE_OPT)) compiler-benchmarks-rtl
 

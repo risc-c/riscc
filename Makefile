@@ -21,6 +21,9 @@ EXTENSION ?= muldiv
 MEMORY ?= ecp5-block
 MULTIPLIER ?= dsp
 RISCC_BENCHMARK_FEATURES ?= mulhu
+# The comparison wrappers target the folding pipeline, even with direct SRAM.
+RISCC_BENCHMARK_TARGET = RISCC_XLEN=32 PROFILE=full RISCC_TUNE=$(or $(RISCC_TUNE),branch-fold) \
+	RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)'
 
 PYTHON ?= python3
 PYTHONDONTWRITEBYTECODE ?= 1

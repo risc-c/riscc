@@ -160,7 +160,7 @@ RISC-C images and 19 Embench workloads each receive equal weight **within**
 their suite. CoreMark validation is a check, not a second vote. The historical
 three-suite score is reported separately for continuity.
 
-`make bench-cached-models` builds the eight in-house C benchmarks at `-O2`
+`make bench-cached-models` builds the eight in-house C benchmarks at `-O2 -mtune=branch-fold`
 via `make cached-model-images`: `int32`, `softfloat`, `libm32`, `matrix`,
 `structures`, `memory_copy`, `memory_update` and `memory_chase`. The default
 location is `build/cached-models/local/benchmarks/o2`; override with
