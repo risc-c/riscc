@@ -86,15 +86,12 @@ def main() -> int:
         rtl_source = root / rtl_source
     rtl_source = rtl_source.resolve()
 
-    cases = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16)
     for xlen in (16, 32):
-        for case in cases:
-            if not one_variant(root, args.verilator, build_root, rtl_source,
-                               case, args.timeout, xlen):
-                return 1
-        if not one_variant(root, args.verilator, build_root, rtl_source,
-                           16, args.timeout, xlen, ecp5=True):
-            return 1
+        for ecp5, cases in ((False, range(31)), (True, range(16, 31))):
+            for case in cases:
+                if not one_variant(root, args.verilator, build_root, rtl_source,
+                                   case, args.timeout, xlen, ecp5=ecp5):
+                    return 1
     print("Cached BTB focused checks PASS")
     return 0
 

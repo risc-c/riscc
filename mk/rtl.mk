@@ -61,14 +61,32 @@ asm: $(foreach profile,$(PROFILES),build/bin/$(profile).bin) \
 sim-cpp: $(RISCC_SIM)
 sim-headless: $(RISCC_SIM_HEADLESS)
 
-$(RISCC_SIM_HEADLESS): tools/riscc_sim.cpp VERSION
+$(RISCC_SIM_HEADLESS): tools/riscc_sim.cpp tools/riscc_cached_model.h VERSION
 	@mkdir -p $(@D)
 	$(CCACHE) $(CXX) $(RISCC_SIM_CXXFLAGS) -DRISCC_HEADLESS $< -o $@
 
-build/tools/riscc_sim: tools/riscc_sim.cpp VERSION
+build/tools/riscc_sim: tools/riscc_sim.cpp tools/riscc_cached_model.h VERSION
 	@mkdir -p $(@D)
 	$(CCACHE) $(CXX) $(RISCC_SIM_CXXFLAGS) $(SDL2_CFLAGS) $(STB_CFLAGS) \
 	  $< -o $@ $(SDL2_LIBS) $(STB_LIBS)
+
+.PHONY: test-cached-models bench-cached-models
+test-cached-models: $(RISCC_SIM_HEADLESS)
+	$(PYTHON) -B tools/test_bench_cached_models.py
+	$(PYTHON) -B tools/test_cached_models.py --verilator $(VERILATOR) --iss $<
+
+# Build the native C suite separately from the frozen short application images.
+CACHED_LOCAL_BUILD := build/cached-models/local
+CACHED_LOCAL_CASES := int32 softfloat libm32 matrix structures memory_copy memory_update memory_chase
+.PHONY: cached-model-images
+cached-model-images:
+	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full \
+	  RISCC_TARGET_FEATURES='mulhu adds vsh' RISCC_LIB_OPT=-O2 \
+	  COMPILER_BUILD=$(CACHED_LOCAL_BUILD) BENCH_OPT_LEVELS=o2 \
+	  $(addprefix $(CACHED_LOCAL_BUILD)/benchmarks/o2/,$(addsuffix .bin,$(CACHED_LOCAL_CASES)))
+
+bench-cached-models: $(RISCC_SIM_HEADLESS) cached-model-images
+	$(PYTHON) -B tools/bench_cached_models.py --iss $< $(CACHED_MODEL_ARGS)
 
 .PHONY: test-sim-headless
 test-isa: test-sim-headless
@@ -644,7 +662,7 @@ $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp,
 	test-cached-btb test-cached-iflush \
 	test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local bench-cached
 test-cached: build/test/$(call cached_family,$(XLEN))/$(MEMORY)/dsp.ok
-test-cached-all: test-cached-extensions test-cached-latency test-cached-pipeline test-cached-btb test-cached-iflush test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
+test-cached-all: test-cached-models test-cached-extensions test-cached-latency test-cached-pipeline test-cached-btb test-cached-iflush test-cached-hits test-cached-address test-cached-sram test-cache test-cache-local $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
   build/test/$(call cached_family,$(xlen))/$(memory)/$(multiplier).ok)))
 test-cached-irq-all: $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,dsp, \
   build/test/$(call cached_family,$(xlen))/$(memory)/$(multiplier)-irq.ok)))

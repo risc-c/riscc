@@ -20,6 +20,10 @@ class ProjectConstraintsTests(unittest.TestCase):
                           (directory / f"{profile}.sdc").read_text())
             qsf = (directory / f"{profile}.qsf").read_text()
             self.assertIn(f'OPTIMIZATION_MODE "{optimization}"', qsf)
+            compact = profile == "cached32_dsp_mulh-vsh-adds"
+            self.assertEqual("MUX_RESTRUCTURE OFF" in qsf, compact)
+            self.assertEqual('OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"' in qsf,
+                             compact)
             self.assertEqual("OPTIMIZATION_TECHNIQUE AREA" in qsf,
                              wide_area or profile.startswith(("fast", "cached")))
 

@@ -400,6 +400,15 @@ printf 'input line\n' | build/tools/riscc_sim program.bin --full --uart
 and `--fast-soft` estimate RC16 Fast timing with DSP and fabric multiplication. Use
 RTL simulation whenever exact cycle behavior matters.
 
+Repeat `--arch TARGET` to compare RC32 Full direct-SRAM front ends on one
+execution, for example `--arch prefold --arch cached --arch successor+direct`.
+`successor+direct` matches the RTL; `cached` is the taken-only control.
+This selects MULHU, ADDS and VSH.
+Read the `CACHED_MODEL` JSON
+records, not the ordinary ISS cycle summary. The [timing model guide](CACHED_MODELS.md)
+covers direct-SRAM assumptions, benchmark markers, predictor options and
+Verilator trace comparison. Cache misses and interrupts are not modeled.
+
 The ISS stops when the program halts, exceeds its instruction limit, or writes
 the test result register. This register (`0xfffe` on RC16, `0xfffffffc` on
 RC32) is a testbench convention, not an application `exit()` service.

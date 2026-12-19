@@ -1,3 +1,5 @@
+#include "riscc_cached_model.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -255,6 +257,10 @@ struct Opts
     int width = 16;
     uint64_t max_insns = 2000000;
     std::string profile_json;
+    std::vector<std::string> cached_models;
+    std::string cached_trace;
+    uint64_t cached_trace_limit = 0;
+    unsigned cached_btb = 32;
     uint32_t stack_top = 0;
     double mhz = 0.0;
     bool trace = false;
@@ -1080,10 +1086,14 @@ struct RC32Sim
     uint16_t result = 0;
     Sim peripherals;
     uint64_t peripheral_cycles = 3;
+    std::vector<cached::Model> models;
+    bool timing_marker = false;
 
     RC32Sim(const std::vector<uint8_t> &image, const Opts &opts)
         : opts(opts), peripherals({}, opts)
     {
+        for (const auto &name : opts.cached_models)
+            models.emplace_back(name, opts.cached_btb, opts.cached_trace, opts.cached_trace_limit);
         if (opts.board_rc32 && image.size() > 16384)
             throw std::runtime_error("RC32 board image exceeds 16 KiB SRAM");
         for (size_t i = 0; i < image.size(); i += 2)
@@ -1152,6 +1162,7 @@ struct RC32Sim
 
     void store_mmio_word(uint32_t baddr, uint32_t value)
     {
+        if (baddr == 0xfffffff8u) timing_marker = true; // benchmark marker store
         if (board_palette_word(baddr))
         {
             const uint32_t index = (baddr - BOARD_PALETTE_BASE) >> 2;
@@ -1232,6 +1243,7 @@ struct RC32Sim
 
     uint32_t load_word(uint32_t baddr)
     {
+        if (baddr == 0xffffffd0u) timing_marker = true; // cycle snapshot read
         if (baddr & 3)
             throw std::runtime_error("unaligned RC32 word load");
         if (mmio_word(baddr))
@@ -1326,6 +1338,8 @@ struct RC32Sim
         const uint16_t ir = load_half(pc);
         if (opts.rc32_sys && ie && (irq_line || peripherals.peripheral_irq()))
         {
+            if (!models.empty())
+                throw std::runtime_error("Cached timing does not model interrupts");
             if (profile)
                 profile->enter_irq();
             s[0] = pc;
@@ -1344,6 +1358,7 @@ struct RC32Sim
         const unsigned rb = ir & 7;
         const uint8_t imm8 = static_cast<uint8_t>(ir);
 
+        const unsigned shift = r[ra] & 31u;
         ++insns;
         ++cycles;
         if (opcode == 0)
@@ -1520,7 +1535,7 @@ struct RC32Sim
             {
                 if (!opts.has_vsh())
                     throw std::runtime_error("VSH instruction without the vsh extension");
-                const unsigned amount = r[ra] & 31u;
+                const unsigned amount = shift;
                 const uint32_t value = r[rd];
                 if (rb == 2)
                     r[rd] = value << amount;
@@ -1582,6 +1597,13 @@ struct RC32Sim
             {
                 throw std::runtime_error("RC32 register-format reserved");
             }
+        }
+        if (!models.empty())
+        {
+            cached::Instruction ins(pc_before, ir, pc_next, r[0], shift);
+            for (auto &model : models)
+                model.retire(ins, timing_marker);
+            timing_marker = false;
         }
         pc = pc_next;
         if (profile)
@@ -1843,6 +1865,17 @@ void print_usage(const char *prog)
         << "  --fast [--fast-soft]      approximate Fast timing; DSP by default (full ISA)\n"
         << "  --width W --max-insns N --mhz N --trace --state --require-result\n"
         << "  --profile-json FILE       write retirement and stack statistics\n"
+        << "  --arch TARGET             RC32 Full SRAM timing (repeatable, enables MULHU/ADDS/VSH):\n"
+        << "                            prefold, cached, successor, split:PREDICTOR\n"
+        << "  --cached-model NAME       timing observer with explicit ISA flags: prefold, base, biaspc,\n"
+        << "                            bimodal:N, last:N, agree:N, gshare:N:H, gselect:N:H\n"
+        << "                            suffixes: +guard, +taken (split), +direct (no replay),\n"
+        << "                            +early (stable flags), +ideal (all flags; bound only)\n"
+        << "                            successor: +weak/+strong/+backward, +linear/+xor:N,\n"
+        << "                            +noret/+ras:N/+retbits:N (tagged low halfword bits)\n"
+        << "  --cached-btb N            power-of-two BTB rows (default 32)\n"
+        << "  --cached-trace FILE       cycle-tagged Execute events for a single model\n"
+        << "  --cached-trace-limit N    limit trace output to N events (0: all)\n"
         << "  --stack-top N             initial SP for profiling (RC16 0xfff0, RC32 0x10000)\n"
         << "    --dump WADDR LEN --dump-written\n"
         << "    --mhz also selects the 1 kHz timer clock; without it, ISS uses 50 MHz virtual time\n"
@@ -1944,6 +1977,29 @@ Opts parse_args(int argc, char **argv)
             opts.width = static_cast<int>(parse_u64(need_arg(argc, argv, i, opt)));
             (void)cycle_table_for_rc16_width(opts.width);
         }
+        else if (opt == "--arch")
+        {
+            const std::string target = need_arg(argc, argv, i, opt);
+            std::string model;
+            if (target == "cached") model = "base";
+            else if (target == "successor" || target.rfind("successor+", 0) == 0)
+                model = "biaspc" + target.substr(9);
+            else if (target == "prefold") model = target;
+            else if (target.rfind("split:", 0) == 0 && cached::Direction(target.substr(6)).split())
+                model = target.substr(6);
+            else throw std::runtime_error("unknown timing architecture: " + target);
+            opts.rc32 = opts.rc32_sys = opts.full = true;
+            opts.mulhu = opts.adds = opts.vsh = true;
+            opts.cached_models.push_back(model);
+        }
+        else if (opt == "--cached-model")
+            opts.cached_models.emplace_back(need_arg(argc, argv, i, opt));
+        else if (opt == "--cached-btb")
+            opts.cached_btb = cached::number(need_arg(argc, argv, i, opt), 1024);
+        else if (opt == "--cached-trace")
+            opts.cached_trace = need_arg(argc, argv, i, opt);
+        else if (opt == "--cached-trace-limit")
+            opts.cached_trace_limit = parse_u64(need_arg(argc, argv, i, opt));
         else if (opt == "--profile-json")
         {
             opts.profile_json = need_arg(argc, argv, i, opt);
@@ -2031,6 +2087,15 @@ Opts parse_args(int argc, char **argv)
     }
     if (opts.image.empty())
         throw std::runtime_error("missing image");
+    if (opts.cached_trace_limit && opts.cached_trace.empty())
+        throw std::runtime_error("--cached-trace-limit requires --cached-trace");
+    if (!opts.cached_models.empty() && (!opts.rc32_sys || !opts.full || opts.board_rc32 ||
+        opts.mdu || !opts.mulhu || !opts.adds || !opts.vsh))
+        throw std::runtime_error("Cached models require --rc32-full --mulhu --adds --vsh (direct SRAM)");
+    if (opts.cached_btb < 2 || (opts.cached_btb & (opts.cached_btb - 1)))
+        throw std::runtime_error("--cached-btb must be a power of two >= 2");
+    if (!opts.cached_trace.empty() && opts.cached_models.size() != 1)
+        throw std::runtime_error("--cached-trace requires exactly one --arch or --cached-model");
     if (opts.min && opts.full)
         throw std::runtime_error("--min and --full are mutually exclusive");
     if (opts.board_rc32 && !opts.rc32_sys)
@@ -2088,6 +2153,9 @@ int main(int argc, char **argv)
             const bool normal_halt = !opts.require_result &&
                 outcome == "HALT" && result == 0;
             const bool pass = result == 0x600d || normal_halt || window_closed;
+            if (pass)
+                for (auto &model : sim.models)
+                    model.report();
             const double ipc = sim.cycles ? static_cast<double>(sim.insns) /
                 static_cast<double>(sim.cycles) : 0.0;
             std::fprintf(stderr, "%s after %llu insns, %llu cycles, IPC=%.3f, result=0x%04X: %s\n",

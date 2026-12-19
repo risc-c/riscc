@@ -190,6 +190,7 @@ help:
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
 	  '  test-cached                  test XLEN and MEMORY with DSP Cached' \
 	  '  test-cached-all              test RC16/RC32 Cached caches and pipeline' \
+	  '  test-cached-models           compare RC32 ISS and Verilator timing traces' \
 	  '  test-cached-extensions       test independent Cached MULH/VSH options' \
 	  '  test-cached-latency          check immediate and variable shift timing' \
 	  '  test-cached-irq-all          sweep IRQ timing across RC16/RC32 Cached' \
@@ -225,6 +226,8 @@ help:
 	  '  bench-rc16 / bench-rc32      run one architecture benchmark' \
 	  '  bench-fast32                run the RC32 kernels on Fast' \
 	  '  bench-cached                benchmark the Cached core' \
+	  '  cached-model-images         build eight RC32 C benchmarks for timing models' \
+	  '  bench-cached-models         compare RC32 architectures across four suites' \
 	  '  bench-serial                run parameterized RC16 Full benchmarks' \
 	  '  check-regressions           enforce size/cycle/ECP5 PPA limits' \
 	  '' \

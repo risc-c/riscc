@@ -211,23 +211,79 @@ delay an instruction fetch that misses the cache.
 
 #### Branch prediction and instruction invalidation
 
-At the end of a loop, Fast fetches the instruction after the branch and
-discards it on every taken iteration. Cached remembers the loop entry in
-a branch target buffer (BTB) and can fetch the first instruction of the
-next iteration instead. A correct prediction costs no extra clocks. The
-core computes the alternative address while resolving the branch, so it
-loses just one clock on a wrong prediction in either direction.
+Cached always enables branch folding and single-target chaining. Its branch
+target buffer (BTB) has 16 rows on ECP5 and 32 on Agilex. Each row holds
+a tag, one target word, a four-bit kind and a confidence bit. The index XORs
+the two lowest groups of four or five halfword PC bits. A taken conditional
+starts strong, a fall-through starts weak. A correct verification strengthens
+the row. A conflicting allocation weakens a strong row instead of replacing
+it. A wrong fold weakens a strong row or expires a weak one for retraining.
+Allocation has priority over simultaneous confidence feedback.
 
-The BTB has 16 entries on ECP5 and 32 on Agilex. Branches that map to the
-same entry compete for it. A single conflict weakens a strong prediction
-rather than evicting the target, so an occasional call need not disrupt a
-frequently taken loop branch.
+A short conditional in either direction, `JMP8` or `JMPL` can train at the
+preceding instruction's PC, even across a tag boundary. A warm hit skips
+the transfer, including the `JMPL` payload. Calls and register transfers use
+ordinary target prediction. A pair cannot start with a control transfer,
+`IFLUSH`, an IE change or a load to `r0`.
+
+One clock after the predecessor finishes, the core checks the predicted
+condition using registered `r0` flags. A mismatch cancels the speculative
+successor and requests the alternate path immediately, without refetching
+the branch. With one-clock fetches the correct successor executes three
+clocks after the predecessor instead of one. A cold taken short branch
+costs one extra clock.
+
+For a fall-through prediction the target word holds the high bits of the
+successor and a signed nine-bit correction in halfwords. Fetch reconstructs
+the low PC bits in parallel with tag comparison. Execute prepares the taken
+address for recovery. A fall-through entry cannot extend a jump shortcut.
+
+When a conditional branch falls through to a link-free
+`JMPL` that it would skip exactly, the core can train the predecessor's row
+with the inverted condition and the jump target. A hit bypasses both
+transfers. Recovery advances four halfwords from the predecessor instead
+of two. A previously folded taken branch does not train on recovery.
+
+After allocating a direct transfer, each consecutive link-free `JMP8` or
+`JMPL` can overwrite just the target of that row. The original tag and kind
+stay together in a separate array. The core reuses the write index and port;
+there is no second target or additional register-file access. A predicted
+jump supplies its cached successor and ends training. A possible self-loop
+(matching low PC bits), a collision, an interrupt or `IFLUSH` also stops
+extension. Calls still execute and write their links. For example, a warm
+`JALZ` through a zero-page `JMPL` stub can bypass the stub, but the call
+still issues and writes `S7`. A cold or displaced entry pays for the jump.
+Indirect transfers cannot start or extend a shortcut.
 
 With chained folding and `-mtune=branch-fold`, RC32 Cached on direct SRAM
 (32-entry BTB, block RF, MULHU + ADDS + VSH) reaches **1.4371 DMIPS/MHz**
-(`-O2`), **3.9749 CoreMark/MHz** (tuned `-O3`, 4,000 iterations) and
-**1.1105 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
+(`-O2`), **4.1447 CoreMark/MHz** (tuned `-O3`, 5,000 iterations) and
+**1.1419 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
 These scores include compiler tuning, not just the hardware change.
+
+For predictor experiments, `make test-cached-models` compares RC32 direct-SRAM
+ISS events with Verilator. The [timing model guide](CACHED_MODELS.md) describes
+four-suite comparisons across the in-house benchmarks, Dhrystone, CoreMark
+and Embench. With LLVM `c957ab336e20`, the four-suite short-run gain over
+the original branch-PC BTB is 7.08% on the same direct-SRAM images. Through
+caches it gains 1.79% over taken-only folding at equal clocks.
+
+The [packed single-target implementation](CACHED_MODELS.md#packed-single-target-implementation)
+passed the fixed seeds 1–9 median timing gate.
+With all three arithmetic options, RC32 reached **68.18 MHz** on ECP5
+(2,306 LUT4 sites, 6/9 passing). On Agilex 3 the compact mapping reached
+**200.68 MHz** restricted at **906.0 median ALMs** (5/9 passing), versus
+206.02 MHz and 1,003.2 ALMs with balanced synthesis (7/9). Under the same
+compact settings the earlier taken-only predictor reached 206.48 MHz at 882.6 ALMs
+(8/9), giving it better cached throughput per kLE. With the standard
+DSP-only demo configuration, median system clocks were **201.53 MHz** on
+Atum A3 Nano (5/9 passing) and **201.41 MHz** on DE23-Lite (7/9 passing).
+Each board image must also pass its own timing checks.
+
+`make bench-cached` measures both memory paths. With caches the eight kernels
+take 3,616 clocks on RC16 and 3,644 on RC32 on both targets. The base DSP
+cores meet standalone timing, but neither complete demo meets 200 MHz.
+See [Atum A3 Nano](#terasic-atum-a3-nano) and [DE23-Lite](#terasic-de23-lite).
 
 Only Cached implements `IFLUSH`. It invalidates the instruction cache and BTB
 in 64 clocks on RC16 or 32 on RC32, plus any wait for outstanding instruction
@@ -461,7 +517,7 @@ configuration.
 
 **ECP5.** The target is an LFE5U-25F, speed grade 6. Area is measured in
 LUT4 sites. Fmax is the median across routing seeds 1–32, except for Nano
-(seeds 1–128) and Cached (seed 1). Nano, Serial and Wide use simulated
+(seeds 1–128) and Cached (seeds 1–9). Nano, Serial and Wide use simulated
 annealing placement (`--placer sa`), except RC32 Wide Min, which uses
 heap placement. Cached
 results use Yosys 0.33 and nextpnr-ecp5 0.6-3build5. See
@@ -469,14 +525,15 @@ results use Yosys 0.33 and nextpnr-ecp5 0.6-3build5. See
 for the synthesis and placement settings.
 
 **Agilex 3.** Quartus Pro 26.1 reports **ALMs needed** after estimated dense
-packing and restricted Fmax after fitting (seed 1). Efficiency uses 2.95 LEs
+packing and restricted Fmax after fitting (seed 1, or medians of seeds 1–9
+for Cached unless otherwise noted). Efficiency uses 2.95 LEs
 per ALM. The standalone tables use restricted Fmax; the complete SoCs run at
 200 MHz and must pass timing separately. See the [characterization script](../tools/agilex_core_characterize.py)
 for fitter settings. By default, Quartus runs one configuration at a time
 regardless of the Make job count.
 
-**Choosing a mapping.** Fast and Cached must first meet 67 MHz on every
-requested ECP5 seed or 200 MHz on Agilex 3. Among passing mappings, prefer
+**Choosing a mapping.** Require 67 MHz on ECP5 and 200 MHz on Agilex 3 on
+each required Fast seed or by median per Cached configuration. Among passing mappings, prefer
 higher workload throughput per unit of logic, then smaller area. The
 smallest mapping may run more slowly, so efficiency always pairs Fmax with
 the area of the same timed design.
@@ -531,8 +588,8 @@ the area of the same timed design.
 | RC16 Fast soft | 504 | 560 | 563 | 236.9 |
 | RC32 Fast DSP | 778 | 870 | 873 | 402.0 |
 | RC32 Fast soft | 893 | 980 | 980 | 401.1 |
-| RC16 Cached DSP | — | 1224 | 1226 | 488.1 |
-| RC32 Cached DSP | — | 1864 | 1868 | 749.1 |
+| RC16 Cached DSP | — | 1389 | 1394 | 556.1 |
+| RC32 Cached DSP | — | 2095 | 2104 | 890.9 |
 
 All three block-RAM Nano configurations use one EBR. Only Nano ECP5 RAM
 includes [program and data memory](#ecp5-memory-options) in that block.
@@ -594,10 +651,11 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 112.89 | 268.74 |
 | RC32 Fast DSP | 103.76 | 229.31 |
 | RC32 Fast soft | 98.96 | 252.40 |
-| RC16 Cached DSP | 73.32 | 219.44 |
-| RC32 Cached DSP | 70.16 | 219.15 |
+| RC16 Cached DSP | 73.16 | 208.38 |
+| RC32 Cached DSP | 68.72 | 200.76 |
 
-Fast ECP5 Fmax values are medians over seeds 1–32; Cached uses seed 1.
+Fast ECP5 Fmax values are medians over seeds 1–32. Cached uses medians over
+seeds 1–9, including the median of each route's throughput/area ratio.
 
 ### RC16 benchmark throughput
 
@@ -613,8 +671,9 @@ misses; serial/wide benchmarks use the ready-memory fixture.
 
 Throughput combines the clock rates above with recorded Verilator timing.
 ECP5 uses LUTRAM for Fast and Cached and the block RF for the other cores.
-Cached timing differs between targets because their BTB sizes differ;
-other cores use the same timing model on both targets.
+The two Cached BTB sizes can give different cycle counts. MIPS for Cached
+counts the original instruction stream, including folded transfers, so it
+measures equivalent work rather than Execute-stage issues.
 
 | Core | ECP5 MIPS | Agilex MIPS | ECP5 MIPS/kLUT4 | Agilex MIPS/kLE |
 |---|---:|---:|---:|---:|
@@ -630,7 +689,7 @@ other cores use the same timing model on both targets.
 | Nano ECP5 RAM | 2.41 | — | 32.6 | — |
 | RC16 Fast DSP | 84.79 | 187.47 | 165.9 | 276.2 |
 | RC16 Fast soft | 76.52 | 182.16 | 135.9 | 260.7 |
-| RC16 Cached DSP | 58.17 | 174.41 | 47.5 | 121.1 |
+| RC16 Cached DSP | 66.15 | 188.74 | 47.5 | 114.8 |
 
 ### RC32 benchmark throughput
 
@@ -650,9 +709,10 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 0.81656 | 53.51 | 136.49 | 54.6 | 115.4 |
 | RC32 Fast DSP | 0.83452 | 67.30 | 148.73 | 77.1 | 125.4 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 53.38 | 166.81 | 28.6 | 75.5 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 59.53 | 174.01 | 28.3 | 66.2 |
 
-¹ These figures retain the Dhrystone image used for the FPGA comparison.
+¹ The Dhrystone column retains the original FPGA comparison, including the
+pre-folding predictor for Cached.
 For current compiler results see [Benchmark performance per MHz](#benchmark-performance-per-mhz).
 Dhrystone uses `-O2`, separate translation units with inlining disabled,
 1,000 iterations and ready SRAM; only its benchmark loop is timed. All rows
@@ -708,6 +768,8 @@ returns the high half. The fixture UART uses the board addresses
 
 #### Benchmark performance per MHz
 
+This published comparison uses the pre-folding predictor. For current
+folding results see [branch prediction](#branch-prediction-and-instruction-invalidation).
 RC32 Cached uses **LLVM 23.1.7**, MULHU + ADDS + VSH, a 32-entry BTB and
 [direct SRAM](#benchmark-memory-configuration). Speed builds use Dhrystone
 `-O2`, tuned CoreMark `-O3` and Embench `-O3`. Both size columns compare
@@ -1217,8 +1279,8 @@ quartus_pgm -c "Atum A3 Nano [USB-0]" -m jtag \
   -o "p;build/atum_a3_nano/quartus/output_files/atum_a3_nano.sof"
 ```
 
-The seed-1 build uses 1,513 ALMs and reaches 200.44 MHz on the CPU clock.
-All 35 timing checks pass; the minimum slack is +0.010 ns.
+The seed-1 build uses 1,659 ALMs and reaches 201.53 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.000 ns).
 
 Persistent QSPI programming is outside the normal flow; see Terasic's
 [Atum A3 Nano documentation](https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=44&Language=English&No=1373&PartNo=4).
@@ -1245,8 +1307,8 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,585 ALMs and reaches 200.60 MHz on the CPU clock.
-All 35 timing checks pass; the minimum slack is +0.010 ns.
+The seed-1 build uses 1,710 ALMs and reaches 201.41 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.006 ns).
 
 ## Appendix. Cached options
 
@@ -1281,7 +1343,8 @@ unchanged.
 
 ### Cached option measurements
 
-RC32 Cached scores per MHz with LLVM 23.1.7 and MULHU enabled throughout.
+The option comparisons below use the pre-folding predictor, LLVM 23.1.7
+and MULHU throughout the RC32 software benchmarks.
 These comparisons use Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations,
 not the 4,000 used for the published score) and Embench `-O3` (19 workloads).
 
@@ -1322,8 +1385,15 @@ All rows in the FPGA table include both caches and the distributed register file
 | RC32 Cached | MULH + ADDS | 1970 | 1999 | 70.15 | 760.0 | 212.63 |
 | RC32 Cached | MULH + ADDS + VSH | 2049 | 2062 | 69.45 | 839.3 | 206.27 |
 
-All listed configurations meet 67 MHz on ECP5 and 200 MHz on Agilex 3
-at seed 1. See [`mk/measure.mk`](../mk/measure.mk) for synthesis options and
+The table above records pre-folding measurements. With folding and all three
+options enabled, the standalone medians across seeds 1–9 are:
+
+| Core | ECP5 area sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
+|---|---:|---:|---:|---:|---:|
+| RC16 Cached | 1458 | 1458 | 70.66 | 603.9 | 207.00 |
+| RC32 Cached | 2293 | 2306 | 68.18 | 906.0 | 200.68 |
+
+See [`mk/measure.mk`](../mk/measure.mk) for synthesis options and
 heap timing weights, and [`CACHED_RECIPES`](../tools/agilex_core_characterize.py)
 for Quartus settings.
 Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;

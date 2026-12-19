@@ -201,6 +201,12 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
     if area_synthesis:
         # Compact synthesis without disabling timing-driven placement and retiming.
         qsf.append("set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA")
+    if profile == "cached32_dsp_mulh-vsh-adds":
+        # Preserve the shared mux structure but optimize the variable shifter for speed.
+        qsf.extend((
+            "set_global_assignment -name MUX_RESTRUCTURE OFF",
+            'set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"',
+        ))
     (directory / f"{name}.qsf").write_text("\n".join(qsf) + "\n")
     (directory / f"{name}.sdc").write_text(
         f"create_clock -name clk -period {period_ns:.3f} [get_ports {{clk}}]\n")

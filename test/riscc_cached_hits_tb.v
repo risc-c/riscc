@@ -217,7 +217,9 @@ module riscc_cached_hits_tb #(
             if (monitor_commit) begin
                 commit_count <= commit_count + 1;
 
-                if (monitor_pc == LAST_PC) begin
+                // On the warm pass the ADD absorbs the loop-back jump.
+                if (monitor_pc == LAST_PC ||
+                    (monitor_pc == LAST_PC - 1 && dut.cpu.x_kind_q == 4)) begin
                     iteration_count <= iteration_count + 1;
                     if (iteration_count == 1)
                         done_q <= 1'b1;

@@ -63,8 +63,6 @@ separate development track, not a prerequisite for release.
 
 ## CPU cores and extensions
 
-- [ ] Prototype branch folding on Cached using BTB entries keyed by the
-  preceding instruction. Check misprediction recovery, interrupts and `IFLUSH`.
 - [ ] Evaluate compact instruction fusion separately from folding. Start with
   shift/add and address/load pairs that need at most two reads and one write.
 - [ ] Implement an RC32X reference core. Measure the cost of five-bit register

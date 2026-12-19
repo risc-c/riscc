@@ -130,10 +130,11 @@ module riscc_cached_pipeline_tb #(
         if (!rst && imem_stb && imem_local !=
                 (LOCAL_ADDR_BITS != 0 && ({imem_addr, 1'b0} >> LOCAL_ADDR_BITS) == 0))
             $fatal(1, "wrong fetch region at halfword %h", imem_addr);
-        if (!rst && dut.normal_x && dut.x_branch_q &&
-                dut.predicted_taken && !dut.x_branch_taken &&
-                (!dut.redirect || dut.d_issue || imem_addr != dut.x_pc_q + 1'b1))
-            $fatal(1, "expected immediate fallthrough redirect at %h", dut.x_pc_q);
+        if (!rst && dut.fold_miss && (dut.d_issue || dut.x_finish || dmem_stb))
+            $fatal(1, "wrong-path operation during fold recovery");
+        if (!rst && test_case == 4 && strict_timing && dut.fold_miss &&
+            (cycle_q != last_commit_cycle + 1 || !imem_stb || imem_addr != 4))
+            $fatal(1, "folded exit did not fetch fall-through on the flag check");
     end
 
     riscc_cached_pipe #(.XLEN(XLEN), .LOCAL_ADDR_BITS(LOCAL_ADDR_BITS), .RESET_PC(0)) dut (
@@ -1116,6 +1117,10 @@ module riscc_cached_pipeline_tb #(
                     reti_count <= reti_count + 1;
                 if (test_case == 8 && dut.x_pc_q == 6)
                     reti_count <= reti_count + 1;
+                if (test_case == 4 && have_last_commit && last_commit_pc == 2) begin
+                    if (dut.x_pc_q == 2) loop_taken <= loop_taken + 1;
+                    if (dut.x_pc_q == 4) loop_exits <= loop_exits + 1;
+                end
                 if (test_case == 4 && have_last_commit && last_commit_pc == 3) begin
                     if (dut.x_pc_q == 2) loop_taken <= loop_taken + 1;
                     else if (dut.x_pc_q == 4) loop_exits <= loop_exits + 1;
@@ -1148,11 +1153,12 @@ module riscc_cached_pipeline_tb #(
                     test_case != 15 && test_case != 16 && test_case != 18) begin
                     wanted_gap = expected_gap[dut.x_pc_q];
                     if (test_case == 4) begin
-                        // Either direction miss costs one clock; hits sustain one IPC.
+                        // Cold branch X -> bubble -> target X. Folded exit:
+                        // producer X -> flag check -> bubble -> fall-through X.
                         if (last_commit_pc == 3 && dut.x_pc_q == 2)
-                            wanted_gap = loop_taken == 0 ? 2 : 1;
-                        else if (last_commit_pc == 3 && dut.x_pc_q == 4)
                             wanted_gap = 2;
+                        else if (last_commit_pc == 2 && dut.x_pc_q == 4)
+                            wanted_gap = 3;
                         else if (last_commit_pc == 4 && dut.x_pc_q == 7)
                             wanted_gap = 2;
                         else if (last_commit_pc == 10 && dut.x_pc_q == 12)

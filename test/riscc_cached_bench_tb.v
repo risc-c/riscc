@@ -23,7 +23,18 @@ module riscc_cached_bench_tb #(
     wire we, cyc, stb;
     reg ack = 0;
     reg [31:0] rdata = 0;
-    wire commit, result_issued;
+    wire commit, folded_jump, folded_branch, folded_chain, result_issued;
+    wire chain_start, fold_wrong;
+    reg chain_q;
+    always @(posedge clk) begin
+        if (rst || folded_branch)
+            chain_q <= 0;
+        if (!rst && commit)
+            chain_q <= chain_start;
+    end
+    // A failed chained prediction skips the jump architecturally too.
+    assign folded_chain = folded_branch && chain_q && !fold_wrong;
+
     // The last word holds the result at byte 0xfffe (RC16) or 0xfffffffc (RC32).
     function automatic is_result(input [XLEN-3:0] word_addr, input [3:0] mask);
         is_result = (&word_addr) && (XLEN == 32 ? (&mask[1:0]) : (&mask[3:2]));
@@ -47,6 +58,10 @@ module riscc_cached_bench_tb #(
             .mem_rdata(rdata), .mem_cyc(cyc), .mem_stb(stb), .mem_stall(1'b0), .mem_ack(ack)
         );
         assign commit = dut.cpu.x_finish;
+        assign folded_jump = commit && dut.cpu.x_kind_q == 4;
+        assign folded_branch = dut.cpu.core_advance && dut.cpu.verify_q;
+        assign chain_start = dut.cpu.chained;
+        assign fold_wrong = dut.cpu.fold_wrong;
         assign result_issued = dut.cpu.dmem_stb && !dut.cpu.dmem_stall &&
             dut.cpu.dmem_we && is_result(dut.cpu.dmem_addr, dut.cpu.dmem_wmask);
         assign i_addr = 0;
@@ -68,6 +83,10 @@ module riscc_cached_bench_tb #(
             .dmem_cyc(cyc), .dmem_stb(stb), .dmem_stall(1'b0), .dmem_ack(ack)
         );
         assign commit = dut.x_finish;
+        assign folded_jump = commit && dut.x_kind_q == 4;
+        assign folded_branch = dut.core_advance && dut.verify_q;
+        assign chain_start = dut.chained;
+        assign fold_wrong = dut.fold_wrong;
         assign result_issued = cyc && stb && we && result_write;
         assign i_refill = 1'b0;
         assign d_refill = 1'b0;
@@ -96,7 +115,9 @@ module riscc_cached_bench_tb #(
         i_ack <= !rst && i_cyc && i_stb;
         // Count the workload before its terminal result store and spin.
         if (!rst && result_issued) result_issued_q <= 1;
-        if (!rst && commit && !result_issued_q && !result_issued) commits <= commits + 1;
+        if (!rst && !result_issued_q)
+            commits <= commits + int'(commit && !result_issued) +
+                int'(folded_jump && !result_issued) + int'(folded_branch) + int'(folded_chain);
         if (!rst && i_refill) i_refills <= i_refills + 1;
         if (!rst && d_refill) d_refills <= d_refills + 1;
         if (!rst && cyc && stb) begin

@@ -67,9 +67,7 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int, block_r
     mdir.mkdir(parents=True, exist_ok=True)
     binary = mdir / "Vriscc_cached_pipeline_tb"
 
-    defines = []
-    if block_rf:
-        defines.extend(("-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"))
+    defines = ["-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"] if block_rf else []
     compile_command = [
         verilator, "--binary", "--timing", "-Wno-UNOPTFLAT",
         "-Wno-WIDTH", "-Wno-INITIALDLY",
