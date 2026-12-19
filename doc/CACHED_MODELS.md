@@ -63,6 +63,41 @@ and checked. Supply `--rtl`, `--model` and a separate `--build-dir` under
 `--cached-trace FILE` and optional `--cached-trace-limit N` select a single
 observer's events. Zero means no limit.
 
+## Attribute RTL cycles to instructions
+
+Use [profile_cycles.py](../tools/profile_cycles.py) with the **linked ELF files**
+for the RC32 Full short workloads, not a debug rebuild. For example:
+
+```sh
+make -j8 RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES='mulhu adds vsh' \
+  RISCC_TUNE=branch-fold RISCC_LIB_OPT=-O2 BENCH_OPT_LEVELS=o2 \
+  COMPILER_BUILD=build/cycle-study/example \
+  build/cycle-study/example/benchmarks/o2/memory_copy.elf \
+  build/cycle-study/example/benchmarks/o2/dhrystone.elf
+python3 -B tools/profile_cycles.py --jobs 8 --out build/cycle-study/example/report \
+  build/cycle-study/example/benchmarks/o2/*.elf
+```
+
+Pass any subset of the four suites as `CASE.elf` (case names below). The
+application makefiles' `CASE/coremark.elf` and `CASE/embench.elf` also work.
+Use 100 CoreMark iterations or set `--iterations` to match the ELF, and Embench
+scale/warmup 1/1. This is profiling, not a substitute for qualification.
+The [passive monitor](../test/riscc_cycle_profile.v) binds to the 32-row block-RF
+RTL with one-clock SRAM, MULHU, ADDS and VSH. `make test-cached-models` checks
+its clock accounting and fold, redirect and stall counts against the ISS.
+
+Open `report.md` for the breakdown and `summary.csv` for flat image hashes.
+`CASE/sites.csv` lists byte PCs, nearest symbols, instructions and counts;
+`CASE/edges.csv` keeps dynamic pairs, including load dependencies across folded
+jumps. The application window includes the opening marker but excludes the
+closing marker. In-house images include startup but not the result store.
+Only issue, load waits, extra arithmetic clocks, ordinary redirect bubbles,
+failed-fold recovery and startup add to elapsed time. Each wrong fold costs
+two clocks at the skipped branch. The ISS `redirects` includes one of those
+clocks; the profile's `redirect` excludes it. BTB events are diagnostics:
+`evict` and `blocked` use resident and requesting keys, not necessarily branch
+PCs. `collision` counts affected issued instructions, not lost allocations.
+
 ## Policies
 
 `--cached-btb N` sets the number of direct-mapped rows (power of two, 2–1024,

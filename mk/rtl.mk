@@ -74,6 +74,7 @@ build/tools/riscc_sim: tools/riscc_sim.cpp tools/riscc_cached_model.h VERSION
 test-cached-models: $(RISCC_SIM_HEADLESS)
 	$(PYTHON) -B tools/test_bench_cached_models.py
 	$(PYTHON) -B tools/test_cached_models.py --verilator $(VERILATOR) --iss $<
+	$(PYTHON) -B tools/test_profile_cycles.py --verilator $(VERILATOR) --iss $<
 
 # Build the native C suite separately from the frozen short application images.
 CACHED_LOCAL_BUILD := build/cached-models/local

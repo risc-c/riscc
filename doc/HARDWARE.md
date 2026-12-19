@@ -258,7 +258,7 @@ Indirect transfers cannot start or extend a shortcut.
 With chained folding and `-mtune=branch-fold`, RC32 Cached on direct SRAM
 (32-entry BTB, block RF, MULHU + ADDS + VSH) reaches **1.4371 DMIPS/MHz**
 (`-O2`), **4.1447 CoreMark/MHz** (tuned `-O3`, 5,000 iterations) and
-**1.1492 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
+**1.1540 Embench/MHz** relative to Cortex-M4 (`-O3`, 19 workloads).
 These scores include compiler tuning, not just the hardware change.
 
 For predictor experiments, `make test-cached-models` compares RC32 direct-SRAM
