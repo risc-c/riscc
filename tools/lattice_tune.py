@@ -187,7 +187,6 @@ def core_spec(root: Path, target: str, core: str, width: int) -> CoreSpec:
         # Cached always uses a distributed RF. Keep its target-specific BTB.
         pass
     elif core.startswith(("fast-", "fast32-")):
-        block_defines.remove("RISCC_ECP5")
         block_defines.append("RISCC_FAST_BLOCK_RF")
     else:
         block_defines.append("RISCC_ECP5_BLOCK_RF")

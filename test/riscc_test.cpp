@@ -42,7 +42,14 @@
 static uint16_t mem[32768];
 static uint8_t mem_written[32768];
 
-// All testbench buses use halfword addresses, including split RC32 accesses.
+// The memory array and MMIO map count halfwords, even for RC32 Fast.
+#ifdef RISCC_TB_WORD_PORT
+using bus_data_t = uint32_t;
+static constexpr unsigned bus_halfwords = 2;
+#else
+using bus_data_t = uint16_t;
+static constexpr unsigned bus_halfwords = 1;
+#endif
 #ifdef RISCC_TB_RC32
 static constexpr uint32_t io_base = 0xffffffe0u >> 1;
 static constexpr uint32_t stride = 2;
@@ -75,6 +82,22 @@ static uint16_t read_fixture(uint32_t addr, bool uart_enabled)
         return result;
     return stride == 2 && addr >= io_base ? 0 : mem[addr & 0x7FFF];
 }
+
+#ifdef RISCC_TB_MEM_PIPELINED
+static bus_data_t masked_response(uint32_t addr, uint16_t low, unsigned mask)
+{
+    bus_data_t result = ((mask & 1) ? (low & 0x00FF) : 0) |
+                        ((mask & 2) ? (low & 0xFF00) : 0);
+#ifdef RISCC_TB_WORD_PORT
+    const uint32_t high = uint32_t(read_fixture(addr + 1, false)) << 16;
+    if (mask & 4) result |= high & 0x00FF0000;
+    if (mask & 8) result |= high & 0xFF000000;
+#else
+    (void)addr;
+#endif
+    return result;
+}
+#endif
 
 #ifdef RISCC_TB_NANO_RAM
 // Load the local portion of the same flat image and include EBR stores in
@@ -209,7 +232,7 @@ int main(int argc, char **argv)
     uint32_t mem_reply_state = mem_stall_seed ? mem_stall_seed ^ 0x7f4a7c15u : 1u;
     int mem_pending = 0;
     unsigned mem_ack_wait = 0;
-    uint16_t pending_rdata = 0;
+    bus_data_t pending_rdata = 0;
 #elif defined(RISCC_TB_MEM_HANDSHAKE)
     uint32_t mem_stall_state = mem_stall_seed ? mem_stall_seed : 1;
     unsigned mem_wait = 0;
@@ -271,7 +294,7 @@ int main(int argc, char **argv)
 
         uint32_t addr = 0;
         int      we = 0;
-        uint16_t wdata = 0;
+        bus_data_t wdata = 0;
         int      wmask = 0;
         int      request_accepted = 0;
         int      request_complete = 0;
@@ -293,7 +316,7 @@ int main(int argc, char **argv)
         top->mem_rdata = ack_now ? pending_rdata : 0xDEAD;
         top->eval();
 
-        addr = top->mem_addr;
+        addr = top->mem_addr * bus_halfwords;
         we = top->mem_we;
         wdata = top->mem_wdata;
         wmask = top->mem_wmask;
@@ -312,15 +335,13 @@ int main(int argc, char **argv)
                     addr == test_irq_addr;
                 const uint16_t response = response_irq_read ? (irq ? 1 : 0) :
                     read_fixture(addr, uart_expect_line && !top->rst);
-                pending_rdata =
-                    ((wmask & 1) ? (response & 0x00FF) : 0) |
-                    ((wmask & 2) ? (response & 0xFF00) : 0);
+                pending_rdata = masked_response(addr, response, wmask);
             }
             top->mem_ack = 1;
             top->mem_rdata = we ? 0xDEAD : pending_rdata;
             top->eval();
             if (!top->mem_cyc || !top->mem_stb ||
-                top->mem_addr != addr || top->mem_we != we ||
+                top->mem_addr * bus_halfwords != addr || top->mem_we != we ||
                 top->mem_wdata != wdata || top->mem_wmask != wmask) {
                 fprintf(stderr,
                     "Memory command changed with immediate ACK at cycle %llu\n",
@@ -356,9 +377,7 @@ int main(int argc, char **argv)
                     addr == test_irq_addr;
                 const uint16_t response = response_irq_read ? (irq ? 1 : 0) :
                     read_fixture(addr, uart_expect_line && !top->rst);
-                pending_rdata =
-                    ((wmask & 1) ? (response & 0x00FF) : 0) |
-                    ((wmask & 2) ? (response & 0xFF00) : 0);
+                pending_rdata = masked_response(addr, response, wmask);
             }
 
             if (!immediate_accept) {
@@ -460,6 +479,15 @@ int main(int argc, char **argv)
         request_accepted = request_complete;
 #endif
 
+#ifdef RISCC_TB_WORD_PORT
+        // The reply is already in bus lanes. Decode upper-only transfers at
+        // their own halfword address for MMIO side effects and write markers.
+        if ((wmask & 12) && !(wmask & 3)) {
+            ++addr;
+            wdata >>= 16;
+            wmask >>= 2;
+        }
+#endif
         const uint16_t fixture_addr = addr & 0x7FFF;
 
         top->clk = 1;
@@ -497,8 +525,18 @@ int main(int argc, char **argv)
                 result = nw;
                 done = 1;
             } else if (ram) {
-                mem[fixture_addr] = nw;
-                mem_written[fixture_addr] = 1;
+                if (wmask & 3) {
+                    mem[fixture_addr] = nw;
+                    mem_written[fixture_addr] = 1;
+                }
+#ifdef RISCC_TB_WORD_PORT
+                if (wmask & 12) {
+                    uint16_t &high = mem[fixture_addr + 1];
+                    if (wmask & 4) high = (high & 0xFF00) | ((wdata >> 16) & 0x00FF);
+                    if (wmask & 8) high = (high & 0x00FF) | ((wdata >> 16) & 0xFF00);
+                    mem_written[fixture_addr + 1] = 1;
+                }
+#endif
             }
             if (stop_at_write >= 0 && addr == (static_cast<uint64_t>(stop_at_write) >> 1))
                 marker_done = 1;

@@ -139,16 +139,20 @@ can make a larger difference than the clock frequency suggests.
 
 [Fast](../rtl/riscc_fast.v) reads both operands together and overlaps
 three instructions. While one addition executes, the next instruction
-reads its operands and a third arrives from memory. If the second
-instruction needs the sum, the pipeline forwards it directly rather than
-waiting to read it back from the register file. Even a chain of additions
-can run at one per clock.
+reads its operands and a third arrives from memory. A dependent instruction
+sees the sum through forwarding or a registered read address, depending on
+the register file. Even a chain of additions can run at one per clock.
 
-A single 16-bit SRAM port is enough to keep this pipeline busy until the
-program accesses data. Each data transfer displaces one instruction fetch.
-With one-clock SRAM a halfword load therefore adds one clock, and a 32-bit
-load adds two. A taken branch also costs one clock because Fast has already
-fetched the next instruction in sequence.
+Fast shares one `XLEN`-bit SRAM port between fetch and data. RC16 fetches
+one instruction per transfer, so a data access displaces one fetch. RC32
+fetches two instructions per aligned word. Decode can hold the high half
+while Fetch requests the next word. If a successor is buffered, it can issue
+when a store is accepted, whether the store is in the low or high half.
+The next pipeline advance still waits for the store acknowledgement.
+
+With one-clock SRAM, a load adds one clock at either width. A taken branch
+also adds one clock and discards buffered instructions. Instruction memory
+must allow side-effect-free reads beyond a branch, in aligned words on RC32.
 
 Fast works particularly well when the program fits in on-chip SRAM and
 most of the work is on registers. A slow memory access stops the whole
@@ -299,11 +303,11 @@ including when changing a `JALL` payload.
 
 ### External memory interfaces
 
-Nano, Serial, Wide and Fast share a 16-bit port between instructions and
-data. Addresses count halfwords, with one write enable per byte. Cached
-connects to external memory through a 32-bit port with word addresses and
-four byte enables. An uncached 32-bit read therefore needs two transfers
-on Fast and one on the Cached backing port.
+Nano, Serial, Wide and RC16 Fast use a 16-bit port with halfword addresses.
+RC32 Fast and the Cached backing port use 32-bit data, word addresses and
+four byte enables. Each port covers the full byte address space. When migrating
+an RC32 Fast target from the halfword bus, use byte address bits `[31:2]`
+for the SRAM address and handle all four byte lanes in one transfer.
 
 Directions are relative to the core. Widths are in bits; paired widths
 are RC16 / RC32. The Nano column covers the portable and 57-LUT4 cores.
@@ -311,10 +315,10 @@ Nano ECP5 RAM uses the RC16 Serial / Wide interface.
 
 | Signal | Direction | Nano | Serial / Wide | Fast | Cached | Meaning |
 |---|---|---:|---:|---:|---:|---|
-| `mem_addr` | Output | 15 | 15 / 31 | 15 / 31 | 14 / 30 | Halfword address; word address on Cached |
-| `mem_rdata` | Input | 16 | 16 | 16 | 32 | Read data |
-| `mem_wdata` | Output | 16 | 16 | 16 | 32 | Write data |
-| `mem_wmask` | Output | 2 | 2 | 2 | 4 | Byte-lane enables |
+| `mem_addr` | Output | 15 | 15 / 31 | 15 / 30 | 14 / 30 | Address in units of port width |
+| `mem_rdata` | Input | 16 | 16 | 16 / 32 | 32 | Read data |
+| `mem_wdata` | Output | 16 | 16 | 16 / 32 | 32 | Write data; ignored on reads |
+| `mem_wmask` | Output | 2 | 2 | 2 / 4 | 4 | Byte-lane enables |
 | `mem_we` | Output | 1 | 1 | 1 | 1 | Write direction; one-clock write strobe on Nano |
 | `mem_oe_n` | Output | 1 | — | — | — | Active-low read enable |
 | `mem_valid` | Output | — | 1 | — | — | Request active |
@@ -354,9 +358,10 @@ is low. Neither Wishbone interface supports ERR, RTY or burst tags.
 
 Fast and Cached offer a command with `mem_cyc && mem_stb`. The command
 stays stable until accepted on an edge with `!mem_stall`. `mem_ack`
-completes an accepted request independently of `mem_stall`. Fast allows
-one accepted request outstanding. With no older request pending, a target
-can acknowledge a command on its acceptance edge. `mem_cyc` stays high
+completes an accepted request independently of `mem_stall`. With `mem_stb`
+low, `mem_stall` cannot block issue from the RC32 Fast instruction buffer.
+Fast allows one accepted request outstanding. With no older request pending,
+a target can acknowledge a command on its acceptance edge. `mem_cyc` stays high
 while a command or response is pending.
 
 Cached uses `SRAM_ADDR_BITS=0` by default. Set it to 14 for 16 KiB of local
@@ -438,9 +443,12 @@ make test-wide XLEN=32 PROFILE=full MDU=2 MODE=ecp5-block
 
 Fast defaults to `XLEN=16` and Cached to `XLEN=32`. Compile
 [`riscc_pipeline_shared.v`](../rtl/riscc_pipeline_shared.v) alongside either
-core. Fast's default DSP multiplier takes two Execute clocks. To reserve
-DSPs for other uses, select `RISCC_FAST_SOFT_MUL` for a fabric multiplier
-that takes `XLEN/2 + 1` clocks. On Cached, `MULH=1` enables `MULHU`.
+core. Define `RISCC_ECP5` for Fast on ECP5. DSP multiplication takes two
+Execute clocks on ECP5 and three otherwise, with registered DSP inputs.
+`RISCC_FAST_SOFT_MUL` instead uses a fabric multiplier taking `XLEN/2 + 1`
+clocks. Both multiplier variants shift in fabric, using 1- or 2-bit steps
+on ECP5 and 1-, 2- or 4-bit steps on Agilex 3.
+On Cached, `MULH=1` enables `MULHU`.
 See [Cached options](#experimental-cached-extensions) for ADDS and VSH.
 
 The reference targets are ECP5 and Agilex 3. `make help` lists build
@@ -452,6 +460,7 @@ make test-extension EXTENSION=muldiv MODE=ecp5-lutram
 make trace PROFILE=min WIDTH=2
 make test-fast XLEN=32 MEMORY=ecp5-block MULTIPLIER=dsp
 make test-fast-irq XLEN=32
+make test-fast-word
 make fuzz-fast32
 make bench-fast32
 ```
@@ -477,24 +486,30 @@ Cached uses local SRAM or cache hits, with room for write-through stores.
 | [`JALZ`](RISC-C-ISA.md#43-zero-page-call-jalz) | 19 | `S + 2` for `W < 8`, else `2S + 2` | 3 | 2 | 1 |
 | `MFS`, `MTS` | — | `S + P + 2` | 2 | 1 | 1 |
 | `STI`, `CLI` | — | `S + 2` | 2 | 1 | 1 |
-| `LD` | 52 | `3S + H + 2` | `H + 3` | `H + 1` | 1 |
-| `ST` | 51 | `3S + H + 2` | `H + 3` | `H + 1` | 1 |
-| `LDX` | 68 | `4S + H + 2` | `H + 4` | `H + 1` | 1 |
+| `LD` | 52 | `3S + H + 2` | `H + 3` | 2 | 1 |
+| `ST` | 51 | `3S + H + 2` | `H + 3` | 2 / 1–2 | 1 |
+| `LDX` | 68 | `4S + H + 2` | `H + 4` | 2 | 1 |
 | `LDB`, `LDBS`, RC32 `LDH`, `LDHS` | 68 (`LDB` only) | `3S + 3` | 4 | 2 | 1 |
-| `STB`, RC32 `STH` | 67 (`STB` only) | `2S + 16/W + 3` | 4 | 2 | 1 |
-| RC32 `LDPC` | — | `3S + 4` | 5 | 3 | 1 |
+| `STB`, RC32 `STH` | 67 (`STB` only) | `2S + 16/W + 3` | 4 | 2 / 1–2 | 1 |
+| RC32 `LDPC` | — | `3S + 4` | 5 | 2 | 1 |
 | One-bit right shift, Min/Sys/Nano | 35 | `2S + P + 2` | 2 | — | — |
-| Immediate shift by `n` bits, Full | — | `(n + 1)S + P + 2` | `2n + 1` | `n` | 1 |
+| Immediate shift by `n` bits, Full | — | `(n + 1)S + P + 2` | `2n + 1` | `ceil(n/2)` ECP5, 1–3 Agilex | 1 |
 | `FSR1` | — | `3S + P + 2` | 3 | 1 | 1 |
 | `FSL1` | — | `3S + P + 2` | 4; 3 with MulDiv | 1 | 1 |
 | Fabric `MUL` | — | `(L + 2)S + P + 2` | `L + 3` | `L/2 + 1` | — |
-| DSP `MUL` | — | — | — | 2 | 3 |
+| DSP `MUL` | — | — | — | 2 ECP5, 3 Agilex | 3 |
 | `MULHU`, MulH/MulDiv | — | — | `L + 4` | — | 4 with `MULH=1` |
 | `DIVU`, MulDiv | — | — | `3L + 3` | — | — |
 
 `L = XLEN`, `W` = serial datapath width, `S = L/W`, `H = L/16`.
 `n = 1–8` for immediate shifts.
 `P = S` for RC16 Min/Sys `/8` and RC32 `/8` or `/16`; otherwise `P = 0`.
+
+Fast takes the smallest shift step first. On ECP5, odd counts start with
+one bit and all other steps shift two bits. On Agilex 3, shifts by 1, 2 or 4
+bits take one clock; 3, 5, 6 or 8 take two; and 7 takes three (1 + 2 + 4).
+Interrupts wait for the final step. RC32 stores take one clock when the next
+instruction can issue on acceptance, otherwise two.
 
 For `JALZ`, Serial `/1`–`/4` route the target through the interrupt-vector
 path while the PC adder computes the link. Serial `/8` and `/16` use an
@@ -587,10 +602,10 @@ the area of the same timed design.
 | Nano | 78 | 99 | 78 | 72.3 |
 | Nano ECP5 | 57 | — | 57 | — |
 | Nano ECP5 RAM (includes 1,920 B) | 74 | — | 74 | — |
-| RC16 Fast DSP | 469 | 511 | 511 | 230.1 |
-| RC16 Fast soft | 504 | 560 | 563 | 236.9 |
-| RC32 Fast DSP | 778 | 870 | 873 | 402.0 |
-| RC32 Fast soft | 893 | 980 | 980 | 401.1 |
+| RC16 Fast DSP | 484 | 530 | 541 | 213.7 |
+| RC16 Fast soft | 552 | 589 | 580 | 223.0 |
+| RC32 Fast DSP | 864 | 890 | 890 | 378.0 |
+| RC32 Fast soft | 957 | 973 | 971 | 387.2 |
 | RC16 Cached DSP | — | 1365 | 1365 | 550.3 |
 | RC32 Cached DSP | — | 2088 | 2088 | 820.6 |
 
@@ -605,15 +620,17 @@ Seed 1 reaches 97.68, 140.88 and 71.97 MHz in table order. The clock table
 reports medians over seeds 1–128. Reproduce the structural results with
 `make -j16 measure-nano-ecp5 measure-nano-ecp5-ram`.
 
-ECP5 Fast DSP uses one DSP block at XLEN=16 and
-three at XLEN=32; Agilex uses one and two. Default Cached uses the same DSP counts.
-The LUTRAM column includes the complete register file. Cached includes both
-2 KiB caches, their tags, and the register file. Cache data uses two memory
-blocks; tags and valid bits use LUTRAM on ECP5 and MLABs on Agilex.
-Cached's RF also uses LUTRAM/MLABs. Timed ECP5 results use the block RF for
-Nano and LUTRAM for Fast and Cached.
+Fast DSP uses DSP blocks only for multiplication: one on RC16, and three
+on ECP5 or two on Agilex for RC32. Fast soft uses no DSPs. The timed RF uses
+8 / 16 `TRELLIS_DPR16X4` cells on ECP5 and 512 / 1,024 MLAB bits on Agilex
+(RC16 / RC32). Neither uses block RAM. The block-RF alternative uses two EBRs.
+Timed ECP5 FF counts for DSP / soft are 134 / 142 on RC16 and 203 / 198 on
+RC32. Core area excludes the attached SRAM. The Fast timing harness models
+one-clock SRAM with `mem_stall` tied low.
 
-
+Default Cached uses one / three DSPs on ECP5 and one / two on Agilex. Area
+includes both 2 KiB caches, their tags, and the RF. Cache data uses two memory
+blocks; tags, valid bits and the RF use LUTRAM on ECP5 and MLABs on Agilex.
 See [Cached option measurements](#cached-option-measurements) for optional
 arithmetic configurations, including MULHU.
 
@@ -650,14 +667,17 @@ arithmetic configurations, including MULHU.
 | Nano | 90.77 | 293.69 |
 | Nano ECP5 | 139.405 | — |
 | Nano ECP5 RAM | 74.955 | — |
-| RC16 Fast DSP | 113.37 | 250.63 |
-| RC16 Fast soft | 112.89 | 268.74 |
-| RC32 Fast DSP | 103.76 | 229.31 |
-| RC32 Fast soft | 98.96 | 252.40 |
+| RC16 Fast DSP | 115.225 | 267.09 |
+| RC16 Fast soft | 109.81 | 256.67 |
+| RC32 Fast DSP | 90.155 | 231.59 |
+| RC32 Fast soft | 88.46 | 226.19 |
 | RC16 Cached DSP | 70.72 | 210.66 |
 | RC32 Cached DSP | 68.26 | 201.53 |
 
-Fast ECP5 Fmax values are medians over seeds 1–32. Cached uses medians over
+Fast ECP5 Fmax values are medians over seeds 1–32. All 32 routes passed
+67 MHz for each Fast configuration. In table order, the ranges were
+105.55–123.47, 104.33–115.97, 86.27–95.56 and 83.17–92.30 MHz.
+Cached uses medians over
 [seeds 1–9](#current-folding-rtl). For efficiency, divide throughput by area
 on each route before taking the median.
 
@@ -673,7 +693,9 @@ Fast benchmarks use registered one-clock SRAM responses in Verilator; Cached
 uses one-clock native 32-bit SRAM and includes cold-cache initialization and
 misses; serial/wide benchmarks use the ready-memory fixture.
 
-Throughput combines the clock rates above with [recorded Verilator timing](#branch-prediction-and-instruction-invalidation).
+Throughput combines the clock rates above with Verilator cycle counts.
+For RC16 / RC32, Fast DSP takes 4,329 / 4,234 cycles on ECP5 and
+4,393 / 4,298 on Agilex. Fast soft takes 4,777 / 5,194 on both.
 ECP5 uses LUTRAM for Fast and Cached and the block RF for the other cores.
 The two Cached BTB sizes can give different cycle counts. MIPS for Cached
 counts the original instruction stream, including folded transfers, so it
@@ -691,8 +713,8 @@ measures equivalent work rather than Execute-stage issues.
 | Nano | 2.92 | 9.46 | 37.5 | 44.3 |
 | Nano ECP5 | 4.49 | — | 78.8 | — |
 | Nano ECP5 RAM | 2.41 | — | 32.6 | — |
-| RC16 Fast DSP | 84.79 | 187.47 | 165.9 | 276.2 |
-| RC16 Fast soft | 76.52 | 182.16 | 135.9 | 260.7 |
+| RC16 Fast DSP | 86.19 | 196.87 | 159.3 | 312.3 |
+| RC16 Fast soft | 74.43 | 173.98 | 128.3 | 264.5 |
 | RC16 Cached DSP | 63.33 | 188.95 | 46.4 | 115.2 |
 
 ### RC32 benchmark throughput
@@ -711,23 +733,31 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /8 | 0.11426 | 5.54 | 17.25 | 19.8 | 35.0 |
 | RC32 Full /16 | 0.18965 | 9.23 | 26.47 | 24.2 | 40.3 |
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
-| RC32 Fast soft | 0.81656 | 53.51 | 136.49 | 54.6 | 115.4 |
-| RC32 Fast DSP | 0.83452 | 67.30 | 148.73 | 77.1 | 125.4 |
+| RC32 Fast soft | 1.10513 | 53.19 | 136.00 | 54.8 | 119.1 |
+| RC32 Fast DSP | 1.13828 / 1.13601 | 66.50 | 168.28 | 74.7 | 150.9 |
 | RC32 Cached DSP | 1.38810 / 1.41043 | 58.56 | 173.10 | 28.0 | 71.9 |
 
-¹ The Dhrystone column retains the original FPGA comparison, including the
-pre-folding predictor for Cached.
-For current compiler results see [Benchmark performance per MHz](#benchmark-performance-per-mhz).
-Dhrystone uses `-O2`, separate translation units with inlining disabled,
-1,000 iterations and ready SRAM; only its benchmark loop is timed. All rows
-run the same 2,009-byte Full base-ISA image, with software division and no
-MULHU or DIVU instructions. Cached uses its direct SRAM path; its pair is
-**ECP5 / Agilex**, with 16 / 32 BTB entries. Other rows have identical
-Dhrystone timing on both FPGA targets. The MIPS and efficiency columns use
-the eight-kernel microbenchmark described above.
+¹ Dhrystone uses 1,000 iterations and ready SRAM; only the benchmark loop
+is timed. Fast uses the 2,001-byte Full base-ISA image. The other rows retain
+the original 2,009-byte comparison, including the pre-folding predictor on
+Cached's direct SRAM path. Both images use software division and no MULHU or
+DIVU. Pairs are **ECP5 / Agilex**: Fast DSP uses different multiply
+latencies, and Cached uses 16 / 32 BTB entries. MIPS and efficiency use the
+eight-kernel assembly benchmark, not Dhrystone.
 
-The standardized Dhrystone, CoreMark and Embench results are collected in
-the [cross-core comparison](#benchmark-performance-per-mhz).
+The same RC32 Fast base-ISA images run on both targets with one-clock SRAM.
+CoreMark uses 5,000 iterations and passes both performance and validation
+checks. Embench is the geometric mean of 19 rates relative to Cortex-M4.
+These are Verilator results, not board measurements.
+
+| RC32 Fast | CoreMark/MHz | Embench/MHz (M4 = 1) |
+|---|---:|---:|
+| DSP, ECP5 | 2.9248 | 0.7617 |
+| DSP, Agilex 3 | 2.8904 | 0.7914 |
+| Soft, ECP5 | 2.0662 | 0.6034 |
+| Soft, Agilex 3 | 2.0895 | 0.6329 |
+
+For Cached and other architectures, see the [cross-core comparison](#benchmark-performance-per-mhz).
 
 ### Software floating point
 
@@ -774,22 +804,25 @@ returns the high half. The fixture UART uses the board addresses
 
 RC32 Cached uses [adaptive branch folding](#branch-prediction-and-instruction-invalidation),
 MULHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
-Clang 23.1.7 (`b11a1fa1d226`) targets `-mtune=branch-fold` for the applications:
-Dhrystone `-O2`, tuned CoreMark `-O3` and Embench `-O3`. The size columns use
-Clang builds, not the binaries behind vendor-published scores.
+Its speed builds use `-mtune=branch-fold`. [RC32 Fast](#rc32-benchmark-throughput)
+uses the base Full ISA, generic scheduling and one shared 32-bit SRAM port.
+Both use Clang 23.1.7 with Dhrystone `-O2`, tuned CoreMark `-O3` and Embench
+`-O3`. The size columns use Clang builds, not the binaries behind vendor-published scores.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | Speed build size vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
 | RC32 Cached, SRAM | **1.4555** | **4.1898** | **1.1696** | **76.2%** | **95.7%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
+| RC32 Fast DSP, ECP5 | 1.1383 | 2.9248 | 0.7617 | 78.3% | 97.2% |
+| RC32 Fast DSP, Agilex 3 | 1.1360 | 2.8904 | 0.7914 | 78.3% | 97.2% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-RC32 delivers **1.1725×** the M4 reference throughput per MHz, the geometric
+RC32 Cached delivers **1.1725×** the M4 reference throughput per MHz, the geometric
 mean of the three suite ratios before rounding. Embench counts once, as
 the geometric mean of 19 workloads. With caches instead of direct SRAM,
-the same RC32 Embench build scores **0.8522**.
+the same RC32 Cached Embench build scores **0.8522**.
 
 These are reference results, not a comparison on a common SoC. The cores
 use different memory systems and not all scores use the same compiler. Arm publishes
@@ -811,10 +844,12 @@ Flat image sizes in bytes, including startup and runtime but excluding
 |---|---|---:|---:|---:|
 | RC32 Cached | Speed | **2,001** | **10,760** | **5,738** |
 | Cortex-M4 | Speed | 2,435 | 16,312 | 7,017 |
+| RC32 Fast | Speed | 2,001 | 11,128 | 6,014 |
 | VexRiscv full max perf (uncompressed) | Speed | 3,124 | 14,952 | 7,798 |
 | VexRiscv LiteX / PicoRV32 (compressed) | Speed | 2,284 | 11,560 | 6,354 |
 | RC32 Cached | `-Os` | **1,640** | **6,824** | **4,777** |
 | Cortex-M4 | `-Os` | 1,839 | 6,960 | 4,772 |
+| RC32 Fast | `-Os` | 1,640 | 6,912 | 4,954 |
 | VexRiscv full max perf (uncompressed) | `-Os` | 2,856 | 9,964 | 6,485 |
 | VexRiscv LiteX / PicoRV32 (compressed) | `-Os` | 2,012 | 7,580 | 4,998 |
 
@@ -825,17 +860,19 @@ LiteX and PicoRV32 share `rv32ic_zmmul` binaries. CoreMark size builds use
 application LTO (100 iterations, native runtime); speed builds do not.
 
 Size percentages are geometric means of the three suite ratios to M4 before
-rounding. At `-Os`, RC32 is smaller on Dhrystone and CoreMark; the Embench
-geometric mean is five bytes larger than M4. The RC32 speed image uses 5,000
+rounding. At `-Os`, both RC32 cores are smaller than M4 on Dhrystone and
+CoreMark. The Embench geometric mean is five bytes larger for Cached and
+182 bytes larger for Fast. Both RC32 speed images use 5,000
 CoreMark iterations; the recorded M4 and RV32 speed images use 4,000.
 
-At `-Oz`, RC32 uses **1,624 / 6,784 / 4,686 bytes** for Dhrystone, CoreMark
+At `-Oz`, RC32 Cached uses **1,624 / 6,784 / 4,686 bytes** for Dhrystone, CoreMark
 and the Embench geometric mean, respectively. Reproduce these size builds
 with `python3 -B tools/bench_jalz.py --root build/benchmark-oz --opts Oz --jobs 4`.
 
 #### Reproduce the published benchmarks
 
-From the repository root after [host setup](../README.md#getting-started):
+To measure RC32 Cached with Clang 23.1.7 (`b11a1fa1d226`), run from the
+repository root after [host setup](../README.md#getting-started):
 
 ```sh
 make -j16 llvm-riscc coremark-fetch embench-fetch
@@ -851,7 +888,7 @@ while keeping generic scheduling for the runtime archives, shared Embench
 driver and `-Os` comparison. CoreMark `-O3` also uses the [tuning flags](../tools/bench_jalz.py)
 for the application and runtime. Plain `make coremark` is not this build.
 
-Check the RC32 **SRAM** timing windows, not total simulation cycles or ISS counts:
+Check the RC32 Cached **SRAM** timing windows, not total simulation cycles or ISS counts:
 
 - **Dhrystone:** 391,033 loop cycles for 1,000 iterations;
   `1000000000 / (1757 × 391033)` DMIPS/MHz.
@@ -864,6 +901,10 @@ Check the RC32 **SRAM** timing windows, not total simulation cycles or ISS count
   after one untimed warmup. Sizes use `base.size` and the performance seed
   only for CoreMark.
 
+Fast rows are recorded references, not rerun by `benchmark-tables`.
+For RC32 Fast DSP, the ECP5 / Agilex 3 Dhrystone loops take 500,009 / 501,009
+clocks. CoreMark performance takes 1,709,534,076 / 1,729,844,076 clocks and
+validation takes 1,709,017,529 / 1,729,357,529. Both use the same binaries.
 See [automatic benchmark tables](PROGRAMMING.md#automatic-benchmark-tables)
 for compiler comparisons. Other ISAs are reference inputs, not new runs.
 The [cross-target Embench recipe](PROGRAMMING.md#embench) rebuilds M4 and
@@ -885,6 +926,10 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC16 Fast DSP (with RF) | Shared 16-bit SRAM port, LUTRAM RF, 1 DSP | ECP5 | 541 LUT4 sites | 115.225 | [32/32 routes pass](#clock-rate) |
+| RISC-C RC16 Fast DSP (with RF) | Shared 16-bit SRAM port, MLAB RF, 1 DSP | Agilex 3 | 213.7 ALMs | 267.09 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, LUTRAM RF, 3 DSPs | ECP5 | 890 LUT4 sites | 90.155 | [32/32 routes pass](#clock-rate) |
+| RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 378.0 ALMs | 231.59 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
@@ -1003,6 +1048,7 @@ make QUARTUS_SH=/opt/intelFPGA_pro/26.1/quartus/bin/quartus_sh atum-a3-demo
 | `make test-nano-ecp5-ram` | Primitive-only check, initialized RAM, byte lanes, external fetch, stalled MMIO, reset, smoke test and benchmark |
 | `make fuzz-nano-ecp5-ram` | Retirement and written memory against the ISS with external wait states |
 | `make test-serial-jalz` | All zero-page targets, link and return, stalls and interrupt retry |
+| `make test-fast-all` | Both Fast widths, shift and multiply timing, stalled and idle bus cycles, RC32 fetch buffering and store overlap |
 | `make test-fast-irq-all test-wide-irq-all` | Fast and full-width interrupt tests |
 | `make test-cached-all test-cached-irq-all` | Caches, pipeline, and interrupts |
 | `make fuzz-all` | Randomized programs checked against the simulator |

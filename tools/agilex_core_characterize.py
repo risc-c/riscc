@@ -26,9 +26,9 @@ MAX_PLACEMENT = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 # Selected for highest measured MHz/ALM subject to the 200 MHz requirement.
 # The fitter constraint is a recipe parameter, not the acceptance threshold.
 FAST_RECIPES = {
-    "fast_dsp": (MAX_PLACEMENT, 3.65),
-    "fast_soft": (MAX_PLACEMENT, 3.65),
-    "fast32_dsp": (PERFORMANCE_OPTIMIZATION, 4.25),
+    "fast_dsp": (PERFORMANCE_OPTIMIZATION, 3.40),
+    "fast_soft": (PERFORMANCE_OPTIMIZATION, 3.50),
+    "fast32_dsp": (MAX_PLACEMENT, 3.40),
     "fast32_soft": (MAX_PLACEMENT, 3.65),
 }
 CACHED_RECIPES = {
@@ -194,13 +194,16 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         'set_global_assignment -name LAST_QUARTUS_VERSION "26.1.0 Pro Edition"',
     ]
     if name.startswith(("fast", "cached")):
-        # Both pipelined cores use the shared synchronous register file.
+        # Include the common RF and shifter definitions for pipeline builds.
         qsf.append(f"set_global_assignment -name VERILOG_FILE {root / 'rtl/riscc_pipeline_shared.v'}")
     qsf.extend(f"set_global_assignment -name VERILOG_MACRO {macro}"
                for macro in macros)
     if area_synthesis:
         # Compact synthesis without disabling timing-driven placement and retiming.
         qsf.append("set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA")
+    if profile == "fast32_dsp":
+        # Packing both ends of the multiplier can limit restricted Fmax to 196.81 MHz.
+        qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"')
     if profile == "cached32_dsp_mulh-vsh-adds":
         # Preserve the shared mux structure but optimize the variable shifter for speed.
         qsf.extend((

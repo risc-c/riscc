@@ -20,6 +20,8 @@ class ProjectConstraintsTests(unittest.TestCase):
                           (directory / f"{profile}.sdc").read_text())
             qsf = (directory / f"{profile}.qsf").read_text()
             self.assertIn(f'OPTIMIZATION_MODE "{optimization}"', qsf)
+            self.assertEqual('DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"' in qsf,
+                             profile == "fast32_dsp")
             compact = profile == "cached32_dsp_mulh-vsh-adds"
             self.assertEqual("MUX_RESTRUCTURE OFF" in qsf, compact)
             self.assertEqual('OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"' in qsf,
@@ -49,10 +51,14 @@ class ProjectConstraintsTests(unittest.TestCase):
                 self.check_project(profile, f"{expected[profile]:.3f}", mode, macros)
 
     def test_fast_multiplier_recipes(self):
-        for profile in ("fast_dsp", "fast_soft", "fast32_soft"):
-            self.check_project(profile, "3.650",
-                               "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT")
-        self.check_project("fast32_dsp", "4.250", "HIGH PERFORMANCE EFFORT")
+        periods = {"fast_dsp": "3.400", "fast_soft": "3.500",
+                   "fast32_dsp": "3.400", "fast32_soft": "3.650"}
+        for profile, period in periods.items():
+            mode = "HIGH PERFORMANCE EFFORT"
+            if profile.startswith("fast32"):
+                mode += " WITH MAXIMUM PLACEMENT EFFORT"
+            with self.subTest(profile=profile):
+                self.check_project(profile, period, mode)
 
     def test_nano_recipe(self):
         self.check_project("nano", "4.000", "AGGRESSIVE AREA")

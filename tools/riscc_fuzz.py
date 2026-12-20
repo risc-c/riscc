@@ -1860,6 +1860,7 @@ def build_tb(core, family, config, outdir):
         (" -DRISCC_TB_NANO_RAM -DRISCC_TB_MEM_HANDSHAKE" if core == "nano-ecp5-ram" else
          " -DRISCC_TB_MEM_OE_N" if family == "nano" else "") +
         (" -DRISCC_TB_RC32" if family == "rc32" or core.startswith(("fast32-", "cached32-")) else "") +
+        (" -DRISCC_TB_WORD_PORT" if core.startswith("fast32-") else "") +
         (" -DRISCC_TB_TRACE_DRAIN=0" if family == "rc16" or core == "wide32" else ""),
         "-o", "tb",
         *rtl_sources,

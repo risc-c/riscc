@@ -73,12 +73,14 @@ struct CycleTable
     uint64_t variable_shift_step;
     uint64_t variable_shift_one;
     uint64_t result_store_adjust;
+    unsigned shift_bits_per_step = 1;
 
     uint64_t variable_shift(int amount) const
     {
         if (amount == 1)
             return variable_shift_one;
-        return variable_shift_base + variable_shift_step * static_cast<uint64_t>(amount);
+        const auto steps = (amount + shift_bits_per_step - 1) / shift_bits_per_step;
+        return variable_shift_base + variable_shift_step * steps;
     }
 };
 
@@ -123,12 +125,13 @@ CycleTable cycle_table_for_fast(bool dsp)
         3,              // return redirect/refill
         3,              // register jump/call redirect/refill
         3,              // prefetched JALL target redirect/refill
-        dsp ? 1u : 9u,  // fabric MUL: setup plus eight radix-4 steps
+        dsp ? 2u : 9u,  // ECP5 DSP or setup plus eight radix-4 steps
         3,              // approximate IRQ redirect/refill
-        0,              // first bit in EX; remaining bits overlap held fetch
+        0,              // no setup cycle for immediate shifts
         1,
         1,              // count-one shift completes directly in execute
         0,
+        2,              // bits per Execute step
     };
 }
 

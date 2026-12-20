@@ -533,7 +533,7 @@ build/test/$(call fast_family,$(3))/$(1)/$(2)/tb: $(TB_SRC) rtl/riscc_fast.v rtl
 	+$$(VERILATOR) -cc --exe --build $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module riscc_fast -GXLEN=$(3) --prefix Vriscc -Mdir $$(@D) \
 	  $$(FAST_MEMORY_DEFINES_$(1)) $(if $(filter ecp5-block,$(1)),-DRISCC_ECP5,) $$(FAST_DEFINES_$(2)) \
-	  -CFLAGS "$$(TB_CXXFLAGS) -DRISCC_TB_MEM_PIPELINED $(if $(filter 32,$(3)),-DRISCC_TB_RC32)" -o tb \
+	  -CFLAGS "$$(TB_CXXFLAGS) -DRISCC_TB_MEM_PIPELINED $(if $(filter 32,$(3)),-DRISCC_TB_RC32 -DRISCC_TB_WORD_PORT)" -o tb \
 	  $$(abspath rtl/riscc_fast.v rtl/riscc_pipeline_shared.v) $$(abspath $(TB_SRC))
 
 build/test/$(call fast_family,$(3))/$(1)/$(2).ok: build/test/$(call fast_family,$(3))/$(1)/$(2)/tb $(FAST_IMAGE_$(3)) $(FAST_ADDRESS_$(3)) FORCE
@@ -554,13 +554,19 @@ $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MU
 
 test-fast: build/test/$(call fast_family,$(XLEN))/$(MEMORY)/$(MULTIPLIER).ok
 
+# Reuse the production fixtures for the RC32 queue and datapath checks.
+.PHONY: test-fast-word
+test-fast-word: $(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MULTIPLIERS), \
+	build/test/fast32/$(memory)/$(multiplier)/tb))
+	@for tb in $^; do $(PYTHON) tools/test_fast_ifq.py --tb $$tb || exit; done
+
 # Registered SRAM throughput and dependent forwarding are architectural
 # performance contracts, checked independently of whole-program cycle totals.
 .PHONY: test-fast-pipeline
 test-fast-pipeline:
 	$(PYTHON) tools/test_fast_pipeline.py --verilator $(VERILATOR)
 
-test-fast-all: test-fast-pipeline
+test-fast-all: test-fast-pipeline test-fast-word
 
 test-fast-all: $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MULTIPLIERS), \
 	build/test/$(call fast_family,$(xlen))/$(memory)/$(multiplier).ok)))
@@ -574,7 +580,7 @@ test-fast-irq-all: $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(fore
 bench: bench-rc16 bench-rc32
 
 bench-rc16: $(foreach width,$(WIDTHS),build/test/rc16/native/full/$(width)/tb) \
-	build/test/nano/tb \
+	build/test/nano/tb build/test/fast/agilex/dsp/tb \
 	$(foreach multiplier,$(MULTIPLIERS), \
 	  build/test/fast/ecp5-block/$(multiplier)/tb) \
 	$(BENCH_BIN) $(NANO_BENCH_BIN)
@@ -590,18 +596,22 @@ bench-rc16: $(foreach width,$(WIDTHS),build/test/rc16/native/full/$(width)/tb) \
 	  printf 'fast/%s ' $$multiplier; \
 	  $$tb $(BENCH_BIN) --max-cycles 800000 || exit; \
 	done
+	@printf 'fast/agilex/dsp '
+	@build/test/fast/agilex/dsp/tb $(BENCH_BIN) --max-cycles 800000
 
 build/bin/bench-rc32.bin: test/test_rc32_bench.asm test/flat.ld | llvm-riscc
 	$(call ASSEMBLE_IMAGE,$<,full,--mattr=+rc32,,test/flat.ld)
 
 .PHONY: bench-fast32
-bench-fast32: build/bin/bench-rc32.bin $(RISCC_SIM) \
+bench-fast32: build/bin/bench-rc32.bin $(RISCC_SIM) build/test/fast32/agilex/dsp/tb \
 	$(foreach multiplier,$(MULTIPLIERS),build/test/fast32/ecp5-block/$(multiplier)/tb)
 	$(RISCC_SIM) $< --rc32-full --max-insns 100000
 	@for multiplier in $(MULTIPLIERS); do \
 	  printf 'fast32/%s ' $$multiplier; \
 	  build/test/fast32/ecp5-block/$$multiplier/tb $< --max-cycles 100000 || exit; \
 	done
+	@printf 'fast32/agilex/dsp '
+	@build/test/fast32/agilex/dsp/tb $< --max-cycles 100000
 
 bench-rc32: bench-fast32 $(foreach width,$(WIDTHS),build/test/rc32/full/$(width)/tb) \
 	build/test/wide/32/full/0/native/tb

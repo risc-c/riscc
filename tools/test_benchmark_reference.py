@@ -67,6 +67,10 @@ class ReferenceTests(unittest.TestCase):
         self.assertIn('(measured) | — | — | — | — | — | — |', text)
         self.assertIn('(recorded) | 1.4555 | 4.1898 | 1.1696 | 1.1725× | 76.2% | 95.7%', text)
         self.assertIn('Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 1.0000×', text)
+        self.assertIn('RC32 Fast DSP, ECP5 | 1.1383 | 2.9248 | 0.7617 |', text)
+        self.assertIn('RC32 Fast DSP, Agilex 3 | 1.1360 | 2.8904 | 0.7914 |', text)
+        self.assertIn('RC32 Fast | Speed | 2,001 | 11,128 | 6,014 |', text)
+        self.assertIn('RC32 Fast | `-Os` | 1,640 | 6,912 | 4,954 |', text)
         self.assertIn('PicoRV32 | 0.1471 | — | 0.2949 | — | 84.4% | 107.7%', text)
         self.assertIn('VexRiscv full max perf (uncompressed) | Speed | 3,124', text)
 

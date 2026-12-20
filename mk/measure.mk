@@ -11,7 +11,8 @@ REGRESSION_PPA := \
 	build/area/ecp5-block/rc32/sys/2.lut \
 	$(foreach width,$(WIDTHS),build/area/ecp5-block/rc32/full/$(width).lut) \
 	build/area/ecp5-block/nano.lut \
-	$(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS),build/area/ecp5-block/$(pipeline)/$(multiplier).resources)) \
+	$(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
+	  $(foreach rf,block timed,build/area/ecp5-$(rf)/$(pipeline)/$(multiplier).resources))) \
 	build/fmax/ecp5/rc16/sys/2.mhz \
 	build/fmax/ecp5/rc32/sys/2.mhz \
 	$(foreach width,$(WIDTHS),build/fmax/ecp5/rc32/full/$(width).mhz) \
@@ -81,17 +82,19 @@ rc32_area_options = $(call serial_options,$(1),32,$(2),$(3))
 PIPELINE_TARGET_MHZ := 67
 # Fast: measure both RF areas, but use LUTRAM for the 67 MHz datapath.
 # Columns: block RF, LUTRAM RF, timed LUTRAM, heap timing weight, optional alpha.
-# An optional suffix sets the ABC9 cut limit for that flow.
-FAST_RECIPE_fast_dsp    := flow-4   flow-6  flow-6   100
-FAST_RECIPE_fast_soft   := flow2-4  flow-12 flow2-6  200
-FAST_RECIPE_fast32_dsp  := flow2-4  flow-4  flow2-4  200 0.2
-FAST_RECIPE_fast32_soft := flow2-12 flow2-6 flow2-6  100
+# flow* selects ABC9 with an optional cut limit; other names use AREA_RECIPE_OPTIONS.
+FAST_RECIPE_fast_dsp    := abc2    flow    flow2-4 100
+FAST_RECIPE_fast_soft   := flow2-6 flow2-4 flow2   220 0.4
+FAST_RECIPE_fast32_dsp  := abc2    flow-4  flow-4  100 0.12
+FAST_RECIPE_fast32_soft := abc2    abc2    flow2-4 100 0.12
 FAST_COLUMN_block := 1
 FAST_COLUMN_lutram := 2
 FAST_COLUMN_timed := 3
 fast_abc9 = scratchpad -copy abc9.script.$(firstword $(1)) abc9.script; \
   $(if $(word 2,$(1)),scratchpad -set abc9.if.C $(word 2,$(1));)
-fast_setup = $(call fast_abc9,$(subst -, ,$(word $(FAST_COLUMN_$(3)),$(FAST_RECIPE_$(1)_$(2)))))
+fast_recipe = $(word $(FAST_COLUMN_$(3)),$(FAST_RECIPE_$(1)_$(2)))
+fast_options = $(if $(filter flow%,$(1)),-abc9,$(AREA_RECIPE_OPTIONS_$(1)))
+fast_setup = $(if $(filter flow%,$(1)),$(call fast_abc9,$(subst -, ,$(1))))
 
 # Cached: both caches and the fixed distributed RF are included. Columns:
 # minimum-area recipe, timed recipe, heap timing weight, placement/router options.
@@ -238,11 +241,11 @@ endef
 $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
   $(foreach memory,block lutram timed, \
     $(eval $(call ECP5_RESOURCE_AREA,build/area/ecp5-$(memory)/$(pipeline)/$(multiplier).resources, \
-      $(if $(filter block,$(memory)),-DRISCC_FAST_BLOCK_RF,-DRISCC_ECP5) \
+      $(if $(filter block,$(memory)),-DRISCC_FAST_BLOCK_RF) -DRISCC_ECP5 \
       $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
-      $(SYNTH_OPTIONS_ecp5_$(multiplier)) -abc9,riscc_fast, \
+      $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(call fast_options,$(call fast_recipe,$(pipeline),$(multiplier),$(memory))),riscc_fast, \
       $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(call fast_setup,$(pipeline),$(multiplier),$(memory)))))))
+      $(call fast_setup,$(call fast_recipe,$(pipeline),$(multiplier),$(memory))))))))
 
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
   $(foreach memory,block lutram timed, \
@@ -407,11 +410,11 @@ $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \
     -DRISCC_FMAX_$(if $(filter fast32,$(pipeline)),FAST32,FAST) -DRISCC_ECP5 \
     $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
-    $(SYNTH_OPTIONS_ecp5_$(multiplier)) -abc9,$(PIPELINE_TARGET_MHZ),\
+    $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(call fast_options,$(call fast_recipe,$(pipeline),$(multiplier),timed)),$(PIPELINE_TARGET_MHZ),\
     --placer-heap-timingweight $(word 4,$(FAST_RECIPE_$(pipeline)_$(multiplier))) \
     $(foreach alpha,$(word 5,$(FAST_RECIPE_$(pipeline)_$(multiplier))),--placer-heap-alpha $(alpha)) --tmg-ripup, \
     $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(call fast_setup,$(pipeline),$(multiplier),timed)))))
+      $(call fast_setup,$(call fast_recipe,$(pipeline),$(multiplier),timed))))))
 
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \

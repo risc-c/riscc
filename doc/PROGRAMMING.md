@@ -224,11 +224,12 @@ for the default.
 
 For **Fast with DSP multiplication** only, `-mllvm -riscc-fast-dsp-shifts`
 lets LLVM replace long constant left shifts with a power of two and a low
-product. Fast shifts one bit per cycle and its DSP multiply takes two cycles.
-The pass reuses the result register after allocation. At `-Os` and `-Oz` it
-requires multiple shift instructions and no literal pool. Speed builds can
-grow. Leave it off for Fast fabric multiplication and Cached, which have
-different costs. It is not enabled by `-mcpu=full`.
+product. The pass assumes one bit per clock and a two-clock multiply.
+Fast shifts in fabric by 1 or 2 bits per clock on ECP5 and by 1, 2 or 4
+on Agilex 3. Agilex DSP multiplication takes three clocks. Leave the option off unless
+measurements on the target show a benefit. The pass reuses the result register
+after allocation. At `-Os` and `-Oz` it requires multiple shift instructions
+and no literal pool. Speed builds can grow. It is not enabled by `-mcpu=full`.
 
 #### Code layout and literal pools
 
@@ -415,8 +416,8 @@ printf 'input line\n' | build/tools/riscc_sim program.bin --full --uart
 ```
 
 `--width 1|2|4|8|16` selects an RC16 instruction-cycle estimate. `--fast`
-and `--fast-soft` estimate RC16 Fast timing with DSP and fabric multiplication. Use
-RTL simulation whenever exact cycle behavior matters.
+and `--fast-soft` estimate RC16 Fast timing with ECP5 DSP and fabric
+multiplication, respectively. Use RTL simulation for exact cycle counts.
 
 Repeat `--arch TARGET` to compare RC32 Full direct-SRAM front ends on one
 execution. This selects MULHU, ADDS and VSH. For example, compare the

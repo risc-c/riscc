@@ -13,9 +13,10 @@ SIZE = 'Benchmark binary size'
 BUILDS = ('Speed', '`-Os`')
 DASH = '—'
 CORES = ('RC32 Cached, SRAM', 'Arm Cortex-M4',
+         'RC32 Fast DSP, ECP5', 'RC32 Fast DSP, Agilex 3',
          'VexRiscv full max perf (RV32IM, uncompressed)',
          'VexRiscv LiteX (RV32IMAC, compressed)', 'PicoRV32')
-TARGETS = ('RC32 Cached', 'Cortex-M4', 'VexRiscv full max perf (uncompressed)',
+TARGETS = ('RC32 Cached', 'Cortex-M4', 'RC32 Fast', 'VexRiscv full max perf (uncompressed)',
            'VexRiscv LiteX / PicoRV32 (compressed)')
 
 
@@ -43,7 +44,7 @@ def _published(text):
         raise ValueError('Unexpected benchmark targets or builds')
     for core, *values in scores:
         for i, value in enumerate(values):
-            if value == DASH and core not in CORES[:2] and i < 3:
+            if value == DASH and core.startswith(('VexRiscv', 'PicoRV32')) and i < 3:
                 continue
             pattern = r'\d+(?:\.\d+)?' + ('%' if i >= 3 else '')
             if not re.fullmatch(pattern, value) or float(value.rstrip('%')) <= 0:

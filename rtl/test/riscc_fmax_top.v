@@ -58,12 +58,17 @@ module riscc_fmax_top (
 `else
     reg [3:0] reset_q = 4'h0;
     reg       irq_q = 1'b0;
-    reg [15:0] mem_rdata_q = 16'h1;
+`ifdef RISCC_FMAX_FAST32
+    localparam integer PORT_BITS = 32;
+`else
+    localparam integer PORT_BITS = 16;
+`endif
+    reg [PORT_BITS-1:0] mem_rdata_q = 1;
     wire rst = ~reset_q[3];
 `ifdef RISCC_FMAX_FAST32
     wire [31:0] mem_addr;
-    wire [30:0] fast_mem_addr;
-    assign mem_addr = {1'b0, fast_mem_addr};
+    wire [29:0] fast_mem_addr;
+    assign mem_addr = {2'b0, fast_mem_addr};
 `elsif RISCC_FMAX_WIDE
     wire [31:0] mem_addr;
     wire [`RISCC_FMAX_WIDE_XLEN-2:0] wide_mem_addr;
@@ -78,8 +83,8 @@ module riscc_fmax_top (
 `else
     wire [14:0] mem_addr;
 `endif
-    wire [15:0] mem_wdata;
-    wire [1:0] mem_wmask;
+    wire [PORT_BITS-1:0] mem_wdata;
+    wire [PORT_BITS/8-1:0] mem_wmask;
     wire mem_we;
     wire mem_request;
 `ifdef RISCC_FMAX_FAST32
@@ -107,8 +112,7 @@ module riscc_fmax_top (
 `endif
 `ifdef RISCC_FMAX_FAST32
         if (mem_accept)
-            mem_rdata_q <= {mem_rdata_q[14:0], mem_rdata_q[15] ^ mem_rdata_q[13]} ^
-                       mem_addr[15:0] ^ mem_addr[31:16];
+            mem_rdata_q <= {mem_rdata_q[30:0], mem_rdata_q[31] ^ mem_rdata_q[29]} ^ mem_addr;
 `elsif RISCC_FMAX_FAST
         if (mem_accept)
             mem_rdata_q <= {mem_rdata_q[14:0], mem_rdata_q[15] ^ mem_rdata_q[13]} ^

@@ -33,6 +33,11 @@ the board without any proprietary tools.
 RISC-C Nano fits a complete 16-bit CPU, including its register file, into
 just **57 LUT4s and one EBR** on ECP5.
 
+For programs that fit in on-chip SRAM, the three-stage RC32 Fast core
+fetches two instructions per 32-bit word and shares one port with data.
+It uses **890 LUT4 sites** on ECP5 or **378 ALMs** on Agilex 3, including
+the register file but not the attached SRAM.
+
 The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
 adaptive branch folding and direct SRAM it delivers **4.1898 CoreMark/MHz**,
@@ -46,11 +51,19 @@ ahead of both Arm Cortex-M4 (3.54) and
 | [SERV minimal](https://serv.readthedocs.io/en/stable/datasheet.html#area) (excluding register file) | iCE40 | 198 LUT4s | — |
 | SERV minimal (excluding register file) | Artix-7 | 125 LUT6 sites | — |
 | RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
+| [RISC-C RC16 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 541 LUT4 sites + 1 DSP | 115.23 |
+| [RISC-C RC16 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 213.7 ALMs + 1 DSP | 267.09 |
+| [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 890 LUT4 sites + 3 DSPs | 90.16 |
+| [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 378.0 ALMs + 2 DSPs | 231.59 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
+
+Fast uses no block RAM in these fits. Its ECP5 clocks are medians over
+32 routes, all above 67 MHz. Agilex 3 uses restricted Fmax at seed 1.
+[Fabric multipliers](doc/HARDWARE.md#area) are available for DSP-free builds.
 
 The full Cached core met its clock target on all nine routes on each FPGA:
 67 MHz on ECP5 and 200 MHz on Agilex 3. The DSP-only Atum A3 Nano and
@@ -64,18 +77,21 @@ Across the suites, its `-Os` images are 4.3% smaller than Thumb-2 by geometric m
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
 | [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1898** | **1.1696** | **76.2%** | **95.7%** |
+| [RISC-C RC32 Fast DSP](doc/HARDWARE.md#rc32-benchmark-throughput) (ECP5) | 1.1383 | 2.9248 | 0.7617 | 78.3% | 97.2% |
+| [RISC-C RC32 Fast DSP](doc/HARDWARE.md#rc32-benchmark-throughput) (Agilex 3) | 1.1360 | 2.8904 | 0.7914 | 78.3% | 97.2% |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-RC32 uses a 32-entry BTB, MULHU + ADDS + VSH and `-mtune=branch-fold` for
-speed builds: Dhrystone `-O2`, CoreMark tuned `-O3` (5,000 iterations) and
-Embench `-O3`. Sizes compare Clang 23.1.7 images. Throughput figures come
-from different memory systems and include published Arm and VexRiscv full
-max perf scores, not a common SoC test.
+Both RC32 cores use one-clock SRAM in RTL simulation. Fast runs the same
+base Full binaries on both FPGAs; multiply and shift latencies differ.
+Cached uses a 32-entry BTB, MULHU + ADDS + VSH and `-mtune=branch-fold` for
+speed builds. Both use Dhrystone `-O2`, tuned CoreMark `-O3` (5,000 iterations)
+and Embench `-O3`. Sizes compare Clang 23.1.7 images. The published Arm and
+VexRiscv full max perf scores use different memory systems, not a common SoC test.
 
-[Reproduce the RC32 results](doc/HARDWARE.md#reproduce-the-published-benchmarks)
+[Reproduce the RC32 Cached results](doc/HARDWARE.md#reproduce-the-published-benchmarks)
 or see the [Hardware manual](doc/HARDWARE.md) for additional configurations
 and measurement methodology.
 
@@ -260,6 +276,7 @@ make -j16 test-all
 | `make -j16 sim-all` | C++ ISS runs for the mainline images and benchmark. |
 | `make -j16 test-compiler` | Builds LLVM/Clang when needed, then tests the compiler, C library, thread-local storage (TLS), interrupt requests (IRQs), ISS, and board RTL. |
 | `make -j16 all` | Runs `test-all`, then the architecture benchmarks; it does not require Quartus. |
+| `make -j16 bench-fast32` | Runs the RC32 Fast assembly benchmark with one-clock SRAM in Verilator. |
 | `make -j16 coremark` | Runs RC32 CoreMark CRC checks and RTL cycle measurements with direct SRAM and caches. |
 | `make -j16 embench` | Runs all 19 Embench workloads on RC32 with upstream verification, binary sizes and throughput relative to Cortex-M4. |
 | `make -j16 embench-size` | Builds and verifies the common-compiler Embench binary-size comparison for RC32, RISC-V and Arm. |

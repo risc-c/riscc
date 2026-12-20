@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
 """Run the standalone Fast pipeline cycle checks.
 
-The testbench is an executable SystemVerilog top, so this driver only needs
-Verilator and the production RTL.  Each width, multiplier, and RF mapping is
-compiled separately; CASE=0/1 cover one-IPC ALU issue and CASE=2 covers the
-one-beat/two-beat memory contract. CASE=3 checks JALL's literal and link;
-CASE=4 checks dependent r0 zero/negative flags, taken/fall-through branches,
-and one-bubble redirects. CASE=8 checks RC32 native loads whose destination
-aliases the base or index register,
-including an IRQ before the indexed load. CASE=9 withdraws IRQ while an older
-fetch delays interrupt entry. The main programs run with registered
-responses, delayed ACK, request STALL, same-cycle ACK, and mixed response
-timing.
+Compile each native width, multiplier and target mapping separately. Cases
+0/1 check one-IPC ALU issue, 2 checks single-beat data and posted stores,
+3/10 check JALL at both halfword alignments, and 4 checks branch timing.
+Cases 5/7/8 check IRQ boundaries around loads, shifts and aliased loads;
+6 checks shift and multiply timing. Case 9 withdraws IRQ during a delayed
+fetch and supplies its own response delay.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+
+TARGET_DEFINES = {
+    "ecp5-distributed": ("-DRISCC_ECP5",),
+    "ecp5-block": ("-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"),
+    "agilex": (),
+}
+MODES = ("", "WAIT", "STALL", "IDLE_STALL", "ZERO", "MIX", "ACK_HIGH")
+CHECKS = [(case, mode) for case in range(11)
+          for mode in (("", "STALL") if case == 9 else MODES)]
 
 PASS_RE = re.compile(
     r"PASS CASE (?P<case>\d+) XLEN=(?P<xlen>\d+) cycles=(?P<cycles>\d+) "
@@ -48,23 +53,19 @@ def run(command: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedP
 
 
 def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
-                multiplier: str, block_rf: bool, max_cycles: int,
+                multiplier: str, target: str, max_cycles: int,
                 coverage: dict[str, int], rtl_source: Path) -> bool:
-    rf_name = "block" if block_rf else "distributed"
-    name = f"xlen{xlen}-{multiplier}-{rf_name}"
+    name = f"xlen{xlen}-{multiplier}-{target}"
     mdir = build_root / name
     mdir.mkdir(parents=True, exist_ok=True)
     binary = mdir / "Vriscc_fast_pipeline_tb"
 
-    defines = []
+    defines = list(TARGET_DEFINES[target])
     if multiplier == "soft":
         defines.append("-DRISCC_FAST_SOFT_MUL")
-    if block_rf:
-        defines.append("-DRISCC_FAST_BLOCK_RF")
-    else:
-        defines.append("-DRISCC_ECP5")
     compile_command = [
         verilator, "--binary", "--timing", "-Wno-fatal",
+        "-j", os.environ.get("RISCC_BUILD_JOBS", "2"),
         "-Wno-WIDTH", "-Wno-INITIALDLY",
         "--top-module", "riscc_fast_pipeline_tb", f"-GXLEN={xlen}",
         "--Mdir", str(mdir), *defines,
@@ -76,38 +77,16 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
         sys.stderr.write(f"{name}: Verilator build failed\n{built.stdout}")
         return False
 
-    checks: list[tuple[int, str, int]] = [
-        (0, "", 0), (1, "", 0), (2, "", 0), (2, "WAIT", 0),
-        (3, "", 0), (3, "WAIT", 0), (4, "", 0), (4, "WAIT", 0),
-        (6, "", 0), (6, "ACK_HIGH", 0), (9, "", 0), (9, "STALL", 0),
-    ]
-    checks.extend((case, "STALL", 0) for case in range(5))
-    checks.extend((case, "ZERO", 0) for case in range(5))
-    checks.extend((case, "MIX", 0) for case in range(5))
-    checks.extend((case, "ACK_HIGH", 0) for case in range(5))
-    checks.extend((7, mode, 0)
-                  for mode in ("", "WAIT", "STALL", "ZERO", "MIX", "ACK_HIGH"))
-    if xlen == 32:
-        checks.extend((8, mode, 0)
-                      for mode in ("", "WAIT", "STALL", "ZERO", "MIX", "ACK_HIGH"))
-        # Raise IRQ after either accepted RC32 native-load beat.  The handler
-        # uses CLI/STI/RETI and checks that EPC is the following instruction.
-        for beat in (1, 2):
-            checks.extend((5, mode, beat)
-                          for mode in ("", "WAIT", "STALL", "ZERO", "MIX"))
-    for case, mode, irq_beat in checks:
+    for case, mode in CHECKS:
         command = [str(binary), f"+CASE={case}"]
         if mode:
             command.append(f"+{mode}")
-        if irq_beat:
-            command.append(f"+IRQ_BEAT={irq_beat}")
+
         result = run(command, cwd=root, timeout=30)
         output = result.stdout
         match = PASS_RE.search(output)
         if result.returncode or not match:
             label = f"case={case}{' ' + mode.lower() if mode else ''}"
-            if irq_beat:
-                label += f" beat{irq_beat}"
             sys.stderr.write(f"{name} {label} failed\n{output}")
             return False
         if int(match.group("case")) != case or int(match.group("xlen")) != xlen:
@@ -120,8 +99,6 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
                     "ack_idle"):
             coverage[key] += int(match.group(key))
         suffix = f" {mode.lower()}" if mode else ""
-        if irq_beat:
-            suffix += f" beat{irq_beat}"
         print(f"{name} case={case}{suffix}: {match.group(0)}")
     return True
 
@@ -148,15 +125,16 @@ def main() -> int:
         rtl_source = root / rtl_source
     rtl_source = rtl_source.resolve()
 
-    variants = [(xlen, multiplier, block_rf)
+    variants = [(xlen, multiplier, target)
                 for xlen in (16, 32)
                 for multiplier in ("dsp", "soft")
-                for block_rf in ((False, True) if not args.no_block_rf else (False,))]
+                for target in TARGET_DEFINES
+                if not args.no_block_rf or target != "ecp5-block"]
     coverage = {key: 0 for key in ("early", "ack_stalls", "stalls", "stable",
                                    "drops", "ack_idle")}
-    for xlen, multiplier, block_rf in variants:
+    for xlen, multiplier, target in variants:
         if not one_variant(root, args.verilator, build_root, xlen, multiplier,
-                           block_rf, args.max_cycles, coverage, rtl_source):
+                           target, args.max_cycles, coverage, rtl_source):
             return 1
     if not coverage["early"]:
         sys.stderr.write("Fast pipeline coverage failed: no same-cycle ACK\n")
@@ -168,7 +146,7 @@ def main() -> int:
         sys.stderr.write("Fast pipeline coverage failed: no held idle ACK\n")
         return 1
     print(f"Fast pipeline cycle checks PASS ({len(variants)} variants, "
-          f"38 base cases plus 16 RC32 IRQ cases; early_acks={coverage['early']} "
+          f"{len(CHECKS)} checks each; early_acks={coverage['early']} "
           f"ack_stalls={coverage['ack_stalls']} stalls={coverage['stalls']} "
           f"stable_stalls={coverage['stable']} response_drops={coverage['drops']} "
           f"ack_idle={coverage['ack_idle']})")

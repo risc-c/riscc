@@ -17,7 +17,7 @@ test-jalz-$(1)-$(2)-$(3): build/test/jalz/$(1)-$(2)-$(3).vvp
 build/test/jalz/$(1)-$(2)-$(3).vvp: test/riscc_jalz_cores_tb.v $(jalz_sources_$(1)) $(RISCC_RF_RTL) mk/jalz.mk Makefile
 	@mkdir -p $$(@D)
 	iverilog -g2012 -s riscc_jalz_cores_tb $(jalz_flags_$(1)) $(FAST_MEMORY_DEFINES_$(3)) \
-	  -P riscc_jalz_cores_tb.XLEN=$(2) \
+	  $(if $(filter ecp5-block,$(3)),-DRISCC_ECP5) -P riscc_jalz_cores_tb.XLEN=$(2) \
 	  -P riscc_jalz_cores_tb.PROFILE=$(if $(filter wide,$(1)),$(SERIAL_PROFILE_$(3)),2) \
 	  -o $$@ $$< $(jalz_sources_$(1))
 endef

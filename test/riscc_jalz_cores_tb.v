@@ -24,8 +24,14 @@ module riscc_jalz_cores_tb #(
         else rom = 16'hdead;
     endfunction
 
-    wire [XLEN-2:0] addr;
-    wire [XLEN-1:0] fetch_pc = {addr, 1'b0};
+`ifdef JALZ_FAST
+    localparam integer FETCH_BITS = XLEN;
+`else
+    localparam integer FETCH_BITS = 16;
+`endif
+    localparam integer FETCH_SHIFT = $clog2(FETCH_BITS/8);
+    wire [XLEN-1-FETCH_SHIFT:0] addr;
+    wire [XLEN-1:0] fetch_pc = {addr, {FETCH_SHIFT{1'b0}}};
     wire [XLEN-1:0] pc, wdata;
     wire [3:0] dst;
     wire step, we, data_access;
@@ -49,10 +55,12 @@ module riscc_jalz_cores_tb #(
 `else
     wire cyc, stb;
     reg ack;
-    reg [15:0] ir;
-    always @(posedge clk) begin
-        ack <= !rst && cyc && stb && !stall;
-        ir <= rom(fetch_pc);
+    reg [FETCH_BITS-1:0] ir;
+    always @(posedge clk) ack <= !rst && cyc && stb && !stall;
+    if (FETCH_BITS == 32) begin : word_fetch
+        always @(posedge clk) ir <= {rom(fetch_pc + 32'd2), rom(fetch_pc)};
+    end else begin : halfword_fetch
+        always @(posedge clk) ir <= rom(fetch_pc);
     end
 `ifdef JALZ_FAST
     wire store;
