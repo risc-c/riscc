@@ -774,22 +774,22 @@ returns the high half. The fixture UART uses the board addresses
 
 RC32 Cached uses [adaptive branch folding](#branch-prediction-and-instruction-invalidation),
 MULHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
-Clang 23.1.7 (`626f9d7bcc46`) targets `-mtune=branch-fold` for the applications:
+Clang 23.1.7 (`b11a1fa1d226`) targets `-mtune=branch-fold` for the applications:
 Dhrystone `-O2`, tuned CoreMark `-O3` and Embench `-O3`. The size columns use
 Clang builds, not the binaries behind vendor-published scores.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | Speed build size vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| RC32 Cached, SRAM | **1.4555** | **4.1897** | **1.1556** | **76.3%** | **95.7%** |
+| RC32 Cached, SRAM | **1.4555** | **4.1898** | **1.1696** | **76.2%** | **95.7%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
 
-RC32 delivers **1.1678×** the M4 reference throughput per MHz, the geometric
-mean of the three suite ratios. Embench counts once, as the geometric mean
-of 19 workloads. With caches instead of direct SRAM, the same RC32
-Embench build scores **0.8457**.
+RC32 delivers **1.1725×** the M4 reference throughput per MHz, the geometric
+mean of the three suite ratios before rounding. Embench counts once, as
+the geometric mean of 19 workloads. With caches instead of direct SRAM,
+the same RC32 Embench build scores **0.8522**.
 
 These are reference results, not a comparison on a common SoC. The cores
 use different memory systems and not all scores use the same compiler. Arm publishes
@@ -809,7 +809,7 @@ Flat image sizes in bytes, including startup and runtime but excluding
 
 | Target | Build | Dhrystone | CoreMark | Embench |
 |---|---|---:|---:|---:|
-| RC32 Cached | Speed | **2,001** | **10,760** | **5,742** |
+| RC32 Cached | Speed | **2,001** | **10,760** | **5,738** |
 | Cortex-M4 | Speed | 2,435 | 16,312 | 7,017 |
 | VexRiscv full max perf (uncompressed) | Speed | 3,124 | 14,952 | 7,798 |
 | VexRiscv LiteX / PicoRV32 (compressed) | Speed | 2,284 | 11,560 | 6,354 |
@@ -856,9 +856,9 @@ Check the RC32 **SRAM** timing windows, not total simulation cycles or ISS count
 - **Dhrystone:** 391,033 loop cycles for 1,000 iterations;
   `1000000000 / (1757 × 391033)` DMIPS/MHz.
 - **CoreMark:** both 5,000-iteration seeds must validate and run for at least
-  one billion clocks at 100 MHz. Performance takes 1,193,413,233 clocks; validation takes
-  1,195,165,299. Only performance contributes to `5000000000 / 1193413233`.
-  The cache path takes 1,244,112,694 and 1,242,520,643 clocks, respectively.
+  one billion clocks at 100 MHz. Performance takes 1,193,383,690 clocks; validation takes
+  1,195,325,572. Only performance contributes to `5000000000 / 1193383690`.
+  The cache path takes 1,244,853,151 and 1,242,680,916 clocks, respectively.
   Use `--iterations 100` for a short check, not a qualified score.
 - **Embench:** geometric mean of the 19 Cortex-M4-relative rates at scale 1,
   after one untimed warmup. Sizes use `base.size` and the performance seed
@@ -1338,8 +1338,8 @@ predictor comparisons only, not qualified scores.
 
 | Memory | DMIPS/MHz | CoreMark/MHz (5,000) | CM100/MHz | Embench/MHz (M4 = 1) |
 |---|---:|---:|---:|---:|
-| Direct SRAM | 1.4555 | 4.1897 | 4.1896 | 1.1556 |
-| Caches | 1.0470 | 4.0189 | 4.0186 | 0.8457 |
+| Direct SRAM | 1.4555 | 4.1898 | 4.1897 | 1.1696 |
+| Caches | 1.0470 | 4.0165 | 4.0162 | 0.8522 |
 
 Standalone timing with both caches. Full enables MULHU, ADDS and VSH;
 DSP uses none of the three. Area is for the timed mapping, including the

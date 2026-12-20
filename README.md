@@ -35,7 +35,7 @@ just **57 LUT4s and one EBR** on ECP5.
 
 The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
-adaptive branch folding and direct SRAM it delivers **4.1897 CoreMark/MHz**,
+adaptive branch folding and direct SRAM it delivers **4.1898 CoreMark/MHz**,
 ahead of both Arm Cortex-M4 (3.54) and
 [VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
 
@@ -63,7 +63,7 @@ Across the suites, its `-Os` images are 4.3% smaller than Thumb-2 by geometric m
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1897** | **1.1556** | **76.3%** | **95.7%** |
+| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1898** | **1.1696** | **76.2%** | **95.7%** |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |

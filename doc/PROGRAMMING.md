@@ -206,10 +206,16 @@ In handwritten assembly for that core, put an independent instruction between
 a load and its first use to avoid a stall.
 
 For RC16 and RC32 with hardware branch folding, add `-mtune=branch-fold`
-when compiling. It prioritizes loads into `r0` that feed conditional branches
-so independent work can separate them. The scheduler models a warm, eligible
-link-free jump as zero issue slots, and a conditional branch likewise when
-its taken probability exceeds 75%. The two-cycle recovery cost is unchanged.
+when compiling. It prioritizes loads into `r0` that feed conditional branches.
+For speed, after register allocation it also tries to schedule independent
+work between other `r0` writes and the branch so Decode sees fresh flags.
+It does not insert delay slots.
+
+The scheduler prices a warm, eligible link-free jump at zero issue slots.
+It does the same for an eligible conditional branch if the preceding
+instruction preserves `r0` or either direction has more than 75% probability.
+A wrong fold costs two clocks. Before scheduling, LLVM uses explicit branch
+weights or the usual loop bias rather than assuming flags will be ready.
 Speed builds discount simple folded backedges when unrolling and can rotate
 short loops to put a likely continuation on the taken edge without inserting
 a jump. The size model still counts the branch. This tuning does not require
@@ -874,7 +880,7 @@ default). Increase `COREMARK_ITERATIONS`, `COREMARK_MAX_CYCLES` and
 `COREMARK_TIMEOUT` for longer runs. The JSON includes CoreMark/MHz only when
 the performance run meets the duration requirement and validation checks.
 
-Use 5,000 iterations at 100 MHz. At 4.1897 CoreMark/MHz, 4,000 iterations
+Use 5,000 iterations at 100 MHz. At 4.1898 CoreMark/MHz, 4,000 iterations
 would last only about 9.55 simulated seconds.
 
 ```sh
