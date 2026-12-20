@@ -73,7 +73,7 @@ SERIAL_CORES = ("serial16-min", "serial16-sys", "serial16-full",
 PIPELINE_TARGET_MHZ = 67.0
 # Match the fixed pipeline routes in mk/measure.mk.
 PIPELINE_TIMING_WEIGHTS = {
-    "cached-dsp": 60, "cached32-dsp": 150,
+    "cached-dsp": 220, "cached32-dsp": 75,
     "fast-dsp": 60, "fast-soft": 150,
     "fast32-dsp": 100, "fast32-soft": 40,
 }

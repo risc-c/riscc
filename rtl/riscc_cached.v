@@ -449,6 +449,11 @@ module riscc_cached_pipe #(
     localparam HAS_MULH = MULH != 0;
     localparam HAS_VSH = VSH != 0;
     localparam FULL_PRODUCT = HAS_MULH || HAS_VSH;
+`ifdef RISCC_ECP5
+    localparam AGILEX_RC32_FULL = 0;
+`else
+    localparam AGILEX_RC32_FULL = XLEN == 32 && HAS_MULH && HAS_VSH && (ADDS != 0);
+`endif
 
     initial begin
         if (XLEN != 16 && XLEN != 32)
@@ -843,12 +848,29 @@ module riscc_cached_pipe #(
     // x << n uses the low half of x * 2^n; x >> n uses the high half
     // of x * 2^(XLEN-n). Variable count zero takes the direct path.
     wire [SHIFT_BITS-1:0] shift_exponent = x_shift_left_q ? shift_count : -shift_count;
-    wire [XLEN-1:0] shift_factor = {{(XLEN-1){1'b0}}, 1'b1} << shift_exponent;
+    wire [XLEN-1:0] mul_rhs;
+    genvar group;
+    generate
+        if (AGILEX_RC32_FULL) begin : g_grouped_shift
+            // Gate the group decode with mul_shift so ordinary multiplies
+            // can OR in the register operand without a full-width factor mux.
+            wire [7:0] shift_group = {7'b0, mul_shift} << shift_exponent[4:2];
+            wire [3:0] shift_mask = 4'd1 << shift_exponent[1:0];
+            wire [31:0] shift_factor;
+            for (group = 0; group < 8; group = group + 1) begin : g_shift_factor
+                assign shift_factor[group*4 +: 4] = {4{shift_group[group]}} & shift_mask;
+            end
+            assign mul_rhs = shift_factor | (rf_b & {XLEN{!mul_shift}});
+        end else begin : g_direct_shift
+            wire [XLEN-1:0] shift_factor = {{(XLEN-1){1'b0}}, 1'b1} << shift_exponent;
+            assign mul_rhs = mul_shift ? shift_factor : rf_b;
+        end
+    endgenerate
     wire [XLEN-1:0] mul_write_data;
     always @(posedge clk) begin
         if (XLEN == 32 || x_mul_start) begin
             mul_a_q <= rf_a;
-            mul_b_q <= mul_shift ? shift_factor : rf_b;
+            mul_b_q <= mul_rhs;
             // A sign bit on the multiplicand makes the high product perform
             // arithmetic right shifts without a separate sign-fill network.
             mul_signed_q <= x_shift_high_q && x_shift_arithmetic_q && rf_a[XLEN-1];
@@ -1138,17 +1160,12 @@ module riscc_cached_pipe #(
 
     // Only the full Agilex RC32 mapping benefits from reducing the upper
     // bytes before the final mux: those bits wait for the DSP cross products.
-`ifdef RISCC_ECP5
-    localparam SPLIT_PRODUCT_FLAGS = 0;
-`else
-    localparam SPLIT_PRODUCT_FLAGS = XLEN == 32 && HAS_MULH && HAS_VSH && (ADDS != 0);
-`endif
     wire [XLEN-1:0] non_mul_result = result_high ?
         (result_low ? run_result :
             {{(XLEN-1){1'b0}}, compare_value && !result_zero}) :
         address_result;
     wire use_product = !result_high && result_low;
-    wire [XLEN-1:0] x_result = SPLIT_PRODUCT_FLAGS ?
+    wire [XLEN-1:0] x_result = AGILEX_RC32_FULL ?
         (use_product ? mul_write_data : non_mul_result) :
         (result_high ? non_mul_result : (result_low ? mul_write_data : address_result));
 
@@ -1196,7 +1213,7 @@ module riscc_cached_pipe #(
                 if (rf_we && data_pending_q && !(|w_dst_q))
                     r0_nonzero_q[flag_byte] <= load_nonzero;
                 if (flags_from_execute)
-                    r0_nonzero_q[flag_byte] <= !SPLIT_PRODUCT_FLAGS || flag_byte < 2 ?
+                    r0_nonzero_q[flag_byte] <= !AGILEX_RC32_FULL || flag_byte < 2 ?
                         |x_result[flag_byte*8 +: 8] : use_product ?
                         |mul_write_data[flag_byte*8 +: 8] : |non_mul_result[flag_byte*8 +: 8];
             end
@@ -1413,10 +1430,8 @@ module riscc_cached_pipe #(
             // No intervening BTB write is possible: keep the last allocated
             // row across stalls, extending only through link-free jumps.
             reg extend_q;
-            // A predicted jump lacks a payload. Stop there or at a possible self-loop.
-            // A low-bit alias merely ends the shortcut one hop early.
+            // Stop at a predicted jump: its payload may not have been fetched.
             wire shortcut = extend_q && !x_predict_q &&
-                x_pc_q[INDEX_BITS-1:0] != prev_pc_q[INDEX_BITS-1:0] &&
                 (fixed_long || (x_branch_q && x_ddd == 4));
             wire fold = chain || (prev_pair_q && ((x_branch_q && !x_jalz_q) || jmpl));
             wire [PC_BITS-1:0] key = fold ? prev_pc_q : x_pc_q;
@@ -1460,7 +1475,7 @@ module riscc_cached_pipe #(
             wire update = allocate && !block_row;
             wire train = allocate && !shortcut;
             wire [INDEX_BITS-1:0] feedback_index = clearing_q ? clear_q :
-                (!fold && !shortcut && request_row && (!verify_q || (x_valid_q && x_ready))) ?
+                (!fold && (!verify_q || (request_row && x_ready && !shortcut))) ?
                     x_index_q : verify_index_q;
             wire train_trust = block_row ? (fold ? prev_trust_q : x_trust_q) : prev_preserves_q;
             wire next_trust = prev_trust_q ^ (prev_disagree_q && fold_wrong);

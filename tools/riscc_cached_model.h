@@ -429,7 +429,10 @@ public:
         const bool indirect_wrong = ins.indirect && predicted != ins.next;
         const bool redirect = (!hit && (taken || ins.jall)) || indirect_wrong;
         const bool chain = chain_kind && ins.jall && ins.jump;
-        const bool shortcut = extend && (!dir.stop || !hit) && (((ins.pc ^ prev_pc) >> 1) & mask) && ins.jump;
+        // Current RTL stops at a predicted jump. Older models copied its
+        // successor but stopped on matching low PC bits instead.
+        const bool shortcut = extend && ins.jump &&
+            (dir.stop ? !hit : (((ins.pc ^ prev_pc) >> 1) & mask) != 0);
         const bool fold = chain || (pair && (ins.conditional || ins.jump));
         const bool skip = pair && ins.skip;
         const bool allocation = !return_path && !x.collision && !(fold && prev.collision) &&

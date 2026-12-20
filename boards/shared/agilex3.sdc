@@ -112,5 +112,5 @@ if {$::TimeQuestInfo(nameofexecutable) eq "quartus_fit"} {
     # Keep 1.1 ns of fitting margin for that path at all timing corners.
     set_clock_uncertainty -setup 1.100 -from [get_clocks sdram_capture] -to [get_clocks sdram_capture]
     # Reserve additional routing margin for the BTB-to-SRAM address path.
-    set_clock_uncertainty -setup 0.650 -from [get_clocks sys_clk] -to [get_clocks sys_clk]
+    set_clock_uncertainty -setup 1.100 -from [get_clocks sys_clk] -to [get_clocks sys_clk]
 }

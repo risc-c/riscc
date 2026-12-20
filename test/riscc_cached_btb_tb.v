@@ -319,7 +319,8 @@ module riscc_cached_btb_tb #(
             mem[8] = regop(3'd7, 3'd0, 5'h1f, 3'd0); // STI
             mem[9] = regop(3'd3, 3'd0, 5'h1f, 3'd0); // IFLUSH
             mem[10] = movi(3'd3, 8'h55);
-            mem[11] = jump(-1);
+            mem[11] = regop(7, 0, 5'h1f, 0); // STI prevents pairing the idle jump
+            mem[12] = jump(-1);
         end else if (CASE == 15) begin
             // PC0 and PC48 conflict in the 32-row XOR index. The
             // second JALL must replace the old row even though the row is
@@ -368,9 +369,15 @@ module riscc_cached_btb_tb #(
             mem[10] = movi(3, 10);
             mem[11] = jump(-12);
         end else if (CASE == 24) begin
-            mem[0] = movi(1, 42);
-            mem[1] = jall(0, 2);
-            mem[2] = 2;
+            // A self-JMPL keeps extending the predecessor's row until IRQ.
+            // RETI resumes at the jump, which can then train its own row.
+            mem[0] = jump(7);
+            mem[2] = movi(3, 42);
+            mem[3] = regop(5, 0, 5'h1f, 0); // RETI S0
+            mem[8] = regop(7, 0, 5'h1f, 0); // STI
+            mem[9] = movi(1, 42);
+            mem[10] = jall(0, 20);
+            mem[11] = 20;
         end else if (CASE == 25) begin
             // BLTZ sees N,N,N,T,T,T,T. At visit 4 both predictors miss.
             // At 5 only the old sign is right. Keep the weak row and switch trust.
@@ -420,6 +427,8 @@ module riscc_cached_btb_tb #(
             end
             if (dut.x_finish && dut.x_pc_q == 9)
                 iflush_commits <= iflush_commits + 1;
+            if (dut.x_finish && dut.x_pc_q == 10 && !dut.interrupt_enable_q)
+                $fatal(1, "RETI did not restore IE before the post-IFLUSH successor");
         end
         if (rst) begin
             imem_ack <= 0;
@@ -514,10 +523,25 @@ module riscc_cached_btb_tb #(
                 $finish;
             end
         end
-        if (!rst && CASE == 24 && dut.x_finish) begin
-            if (dut.x_pc_q != (commits == 0 ? 0 : 1) ||
-                (commits > 8 && (!dut.x_predict_q || dut.g_btb.update || cycles != previous + 1)))
-                $fatal(1, "long self-jump failed to settle");
+        if (!rst && CASE == 24 && dut.take_irq) begin
+            if (!irq || irq_entries != 0 || dut.x_pc_q != 10 || dut.x_result != 20 ||
+                dut.x_finish || dut.g_btb.update)
+                $fatal(1, "incorrect self-jump IRQ entry");
+            irq_entries <= irq_entries + 1;
+            irq <= 0;
+            expected_pc = 2;
+        end
+        if (!rst && CASE == 24 && dut.x_finish && dut.x_pc_q == 10) begin
+            visits = visits + 1;
+            if (visits == 12) begin
+                if (!dut.g_btb.shortcut || !dut.g_btb.update)
+                    $fatal(1, "IRQ test did not reach repeated shortcut training");
+                irq <= 1;
+            end
+            if (visits > 16 && (irq_entries != 1 || case_r3_writes != 1 ||
+                !dut.interrupt_enable_q || !dut.x_predict_q || dut.g_btb.update ||
+                cycles != previous + 1))
+                $fatal(1, "self-jump did not resume and settle after RETI");
         end
         if (!rst && CASE >= 21 && CASE <= 23 && dut.x_finish) begin
             if (int'(dut.x_pc_q) != expected_pc)
@@ -581,7 +605,8 @@ module riscc_cached_btb_tb #(
         if (!rst && CASE == 9 && dut.x_finish && dut.x_pc_q == 7)
             case9_fallthrough = 1;
         if (!rst && dut.x_finish) begin
-            if ((CASE < 6 || (CASE >= 12 && CASE <= 16)) && int'(dut.x_pc_q) != expected_pc)
+            if ((CASE < 6 || (CASE >= 12 && CASE <= 16) || CASE == 24) &&
+                int'(dut.x_pc_q) != expected_pc)
                 $fatal(1, "PC sequence: expected %0d actual %0d", expected_pc, dut.x_pc_q);
             if (CASE == 0)
                 // The first pass closes the loop at PC0. The coincident
@@ -608,7 +633,10 @@ module riscc_cached_btb_tb #(
             else if (CASE == 14)
                 expected_pc = expected_pc == 0 ? 8 : expected_pc == 8 ? 9 :
                     expected_pc == 9 ? 2 : expected_pc == 2 ? 3 :
-                    expected_pc == 3 ? 10 : 11;
+                    expected_pc == 3 ? 10 : expected_pc == 10 ? 11 : 12;
+            else if (CASE == 24)
+                expected_pc = expected_pc == 0 ? 8 : expected_pc == 8 ? 9 :
+                    expected_pc == 2 ? 3 : 10;
             else if (CASE == 16)
                 expected_pc = expected_pc < 2 ? expected_pc + 1 :
                               expected_pc == 2 ? HIGH_PC :

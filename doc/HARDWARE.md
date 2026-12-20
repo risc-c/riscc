@@ -257,9 +257,13 @@ After allocating a direct transfer, each consecutive link-free `JMP8` or
 `JMPL` can overwrite just the target of that row. The original tag and kind
 stay together in a separate array. The core reuses the write index and port;
 there is no second target or additional register-file access. A predicted
-jump ends training without copying its cached successor. A possible self-loop
-(matching low PC bits), a collision, an interrupt or `IFLUSH` also stops
-extension. Calls still execute and write their links. For example, a warm
+jump ends training without copying its cached successor. A collision, an
+interrupt or `IFLUSH` also stops extension. Matching low PC bits do not:
+distinct aligned jumps can chain, and a self-jump can repeatedly rewrite
+the same target. An interrupt suppresses the pending write and saves the
+jump PC. After `RETI`, the jump can train its own row.
+
+Calls still execute and write their links. For example, a warm
 `JALZ` through a zero-page `JMPL` stub can bypass the stub, but the call
 still issues and writes `S7`. A cold or displaced entry pays for the jump.
 Indirect transfers cannot start or extend a shortcut.
@@ -269,13 +273,11 @@ profiles against Verilator. The [benchmark runner](../tools/bench_cached_models.
 accepts `--arch successor+direct+cc+keep+packed+stop+protect-jumps+swap-index`
 for the 32-row RTL. For 16 rows, pass `--btb 16` and omit `+swap-index`.
 
-Compared with the previous packed predictor at equal clocks, adaptive folding
-improves RC32 cached throughput by **0.55% with 32 rows** and **0.13% with
-16 rows**. These are geometric means across four equally weighted suites:
-the in-house benchmarks, Dhrystone, 100-iteration CoreMark and Embench.
-The in-house suite alone regresses 0.29% and 0.13%, respectively. Each pair
-uses identical binaries; the 32- and 16-row runs use different compiler
-revisions (`626f9d7bcc46` and `c957ab336e20`). See [timing and area](#current-folding-rtl)
+The shortcut and feedback logic matches the adaptive predictor in `6f2c480`
+on timed cycles and predictor counters in all 124 RC32 comparisons: 31 images
+built with LLVM `626f9d7bcc46`, each with 16 and 32 rows, in direct SRAM and
+through caches. The images cover the in-house benchmarks, Dhrystone,
+100-iteration CoreMark and Embench. See [timing and area](#current-folding-rtl)
 for the tradeoff at routed frequency.
 
 `make bench-cached` measures the eight kernels on the DSP-only core.
@@ -589,8 +591,8 @@ the area of the same timed design.
 | RC16 Fast soft | 504 | 560 | 563 | 236.9 |
 | RC32 Fast DSP | 778 | 870 | 873 | 402.0 |
 | RC32 Fast soft | 893 | 980 | 980 | 401.1 |
-| RC16 Cached DSP | — | 1369 | 1385 | 559.0 |
-| RC32 Cached DSP | — | 2090 | 2101 | 810.1 |
+| RC16 Cached DSP | — | 1365 | 1365 | 550.3 |
+| RC32 Cached DSP | — | 2088 | 2088 | 820.6 |
 
 All three block-RAM Nano configurations use one EBR. Only Nano ECP5 RAM
 includes [program and data memory](#ecp5-memory-options) in that block.
@@ -652,8 +654,8 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 112.89 | 268.74 |
 | RC32 Fast DSP | 103.76 | 229.31 |
 | RC32 Fast soft | 98.96 | 252.40 |
-| RC16 Cached DSP | 70.50 | 208.99 |
-| RC32 Cached DSP | 68.40 | 201.09 |
+| RC16 Cached DSP | 70.72 | 210.66 |
+| RC32 Cached DSP | 68.26 | 201.53 |
 
 Fast ECP5 Fmax values are medians over seeds 1–32. Cached uses medians over
 [seeds 1–9](#current-folding-rtl). For efficiency, divide throughput by area
@@ -691,7 +693,7 @@ measures equivalent work rather than Execute-stage issues.
 | Nano ECP5 RAM | 2.41 | — | 32.6 | — |
 | RC16 Fast DSP | 84.79 | 187.47 | 165.9 | 276.2 |
 | RC16 Fast soft | 76.52 | 182.16 | 135.9 | 260.7 |
-| RC16 Cached DSP | 63.13 | 187.45 | 45.6 | 114.4 |
+| RC16 Cached DSP | 63.33 | 188.95 | 46.4 | 115.2 |
 
 ### RC32 benchmark throughput
 
@@ -711,7 +713,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 0.81656 | 53.51 | 136.49 | 54.6 | 115.4 |
 | RC32 Fast DSP | 0.83452 | 67.30 | 148.73 | 77.1 | 125.4 |
-| RC32 Cached DSP | 1.38810 / 1.41043 | 58.68 | 172.72 | 27.9 | 71.7 |
+| RC32 Cached DSP | 1.38810 / 1.41043 | 58.56 | 173.10 | 28.0 | 71.9 |
 
 ¹ The Dhrystone column retains the original FPGA comparison, including the
 pre-folding predictor for Cached.
@@ -883,8 +885,8 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Nano (with RF) | One-bit serial datapath, MLAB RF | Agilex 3 | 72.3 ALMs | 293.69 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Min /1 (with RF) | 32-bit architecture, one-bit serial datapath, Min profile, MLAB RF | Agilex 3 | 106.4 ALMs | 310.85 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Full /32 (with RF) | 32-bit multicycle datapath, base Full profile, no caches, MLAB RF | Agilex 3 | 226.5 ALMs | 219.44 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,288 LUT4 sites | 67.35 | [9/9 routes pass](#current-folding-rtl) |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 905.9 ALMs | 201.53 | [7/9 routes pass](#current-folding-rtl) |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
+| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | Artix-7 | 125 LUT6 sites | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Cyclone V | 1,166 ALMs | 141 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
@@ -1065,7 +1067,7 @@ underrun blanks the affected row.
 Each word is 32 bits. Icepi needs two transfers per word on its 16-bit bus;
 Atum and DE23-Lite transfer a word per clock on their 32-bit buses. Both
 Agilex boards use IS42VM32160G-6BLI SDRAM with CAS latency 3 and registered
-I/O. The fitter reserves 0.650 ns of CPU setup uncertainty for internal
+I/O. The fitter reserves 1.100 ns of CPU setup uncertainty for internal
 routing. Final analysis uses derived uncertainty. The complete SoC must
 reach 200 MHz restricted Fmax on `sys_clk` with all reported timing slacks
 nonnegative.
@@ -1132,9 +1134,9 @@ The CPU arithmetic, full 64 MiB memory and benchmark verification checks passed.
 
 The [Icepi demo](../boards/icepi_zero) targets RC32 Cached at 66.67 MHz and
 scales the 640×360 framebuffer 2× to 1280×720 DVI at 60 Hz.
-The build uses 4,471 packed `TRELLIS_COMB` cells, 1,647 registers, 12 EBRs
-and three DSP blocks. At routing seed 1, CPU Fmax is 69.33 MHz and SDRAM
-Fmax is 173.04 MHz. All five internal clock targets pass.
+The build uses 4,476 packed `TRELLIS_COMB` cells, 1,647 registers, 12 EBRs
+and three DSP blocks. At routing seed 1, CPU Fmax is 67.56 MHz and SDRAM
+Fmax is 177.40 MHz. All five internal clock targets pass.
 
 ```sh
 make icepi-zero-demo-iss
@@ -1261,8 +1263,8 @@ quartus_pgm -c "Atum A3 Nano [USB-0]" -m jtag \
   -o "p;build/atum_a3_nano/quartus/output_files/atum_a3_nano.sof"
 ```
 
-The seed-1 build uses 1,663 ALMs and reaches 201.53 MHz restricted on the
-CPU clock. All 35 timing checks pass (minimum reported slack +0.007 ns).
+The seed-1 build uses 1,613 ALMs and reaches 201.17 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.002 ns).
 
 Persistent QSPI programming is outside the normal flow; see Terasic's
 [Atum A3 Nano documentation](https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=44&Language=English&No=1373&PartNo=4).
@@ -1289,8 +1291,8 @@ Output: `build/de23_lite/quartus/output_files/de23_lite.sof`.
 UART uses the onboard FT2232H at 115200 baud, 8N1. KEY0 resets the system;
 LEDR0–2 show application status and LEDR3 shows HDMI configuration status.
 
-The seed-1 build uses 1,721 ALMs and reaches 201.53 MHz restricted on the
-CPU clock. All 35 timing checks pass (minimum reported slack +0.012 ns).
+The seed-1 build uses 1,678 ALMs and reaches 201.53 MHz restricted on the
+CPU clock. All 35 timing checks pass (minimum reported slack +0.010 ns).
 
 ## Appendix. Cached options
 
@@ -1312,7 +1314,9 @@ and 1.21% on direct SRAM (geometric mean across the three suites below).
 uses the existing shifter for small variable shifts and the multiplier for
 larger ones. This avoids a separate full-width barrel shifter. Large shifts
 therefore take several clocks, and RC32 needs the full multiplier product
-even when `MULH` is off.
+even when `MULH` is off. On Agilex RC32 Full, the upper three exponent bits
+select one of eight groups and the lower two select a bit within that group.
+This produces the multiplier's power-of-two operand without adding a cycle.
 
 | With `VSH=1` | RC16 Execute clocks | RC32 Execute clocks |
 |---|---:|---:|
@@ -1343,39 +1347,53 @@ RF. The gates are 67 MHz on ECP5 and 200 MHz restricted on Agilex 3.
 
 | Configuration | Timed area | Min / median / max MHz | Passing |
 |---|---:|---:|---:|
-| ECP5 RC16 DSP | 1,385 sites / 471 FF | 68.06 / 70.50 / 73.17 | 9/9 |
-| ECP5 RC16 Full | 1,446 sites / 496 FF | 67.65 / 69.21 / 72.49 | 9/9 |
-| ECP5 RC32 DSP | 2,101 sites / 718 FF | 67.11 / 68.40 / 69.62 | 9/9 |
-| ECP5 RC32 Full | 2,288 sites / 759 FF | 67.10 / 67.35 / 69.96 | 9/9 |
-| Agilex RC16 DSP | 559.0 ALMs | 205.38 / 208.99 / 217.96 | 9/9 |
-| Agilex RC16 Full | 594.2 ALMs | 204.42 / 205.21 / 209.95 | 9/9 |
-| Agilex RC32 DSP | 810.1 ALMs | 192.60 / 201.09 / 207.60 | 6/9 |
-| Agilex RC32 Full | 905.9 ALMs | 196.81 / 201.53 / 214.00 | 7/9 |
+| ECP5 RC16 DSP | 1,365 sites / 433 FF | 68.13 / 70.72 / 72.47 | 9/9 |
+| ECP5 RC16 Full | 1,433 sites / 458 FF | 68.71 / 70.80 / 73.14 | 9/9 |
+| ECP5 RC32 DSP | 2,088 sites / 680 FF | 67.17 / 68.26 / 69.71 | 9/9 |
+| ECP5 RC32 Full | 2,286 sites / 721 FF | 67.11 / 67.27 / 68.59 | 9/9 |
+| Agilex RC16 DSP | 550.3 ALMs | 205.21 / 210.66 / 222.97 | 9/9 |
+| Agilex RC16 Full | 599.1 ALMs | 196.81 / 200.68 / 210.93 | 6/9 |
+| Agilex RC32 DSP | 820.6 ALMs | 196.77 / 201.53 / 208.33 | 6/9 |
+| Agilex RC32 Full | 904.6 ALMs | 201.09 / 207.86 / 210.66 | 9/9 |
+
+Both complete DSP-only demos meet 200 MHz by median, with little margin.
+Each bitstream must also pass its own timing checks.
+
+| Complete SoC | Median ALMs | Min / median / max restricted MHz | Passing |
+|---|---:|---:|---:|
+| Atum A3 Nano | 1,606 | 190.80 / 200.08 / 201.53 | 5/9 |
+| DE23-Lite | 1,678 | 193.95 / 200.36 / 201.53 | 5/9 |
 
 <details>
-<summary>Standalone Fmax by routing seed (MHz)</summary>
+<summary>Standalone and complete SoC Fmax by routing seed (MHz)</summary>
 
 | Configuration | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| ECP5 RC16 DSP | 68.54 | 70.50 | 70.95 | 73.17 | 69.17 | 70.20 | 71.34 | 70.99 | 68.06 |
-| ECP5 RC16 Full | 69.65 | 68.77 | 71.12 | 68.36 | 69.16 | 72.49 | 67.65 | 69.21 | 71.49 |
-| ECP5 RC32 DSP | 69.62 | 68.40 | 67.11 | 68.43 | 67.90 | 67.13 | 68.79 | 68.07 | 68.57 |
-| ECP5 RC32 Full | 68.76 | 67.55 | 67.15 | 67.35 | 67.28 | 67.10 | 69.77 | 67.33 | 69.96 |
-| Agilex RC16 DSP | 205.59 | 212.27 | 217.96 | 207.77 | 208.99 | 205.38 | 208.99 | 209.25 | 215.56 |
-| Agilex RC16 Full | 204.62 | 205.38 | 205.21 | 207.94 | 209.03 | 204.92 | 209.95 | 204.42 | 204.42 |
-| Agilex RC32 DSP | 201.53 | 207.60 | 192.60 | 201.53 | 195.35 | 201.53 | 201.09 | 200.72 | 198.37 |
-| Agilex RC32 Full | 203.58 | 197.75 | 196.81 | 201.53 | 201.53 | 214.00 | 201.53 | 211.06 | 201.53 |
+| ECP5 RC16 DSP | 70.42 | 70.72 | 72.47 | 71.29 | 69.18 | 71.36 | 68.13 | 71.20 | 69.08 |
+| ECP5 RC16 Full | 69.74 | 71.87 | 70.80 | 68.71 | 70.30 | 73.04 | 71.39 | 69.92 | 73.14 |
+| ECP5 RC32 DSP | 67.35 | 68.43 | 69.71 | 68.97 | 68.68 | 67.63 | 68.26 | 67.17 | 67.48 |
+| ECP5 RC32 Full | 68.59 | 67.38 | 67.11 | 67.25 | 67.76 | 67.11 | 67.11 | 67.48 | 67.27 |
+| Agilex RC16 DSP | 222.97 | 206.23 | 206.48 | 217.77 | 210.66 | 212.72 | 219.49 | 208.42 | 205.21 |
+| Agilex RC16 Full | 206.91 | 207.51 | 210.93 | 209.29 | 200.12 | 200.68 | 196.81 | 199.04 | 196.97 |
+| Agilex RC32 DSP | 201.53 | 203.21 | 201.53 | 204.96 | 201.53 | 196.77 | 208.33 | 197.71 | 197.39 |
+| Agilex RC32 Full | 209.95 | 210.17 | 201.53 | 201.09 | 201.53 | 210.66 | 207.86 | 209.21 | 201.53 |
+| Atum A3 Nano | 201.17 | 201.53 | 201.53 | 198.69 | 201.53 | 191.02 | 190.80 | 193.99 | 200.08 |
+| DE23-Lite | 201.53 | 200.36 | 200.80 | 201.53 | 199.88 | 199.80 | 201.53 | 193.95 | 199.96 |
 
 </details>
 
-The RC32 DSP and Full ECP5 timing recipes use `dff`, heap timing weight 90
-and `--tmg-ripup`. RC16 Full and RC32 Full use the same mapping for area
-and timing. The previous packed RC32 Full predictor reached 67.99 MHz at
-2,294 timed sites on ECP5 and 205.42 MHz at 908.8 median ALMs on Agilex.
-At equal clocks, cached throughput per area improves 0.40% on ECP5 and
-0.87% on Agilex. At routed frequency it falls 0.55% and 0.83%, respectively,
-using each target's BTB size and the median of the per-route MHz/area ratios.
-These measurements do not qualify other combinations of arithmetic options.
+ECP5 site and FF counts come from core-only synthesis, excluding the timing
+harness. All four configurations use the same mapping for area and timing,
+with `--tmg-ripup`. RC16 DSP uses `abc2-dff` at heap timing weight 220.
+RC16 Full, RC32 DSP and RC32 Full use `default` at weights 60, 75 and 100,
+respectively.
+
+Compared with `6f2c480`, Agilex RC32 Full uses 1.3 fewer median ALMs and
+improves routed throughput per ALM by **1.43%**. ECP5 RC32 Full uses two
+fewer sites with essentially unchanged throughput per site (−0.03%).
+These comparisons use the median of the nine route-specific MHz/area
+ratios. Other combinations of arithmetic options are not qualified by
+these measurements.
 
 #### Historical pre-folding comparisons
 

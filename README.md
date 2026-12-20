@@ -33,8 +33,8 @@ the board without any proprietary tools.
 RISC-C Nano fits a complete 16-bit CPU, including its register file, into
 just **57 LUT4s and one EBR** on ECP5.
 
-The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **905.9 ALMs**
-and reaches **201.53 MHz** on Agilex 3 (medians over nine seeds). With
+The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
+and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
 adaptive branch folding and direct SRAM it delivers **4.1897 CoreMark/MHz**,
 ahead of both Arm Cortex-M4 (3.54) and
 [VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
@@ -46,15 +46,15 @@ ahead of both Arm Cortex-M4 (3.54) and
 | [SERV minimal](https://serv.readthedocs.io/en/stable/datasheet.html#area) (excluding register file) | iCE40 | 198 LUT4s | — |
 | SERV minimal (excluding register file) | Artix-7 | 125 LUT6 sites | — |
 | RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
-| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,288 LUT4 sites | 67.35 |
-| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 905.9 ALMs | 201.53 |
+| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
+| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
 
-The full Cached configuration met 67 MHz on all nine ECP5 routes and
-200 MHz on seven of nine Agilex 3 routes. The complete Atum A3 Nano and
-DE23-Lite demos both pass timing at 200 MHz; Icepi Zero passes at 66.67 MHz.
+The full Cached core met its clock target on all nine routes on each FPGA:
+67 MHz on ECP5 and 200 MHz on Agilex 3. The DSP-only Atum A3 Nano and
+DE23-Lite demo images pass timing at 200 MHz; Icepi Zero passes at 66.67 MHz.
 
 ### Benchmark performance and binary size
 

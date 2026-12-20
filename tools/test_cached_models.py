@@ -179,6 +179,23 @@ PROGRAMS = {
         mul r0, r1, r2
         bnez loop
     """,
+    # The JMP8s at halfword PCs 2 and 34 share their low five bits.
+    # The second jump should disappear after training the predecessor.
+    "shortcut-aligned": """
+        ldi r1, 0
+    loop:
+        addi r1, 1
+        jmp8 hop
+        jmp8 fail
+        .align 64
+        .space 4
+    hop:
+        jmp8 check
+        jmp8 fail
+    check:
+        cmpi r1, 5
+        bltz loop
+    """,
     "shortcut": """
         ldi r1, 0
     loop:
