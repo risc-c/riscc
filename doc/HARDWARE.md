@@ -160,6 +160,39 @@ pipeline and delays interrupts until the instruction completes.
 
 ![RISC-C/fast pipeline](riscc_fast_pipeline.svg)
 
+#### Fixed Agilex 3 Fast
+
+[Fast A3](../rtl/riscc_fast_a3_native.v) is a standalone RC32 Full core with
+no parameters. It resets at zero and uses the same shared 32-bit Wishbone
+port, interrupts and instruction timings as portable Fast DSP on Agilex 3.
+Decode selects the register fields directly from instruction bits and reads
+two MLAB banks. Execute forwards the newest result from the registered
+writeback stage. Explicit bypasses handle simultaneous register reads and
+writes. The fabric shifter takes 1-, 2- or 4-bit steps.
+
+Compile `riscc_fast_a3_native.v` alone. Set `DSP_REGISTER_PACKING_LEVEL` to
+`0` on the CPU hierarchy and include [the multiplier constraints](../rtl/riscc_fast_a3_native.sdc)
+after defining the clock. Adapt the `cpu` instance path if necessary. Both
+DSPs capture operands on the first multiply edge, hold them on the second
+and supply the result to writeback on the third. Only the 37 DSP result pins
+feeding the 32 writeback registers have a two-clock setup and one-clock hold
+adjustment. All forwarding and non-multiply paths remain single-cycle.
+
+The seed-1 fit uses 680 combinational ALUTs, 252 dedicated logic registers,
+two DSPs and no M20Ks. The 376.8 ALMs include 40 MLAB ALMs (1,024 bits).
+The 3.250 ns constraint drives placement, not the operating clock. At 3.775 ns
+the same core-only route has +0.021 ns setup and +0.034 ns hold slack.
+
+`make test-fast-a3` checks the pipeline and compares bus transactions,
+retirement and register writes with portable Fast using functional atom
+models. `make fuzz-fast32` includes the same comparison. To fit the core
+with Quartus Pro 26.1:
+
+```sh
+python3 tools/agilex_core_characterize.py --family fast-a3 --jobs 3 \
+  --out build/fast-a3 --quartus quartus_sh
+```
+
 ### Cached core with internal caches
 
 [Cached](../rtl/riscc_cached.v) gives instruction fetches and data accesses
@@ -605,6 +638,7 @@ the area of the same timed design.
 | RC16 Fast DSP | 484 | 530 | 541 | 213.7 |
 | RC16 Fast soft | 552 | 589 | 580 | 223.0 |
 | RC32 Fast DSP | 864 | 890 | 890 | 378.0 |
+| RC32 Fast A3 | — | — | — | 376.8 |
 | RC32 Fast soft | 957 | 973 | 971 | 387.2 |
 | RC16 Cached DSP | — | 1365 | 1365 | 550.3 |
 | RC32 Cached DSP | — | 2088 | 2088 | 820.6 |
@@ -670,6 +704,7 @@ arithmetic configurations, including MULHU.
 | RC16 Fast DSP | 115.225 | 267.09 |
 | RC16 Fast soft | 109.81 | 256.67 |
 | RC32 Fast DSP | 90.155 | 231.59 |
+| RC32 Fast A3 | — | 266.38 |
 | RC32 Fast soft | 88.46 | 226.19 |
 | RC16 Cached DSP | 70.72 | 210.66 |
 | RC32 Cached DSP | 68.26 | 201.53 |
@@ -735,6 +770,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 1.10513 | 53.19 | 136.00 | 54.8 | 119.1 |
 | RC32 Fast DSP | 1.13828 / 1.13601 | 66.50 | 168.28 | 74.7 | 150.9 |
+| RC32 Fast A3 | 1.13601 | — | 193.56 | — | 174.1 |
 | RC32 Cached DSP | 1.38810 / 1.41043 | 58.56 | 173.10 | 28.0 | 71.9 |
 
 ¹ Dhrystone uses 1,000 iterations and ready SRAM; only the benchmark loop
@@ -930,6 +966,7 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Fast DSP (with RF) | Shared 16-bit SRAM port, MLAB RF, 1 DSP | Agilex 3 | 213.7 ALMs | 267.09 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, LUTRAM RF, 3 DSPs | ECP5 | 890 LUT4 sites | 90.155 | [32/32 routes pass](#clock-rate) |
 | RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 378.0 ALMs | 231.59 | [RISC-C measurement conditions](#measurement-conditions) |
+| RISC-C RC32 Fast A3 (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 376.8 ALMs | 266.38 | [Fixed Agilex 3 Fast](#fixed-agilex-3-fast) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |

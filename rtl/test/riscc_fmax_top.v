@@ -129,7 +129,10 @@ module riscc_fmax_top (
 `endif
     end
 
-`ifdef RISCC_FMAX_FAST32
+`ifdef RISCC_FMAX_FAST_A3_NATIVE
+    riscc_fast_a3_native cpu (
+
+`elsif RISCC_FMAX_FAST32
     riscc_fast #(.XLEN(32)) cpu (
 `elsif RISCC_FMAX_FAST
     riscc_fast cpu (

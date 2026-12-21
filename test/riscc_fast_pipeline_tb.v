@@ -133,7 +133,12 @@ module riscc_fast_pipeline_tb #(
     reg response_drop_q;
     reg [XLEN-1:0] last_response_data_q;
 
+`ifdef RISCC_TEST_FAST_A3_NATIVE
+    riscc_fast_a3_native dut (
+
+`else
     riscc_fast #(.XLEN(XLEN), .RESET_PC(0)) dut (
+`endif
         .clk(clk), .rst(rst), .irq(irq),
         .mem_addr(mem_addr), .mem_rdata(mem_rdata),
         .mem_wdata(mem_wdata), .mem_wmask(mem_wmask), .mem_we(mem_we),
@@ -141,6 +146,12 @@ module riscc_fast_pipeline_tb #(
         .mem_stall(mem_stall),
         .mem_ack(mem_ack)
     );
+
+`ifdef RISCC_TEST_FAST_A3_NATIVE
+    wire [30:0] execute_pc = dut.f_pc_q - 31'd1;
+`else
+    wire [XLEN-2:0] execute_pc = dut.x_pc_q;
+`endif
 
     // ISA encoders used by the programs below (see doc/RISC-C-ISA.md).
     function automatic [15:0] enc_i(
@@ -561,7 +572,7 @@ module riscc_fast_pipeline_tb #(
             // either can be overwritten by its own load result.
             if (test_case == 8 && data_accept && !mem_we) begin
                 if (mem_half != DATA_HALF + 2*alias_data_accepts ||
-                    dut.x_pc_q != IRQ_ALIAS_RETURN_PC - 1 + alias_data_accepts ||
+                    execute_pc != IRQ_ALIAS_RETURN_PC - 1 + alias_data_accepts ||
                     irq_take_count != alias_data_accepts)
                     alias_addr_errors <= alias_addr_errors + 1;
                 alias_data_accepts <= alias_data_accepts + 1;
@@ -572,14 +583,14 @@ module riscc_fast_pipeline_tb #(
             end
 
             if (test_case == 5 && data_accept && !mem_we) begin
-                if (mem_half != DATA_HALF || dut.x_pc_q != IRQ_MAIN_LOAD_PC)
+                if (mem_half != DATA_HALF || execute_pc != IRQ_MAIN_LOAD_PC)
                     fail("unexpected indexed load before IRQ");
                 main_data_accepts <= main_data_accepts + 1;
                 irq <= 1'b1;
             end
             if (dut.take_irq && dut.frontend_flush) begin
                 if (!irq_case || dut.commit_valid || dut.data_pending ||
-                    last_commit_pc != irq_return_pc-1 || dut.x_pc_q != irq_return_pc)
+                    last_commit_pc != irq_return_pc-1 || execute_pc != irq_return_pc)
                     fail("IRQ entered outside the expected instruction boundary");
                 irq_take_count <= irq_take_count + 1;
                 irq <= 1'b0;
@@ -661,7 +672,7 @@ module riscc_fast_pipeline_tb #(
             // Posted writes retire on acceptance; a delayed load retains
             // ownership through its response. Neither can issue twice.
             if (data_accept) begin
-                if (data_seen_q || dut.x_pc_q != expected_pc || !expected_mask[expected_pc])
+                if (data_seen_q || execute_pc != expected_pc || !expected_mask[expected_pc])
                     fail("duplicate or unexpected data request");
                 if (mem_wmask !== expected_mask[expected_pc])
                     fail("incorrect data byte enables");
@@ -739,8 +750,8 @@ module riscc_fast_pipeline_tb #(
                     fail("compact fetch startup did not take three edges");
                 // Follow the program, not the refill address: a posted
                 // store can preselect a word beyond its actual successor.
-                if (dut.x_pc_q !== expected_pc) begin
-                    $display("PC expected=%0d actual=%0d", expected_pc, dut.x_pc_q);
+                if (execute_pc !== expected_pc) begin
+                    $display("PC expected=%0d actual=%0d", expected_pc, execute_pc);
                     fail("unexpected commit PC");
                 end
                 expected_pc <= expected_pc + 1;
@@ -765,18 +776,18 @@ module riscc_fast_pipeline_tb #(
                      dut.in_shift != (shift_cycles(expected_pc-1) > 1)))
                     fail("incorrect shift result or continuation state");
                 if (test_case == 4 && have_last_commit && last_commit_pc == 3) begin
-                    if (dut.x_pc_q == 2) loop_taken <= loop_taken + 1;
-                    else if (dut.x_pc_q == 4) loop_exits <= loop_exits + 1;
+                    if (execute_pc == 2) loop_taken <= loop_taken + 1;
+                    else if (execute_pc == 4) loop_exits <= loop_exits + 1;
                     else fail("conditional branch committed an unexpected PC");
                 end
                 if (test_case == 4 && have_last_commit && last_commit_pc == 8) begin
-                    if (dut.x_pc_q == 9)
+                    if (execute_pc == 9)
                         negative_not_taken <= negative_not_taken + 1;
                     else
                         fail("BLTZ did not fall through for nonnegative r0");
                 end
                 if (test_case == 4 && have_last_commit && last_commit_pc == 10) begin
-                    if (dut.x_pc_q == 12)
+                    if (execute_pc == 12)
                         negative_taken <= negative_taken + 1;
                     else
                         fail("BLTZ did not take after the preceding r0 write");
@@ -796,14 +807,14 @@ module riscc_fast_pipeline_tb #(
                     if (irq_case && expected_pc == 2) wanted_gap = wanted_gap + 2;
                     else if (expected_pc != last_commit_pc + 1) wanted_gap = wanted_gap + 1;
                     if (cycle_q - last_commit_cycle != wanted_gap) begin
-                        $display("GAP pc=%0d expected=%0d actual=%0d", dut.x_pc_q,
+                        $display("GAP pc=%0d expected=%0d actual=%0d", execute_pc,
                                  wanted_gap, cycle_q-last_commit_cycle);
                         fail("commit latency did not match the contract");
                     end
                 end
                 have_last_commit <= 1;
                 last_commit_cycle <= cycle_q;
-                last_commit_pc <= dut.x_pc_q;
+                last_commit_pc <= execute_pc;
             end
         end
     end

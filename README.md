@@ -55,6 +55,7 @@ ahead of both Arm Cortex-M4 (3.54) and
 | [RISC-C RC16 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 213.7 ALMs + 1 DSP | 267.09 |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 890 LUT4 sites + 3 DSPs | 90.16 |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 378.0 ALMs + 2 DSPs | 231.59 |
+| [RISC-C RC32 Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) | Agilex 3 | 376.8 ALMs + 2 DSPs | 266.38 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |

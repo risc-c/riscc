@@ -1791,6 +1791,13 @@ def build_tb(core, family, config, outdir):
         defs += ["-GMULH=%d" % int(cfg["mulhu"]),
                  "-GVSH=%d" % int(cfg["vsh"]),
                  "-GADDS=%d" % int(cfg["adds"])]
+    elif core == "fast32-a3":
+        if family != "rc32" or config != "full":
+            raise ValueError("Fast A3 requires --family rc32 --config full")
+        d = os.path.join(outdir, "v_state_%s" % core)
+        top = "riscc_fast_a3_tb"
+        rtl = os.path.join(RTL, "riscc_fast_a3_native.v")
+        defs = ["-Wno-PINMISSING"]
     elif family == "fast" or core.startswith("fast32-"):
         if config != "full":
             raise ValueError("Fast requires --config full")
@@ -1826,7 +1833,11 @@ def build_tb(core, family, config, outdir):
             os.path.join(RTL, "test", "riscc_cached_test_top.v"),
         ]
         rtl_dependencies = list(rtl_sources)
-    if top == "riscc_fast":
+    if top == "riscc_fast_a3_tb":
+        rtl_sources.extend([os.path.join(RTL, "riscc_fast.v"),
+
+                            os.path.join(TEST, "riscc_fast_a3_tb.v")])
+    if top in ("riscc_fast", "riscc_fast_a3_tb"):
         rtl_sources.append(os.path.join(RTL, "riscc_pipeline_shared.v"))
         rtl_dependencies = list(rtl_sources)
     if top in ("riscc_serial", "riscc_wide"):

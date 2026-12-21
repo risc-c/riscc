@@ -190,6 +190,7 @@ help:
 	  '  measure-nano-ecp5-ram       single-EBR Nano area and 128-seed timing' \
 	  '  test-fast                   test XLEN, MEMORY and MULTIPLIER' \
 	  '  test-fast-word              test the RC32 Fast word port and fetch queue' \
+	  '  test-fast-a3                compare native Agilex 3 with RC32 Fast DSP' \
 	  '  test-fast-all               test all fast-core variants' \
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
 	  '  test-cached                  test XLEN and MEMORY with DSP Cached' \

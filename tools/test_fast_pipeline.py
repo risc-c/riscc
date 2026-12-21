@@ -60,7 +60,11 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
     mdir.mkdir(parents=True, exist_ok=True)
     binary = mdir / "Vriscc_fast_pipeline_tb"
 
-    defines = list(TARGET_DEFINES[target])
+    if target == "a3_native":
+        defines = ["-DRISCC_TEST_FAST_A3_NATIVE", "-Wno-PINMISSING",
+                   str(root / "test/riscc_fast_a3_tb.v")]
+    else:
+        defines = list(TARGET_DEFINES[target])
     if multiplier == "soft":
         defines.append("-DRISCC_FAST_SOFT_MUL")
     compile_command = [
@@ -113,6 +117,8 @@ def main() -> int:
     parser.add_argument("--build-dir", type=Path,
                         default=Path("build/test-fast-pipeline"))
     parser.add_argument("--max-cycles", type=int, default=10_000)
+    parser.add_argument("--a3", action="store_true",
+                        help="run the fixed Agilex 3 core")
     parser.add_argument("--no-block-rf", action="store_true",
                         help="skip the block-RF mapping")
     args = parser.parse_args()
@@ -120,7 +126,7 @@ def main() -> int:
     build_root = args.build_dir
     if not build_root.is_absolute():
         build_root = root / build_root
-    rtl_source = args.rtl or (root / "rtl/riscc_fast.v")
+    rtl_source = args.rtl or root / ("rtl/riscc_fast_a3_native.v" if args.a3 else "rtl/riscc_fast.v")
     if not rtl_source.is_absolute():
         rtl_source = root / rtl_source
     rtl_source = rtl_source.resolve()
@@ -130,9 +136,12 @@ def main() -> int:
                 for multiplier in ("dsp", "soft")
                 for target in TARGET_DEFINES
                 if not args.no_block_rf or target != "ecp5-block"]
+    if args.a3:
+        variants = [(32, "dsp", "a3_native")]
     coverage = {key: 0 for key in ("early", "ack_stalls", "stalls", "stable",
                                    "drops", "ack_idle")}
     for xlen, multiplier, target in variants:
+
         if not one_variant(root, args.verilator, build_root, xlen, multiplier,
                            target, args.max_cycles, coverage, rtl_source):
             return 1

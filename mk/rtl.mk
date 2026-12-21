@@ -232,7 +232,7 @@ fuzz-fast: $(RISCC_SIM)
 .PHONY: fuzz-fast32
 fuzz-fast32: $(RISCC_SIM) llvm-riscc
 	RISCC_SIM=$(abspath $(RISCC_SIM)) RISCC_LLVM_BIN=$(abspath $(LLVM_BIN)) $(PYTHON) tools/riscc_fuzz.py \
-	  --family rc32 --config full --cores fast32-soft,fast32-dsp,fast32-agilex-soft,fast32-agilex-dsp \
+	  --family rc32 --config full --cores fast32-soft,fast32-dsp,fast32-agilex-soft,fast32-agilex-dsp,fast32-a3 \
 	  --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) --jobs $(FUZZ_JOBS) --outdir build/fuzz/fast32
 
 # Keep one deterministic differential RC32 program in the normal regression
@@ -554,6 +554,24 @@ $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MU
 
 test-fast: build/test/$(call fast_family,$(XLEN))/$(MEMORY)/$(MULTIPLIER).ok
 
+# Separate from the portable matrix: the testbench models only the A3 atoms used here.
+build/test/fast-a3/tb: rtl/riscc_fast_a3_native.v rtl/riscc_fast.v rtl/riscc_pipeline_shared.v \
+    test/riscc_fast_a3_tb.v $(TB_SRC) $(RTL_RULES)
+	@mkdir -p $(@D)
+	+$(VERILATOR) -cc --exe --build $(VERILATOR_MAKEFLAGS_ARG) -Wno-PINMISSING \
+	  --top-module riscc_fast_a3_tb --prefix Vriscc -Mdir $(@D) \
+	  -CFLAGS "$(TB_CXXFLAGS) -DRISCC_TB_MEM_PIPELINED -DRISCC_TB_RC32 -DRISCC_TB_WORD_PORT" \
+	  -o tb $(abspath $(filter %.v %.cpp,$^))
+
+.PHONY: test-fast-a3
+test-fast-a3: build/test/fast-a3/tb $(FAST_IMAGE_32) $(FAST_ADDRESS_32) build/bin/bench-rc32.bin
+	$(PYTHON) tools/test_fast_pipeline.py --verilator $(VERILATOR) --a3
+	$(PYTHON) tools/test_fast_ifq.py --tb $<
+	$(PYTHON) tools/test_irq_cycles.py --tb $< --image $(FAST_IMAGE_32) \
+	  --jobs $(RISCC_BUILD_JOBS) --stall-seed 777 --max-cycles 1000000
+	@for image in $(FAST_ADDRESS_32); do $< $$image --mem-stall-seed 777 --max-cycles 1000000 || exit; done
+	$< build/bin/bench-rc32.bin --max-cycles 100000
+
 # Reuse the production fixtures for the RC32 queue and datapath checks.
 .PHONY: test-fast-word
 test-fast-word: $(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MULTIPLIERS), \
@@ -566,7 +584,7 @@ test-fast-word: $(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MULTIPL
 test-fast-pipeline:
 	$(PYTHON) tools/test_fast_pipeline.py --verilator $(VERILATOR)
 
-test-fast-all: test-fast-pipeline test-fast-word
+test-fast-all: test-fast-pipeline test-fast-word test-fast-a3
 
 test-fast-all: $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MULTIPLIERS), \
 	build/test/$(call fast_family,$(xlen))/$(memory)/$(multiplier).ok)))

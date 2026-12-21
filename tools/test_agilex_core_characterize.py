@@ -22,6 +22,7 @@ class ProjectConstraintsTests(unittest.TestCase):
             self.assertIn(f'OPTIMIZATION_MODE "{optimization}"', qsf)
             self.assertEqual('DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"' in qsf,
                              profile == "fast32_dsp")
+            self.assertNotIn("set_multicycle_path", (directory / f"{profile}.sdc").read_text())
             compact = profile == "cached32_dsp_mulh-vsh-adds"
             self.assertEqual("MUX_RESTRUCTURE OFF" in qsf, compact)
             self.assertEqual('OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"' in qsf,
@@ -59,6 +60,27 @@ class ProjectConstraintsTests(unittest.TestCase):
                 mode += " WITH MAXIMUM PLACEMENT EFFORT"
             with self.subTest(profile=profile):
                 self.check_project(profile, period, mode)
+
+    def test_standalone_fast_a3(self):
+        root = Path(__file__).resolve().parents[1]
+        (spec,) = project_specs(root, "fast-a3")
+        name, profile, width, rtl, macros, top = spec
+        self.assertEqual((width, rtl.name), (32, "riscc_fast_a3_native.v"))
+        self.assertEqual(macros, ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3_NATIVE"])
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            write_project(directory, name, profile, root, rtl, macros, top, 3)
+            qsf = (directory / f"{name}.qsf").read_text()
+            self.assertNotIn("riscc_pipeline_shared.v", qsf)
+            self.assertIn('DSP_REGISTER_PACKING_LEVEL 0 -to "cpu|*"', qsf)
+            self.assertIn("OPTIMIZATION_TECHNIQUE AREA", qsf)
+            sdc = (directory / f"{name}.sdc").read_text()
+            self.assertIn("-period 3.250", sdc)
+            self.assertIn("get_pins {cpu|low_mac|resulta* cpu|high_mac|resulta*}", sdc)
+            self.assertIn("get_registers {cpu|file*wb_q*}", sdc)
+            self.assertEqual(sdc.count("set_multicycle_path"), 2)
+            for edge in ("-setup 2", "-hold 1"):
+                self.assertIn(f"set_multicycle_path {edge} -through $mac_pins -to $mac_dest", sdc)
 
     def test_nano_recipe(self):
         self.check_project("nano", "4.000", "AGGRESSIVE AREA")
