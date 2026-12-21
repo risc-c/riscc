@@ -178,20 +178,26 @@ and supply the result to writeback on the third. Only the 37 DSP result pins
 feeding the 32 writeback registers have a two-clock setup and one-clock hold
 adjustment. All forwarding and non-multiply paths remain single-cycle.
 
-The seed-1 fit uses 680 combinational ALUTs, 252 dedicated logic registers,
-two DSPs and no M20Ks. The 376.8 ALMs include 40 MLAB ALMs (1,024 bits).
-The 3.250 ns constraint drives placement, not the operating clock. At 3.775 ns
-the same core-only route has +0.021 ns setup and +0.034 ns hold slack.
+Fast A3 uses two DSPs and no M20Ks. Across nine fits the median area is
+380.1 ALMs, including 40 MLAB ALMs (1,024 bits) for the register file.
+The median placed counts are 680 combinational ALUTs and 254 dedicated
+logic registers. The 3.250 ns clock constraint drives placement; it is not
+the operating period.
 
 `make test-fast-a3` checks the pipeline and compares bus transactions,
 retirement and register writes with portable Fast using functional atom
-models. `make fuzz-fast32` includes the same comparison. To fit the core
-with Quartus Pro 26.1:
+models. `make fuzz-fast32` includes the same comparison. To reproduce the
+[nine-seed comparison](#rc32-fast-on-agilex-3) with Quartus Pro 26.1:
 
 ```sh
-python3 tools/agilex_core_characterize.py --family fast-a3 --jobs 3 \
+python3 tools/agilex_core_characterize.py --family fast-a3 --jobs 3 --seeds 9 \
   --out build/fast-a3 --quartus quartus_sh
+python3 tools/agilex_core_characterize.py --family other --only fast32_dsp \
+  --jobs 3 --seeds 9 --out build/fast-a3 --quartus quartus_sh
 ```
+
+Each command retains the individual fits under `build/fast-a3/seed-N/`
+and writes the median ALMs and restricted Fmax to `build/fast-a3/results.tsv`.
 
 ### Cached core with internal caches
 
@@ -576,9 +582,9 @@ results use Yosys 0.33 and nextpnr-ecp5 0.6-3build5. See
 for the synthesis and placement settings.
 
 **Agilex 3.** Quartus Pro 26.1 reports **ALMs needed** after estimated dense
-packing and restricted Fmax after fitting (seed 1, or medians of seeds 1–9
-for Cached unless otherwise noted). Efficiency uses 2.95 LEs
-per ALM. The standalone tables use restricted Fmax; the complete SoCs run at
+packing and restricted Fmax after fitting. RC32 Fast DSP, Fast A3 and Cached
+use medians over seeds 1–9 unless otherwise noted. Other Agilex results use
+seed 1. Efficiency uses 2.95 LEs per ALM. The standalone tables use restricted Fmax; the complete SoCs run at
 200 MHz and must pass timing separately. See the [characterization script](../tools/agilex_core_characterize.py)
 for fitter settings. By default, Quartus runs one configuration at a time
 regardless of the Make job count.
@@ -637,8 +643,8 @@ the area of the same timed design.
 | Nano ECP5 RAM (includes 1,920 B) | 74 | — | 74 | — |
 | RC16 Fast DSP | 484 | 530 | 541 | 213.7 |
 | RC16 Fast soft | 552 | 589 | 580 | 223.0 |
-| RC32 Fast DSP | 864 | 890 | 890 | 378.0 |
-| RC32 Fast A3 | — | — | — | 376.8 |
+| RC32 Fast DSP | 864 | 890 | 890 | 382.0 |
+| RC32 Fast A3 | — | — | — | 380.1 |
 | RC32 Fast soft | 957 | 973 | 971 | 387.2 |
 | RC16 Cached DSP | — | 1365 | 1365 | 550.3 |
 | RC32 Cached DSP | — | 2088 | 2088 | 820.6 |
@@ -703,8 +709,8 @@ arithmetic configurations, including MULHU.
 | Nano ECP5 RAM | 74.955 | — |
 | RC16 Fast DSP | 115.225 | 267.09 |
 | RC16 Fast soft | 109.81 | 256.67 |
-| RC32 Fast DSP | 90.155 | 231.59 |
-| RC32 Fast A3 | — | 266.38 |
+| RC32 Fast DSP | 90.155 | 225.48 |
+| RC32 Fast A3 | — | 255.56 |
 | RC32 Fast soft | 88.46 | 226.19 |
 | RC16 Cached DSP | 70.72 | 210.66 |
 | RC32 Cached DSP | 68.26 | 201.53 |
@@ -712,9 +718,42 @@ arithmetic configurations, including MULHU.
 Fast ECP5 Fmax values are medians over seeds 1–32. All 32 routes passed
 67 MHz for each Fast configuration. In table order, the ranges were
 105.55–123.47, 104.33–115.97, 86.27–95.56 and 83.17–92.30 MHz.
-Cached uses medians over
-[seeds 1–9](#current-folding-rtl). For efficiency, divide throughput by area
-on each route before taking the median.
+Cached uses medians over [seeds 1–9](#current-folding-rtl).
+
+#### RC32 Fast on Agilex 3
+
+Both cores use the same registered SRAM harness, two DSPs and Quartus Pro
+26.1 seeds 1–9. The placement constraints are 3.400 ns for portable Fast DSP
+and 3.250 ns for Fast A3. Each core takes 4,298 cycles for the 3,123-instruction
+assembly benchmark. Area and restricted Fmax are separate medians. For
+MIPS/kLE, divide throughput by the area of each route before taking the median.
+
+| Core | Median ALMs | Min / median / max restricted MHz | ≥200 MHz | ≥250 MHz |
+|---|---:|---:|---:|---:|
+| RC32 Fast DSP | 382.0 | 219.11 / 225.48 / 232.94 | 9/9 | 0/9 |
+| RC32 Fast A3 | 380.1 | 248.08 / 255.56 / 266.38 | 9/9 | 7/9 |
+
+Fast A3 improves median throughput by **13.3%** and median throughput per
+logic area by **13.8%**. Both cores pass setup, hold and minimum pulse width
+at 200 MHz on all nine routes. At 250 MHz, Fast A3 misses setup on seeds 4
+and 6 (−0.031 and −0.013 ns). These are core-only results, not board clocks.
+
+<details>
+<summary>RC32 Fast area and restricted Fmax by routing seed</summary>
+
+| Seed | Fast DSP ALMs | Fast DSP MHz | Fast A3 ALMs | Fast A3 MHz |
+|---:|---:|---:|---:|---:|
+| 1 | 378.0 | 231.59 | 376.8 | 266.38 |
+| 2 | 381.4 | 232.94 | 387.0 | 265.04 |
+| 3 | 386.4 | 228.83 | 390.4 | 262.61 |
+| 4 | 384.2 | 228.00 | 376.5 | 248.08 |
+| 5 | 390.0 | 221.88 | 396.3 | 254.00 |
+| 6 | 384.6 | 219.11 | 382.0 | 249.19 |
+| 7 | 381.7 | 225.48 | 380.1 | 252.78 |
+| 8 | 382.0 | 225.38 | 380.1 | 255.56 |
+| 9 | 377.4 | 219.59 | 377.6 | 264.20 |
+
+</details>
 
 ### RC16 benchmark throughput
 
@@ -769,8 +808,8 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /16 | 0.18965 | 9.23 | 26.47 | 24.2 | 40.3 |
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
 | RC32 Fast soft | 1.10513 | 53.19 | 136.00 | 54.8 | 119.1 |
-| RC32 Fast DSP | 1.13828 / 1.13601 | 66.50 | 168.28 | 74.7 | 150.9 |
-| RC32 Fast A3 | 1.13601 | — | 193.56 | — | 174.1 |
+| RC32 Fast DSP | 1.13828 / 1.13601 | 66.50 | 163.84 | 74.7 | 145.5 |
+| RC32 Fast A3 | 1.13601 | — | 185.69 | — | 165.6 |
 | RC32 Cached DSP | 1.38810 / 1.41043 | 58.56 | 173.10 | 28.0 | 71.9 |
 
 ¹ Dhrystone uses 1,000 iterations and ready SRAM; only the benchmark loop
@@ -789,7 +828,7 @@ These are Verilator results, not board measurements.
 | RC32 Fast | CoreMark/MHz | Embench/MHz (M4 = 1) |
 |---|---:|---:|
 | DSP, ECP5 | 2.9248 | 0.7617 |
-| DSP, Agilex 3 | 2.8904 | 0.7914 |
+| DSP and Fast A3, Agilex 3 | 2.8904 | 0.7914 |
 | Soft, ECP5 | 2.0662 | 0.6034 |
 | Soft, Agilex 3 | 2.0895 | 0.6329 |
 
@@ -842,6 +881,8 @@ RC32 Cached uses [adaptive branch folding](#branch-prediction-and-instruction-in
 MULHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
 Its speed builds use `-mtune=branch-fold`. [RC32 Fast](#rc32-benchmark-throughput)
 uses the base Full ISA, generic scheduling and one shared 32-bit SRAM port.
+The Agilex 3 Fast DSP scores also apply to [Fast A3](#fixed-agilex-3-fast):
+the two cores run identical binaries in the same number of cycles.
 Both use Clang 23.1.7 with Dhrystone `-O2`, tuned CoreMark `-O3` and Embench
 `-O3`. The size columns use Clang builds, not the binaries behind vendor-published scores.
 
@@ -965,8 +1006,8 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC16 Fast DSP (with RF) | Shared 16-bit SRAM port, LUTRAM RF, 1 DSP | ECP5 | 541 LUT4 sites | 115.225 | [32/32 routes pass](#clock-rate) |
 | RISC-C RC16 Fast DSP (with RF) | Shared 16-bit SRAM port, MLAB RF, 1 DSP | Agilex 3 | 213.7 ALMs | 267.09 | [RISC-C measurement conditions](#measurement-conditions) |
 | RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, LUTRAM RF, 3 DSPs | ECP5 | 890 LUT4 sites | 90.155 | [32/32 routes pass](#clock-rate) |
-| RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 378.0 ALMs | 231.59 | [RISC-C measurement conditions](#measurement-conditions) |
-| RISC-C RC32 Fast A3 (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 376.8 ALMs | 266.38 | [Fixed Agilex 3 Fast](#fixed-agilex-3-fast) |
+| RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 382.0 ALMs | 225.48 | [9/9 at 200 MHz](#rc32-fast-on-agilex-3) |
+| RISC-C RC32 Fast A3 (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 380.1 ALMs | 255.56 | [9/9 at 200 MHz, 7/9 at 250 MHz](#rc32-fast-on-agilex-3) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
@@ -985,9 +1026,9 @@ carry and packing resources also differ across FPGA families.
 Both ECP5 Nano rows use the median Fmax over seeds 1–128 and one EBR for
 the register file. The Agilex 3 rows include MLAB register files and use
 Quartus Pro 26.1, device `A3CZ135BB18AE7S`, and post-fit restricted Fmax.
-Cached uses medians over seeds 1–9. The ECP5 Cached mapping includes the
-distributed RF and uses two EBRs and four DSP blocks. Other Agilex rows use
-seed 1. Nano, Min `/1` and Full `/32` use
+Cached and both Agilex 3 RC32 Fast rows use medians over seeds 1–9.
+Other Agilex rows use seed 1. The ECP5 Cached mapping includes the
+distributed RF and uses two EBRs and four DSP blocks. Nano, Min `/1` and Full `/32` use
 no block RAM or DSP blocks. The Agilex Cached ALM count includes the MLAB register
 file and cache metadata; Cached also uses two M20Ks, with Quartus estimating
 two DSP blocks needed after dense packing.

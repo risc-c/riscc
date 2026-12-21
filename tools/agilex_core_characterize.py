@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from statistics import median
 
 
 DEVICE = "A3CZ135BB18AE7S"
@@ -165,7 +166,7 @@ def project_specs(root: Path, family: str):
 
 
 def write_project(directory: Path, name: str, profile: str, root: Path,
-                  rtl: Path, macros, top: Path, jobs: int):
+                  rtl: Path, macros, top: Path, jobs: int, seed: int = FIT_SEED):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{name}.qpf").write_text(
         f'QUARTUS_VERSION = "26.1"\nPROJECT_REVISION = "{name}"\n')
@@ -193,7 +194,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         "set_global_assignment -name VERILOG_MACRO RISCC_INFERRED_SYNC_RF",
         f"set_global_assignment -name SDC_FILE {directory / (name + '.sdc')}",
         f"set_global_assignment -name NUM_PARALLEL_PROCESSORS {jobs}",
-        f"set_global_assignment -name SEED {FIT_SEED}",
+        f"set_global_assignment -name SEED {seed}",
         f'set_global_assignment -name OPTIMIZATION_MODE "{optimization}"',
         'set_global_assignment -name LAST_QUARTUS_VERSION "26.1.0 Pro Edition"',
     ]
@@ -260,15 +261,8 @@ def write_results(path: Path, results):
         for (profile, width), (alms, fmax) in sorted(results.items())))
 
 
-def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
-                 quartus_fit: Path, quartus_sta: Path, project_jobs: int,
-                 prepare_only: bool):
-    name, profile, width, rtl, macros, top = spec
-    directory = output_dir / name
-    write_project(directory, name, profile, root, rtl, macros, top,
-                  project_jobs)
-    if prepare_only:
-        return None
+def fit_project(directory: Path, name: str, quartus_syn: Path,
+                quartus_fit: Path, quartus_sta: Path):
     log_path = directory / f"{name}.build.log"
     commands = (
         [quartus_syn, name, "-c", name],
@@ -280,11 +274,40 @@ def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
         for command in commands:
             subprocess.run(command, cwd=directory, check=True,
                            stdout=log, stderr=subprocess.STDOUT)
-    alms, fmax = parse_results(directory, name)
-    if profile.startswith(("fast", "cached")) and fmax < PIPELINE_TARGET_MHZ:
-        raise RuntimeError(f"{name}: {fmax:.2f} MHz misses the "
+    return parse_results(directory, name)
+
+
+def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
+                 quartus_fit: Path, quartus_sta: Path, project_jobs: int,
+                 prepare_only: bool, seeds: int = 1):
+    name, profile, width, rtl, macros, top = spec
+    routes = []
+    for seed in range(1, seeds + 1):
+        parent = output_dir if seeds == 1 else output_dir / f"seed-{seed}"
+        directory = parent / name
+        write_project(directory, name, profile, root, rtl, macros, top, project_jobs, seed)
+        if prepare_only:
+            continue
+        alms, fmax = fit_project(directory, name, quartus_syn, quartus_fit, quartus_sta)
+        routes.append((alms, fmax))
+        if seeds > 1:
+            print(f"{name} seed {seed}: {alms:.1f} ALMs, {fmax:.2f} MHz", flush=True)
+    if prepare_only:
+        return None
+
+    areas, clocks = zip(*routes)
+    pipeline = profile.startswith(("fast", "cached"))
+    if seeds > 1:
+        # Pair each route's clock with its own area before taking the median.
+        efficiency = median(clock / area for area, clock in routes)
+        passed = sum(clock >= PIPELINE_TARGET_MHZ for clock in clocks)
+        gate = f", {passed}/{seeds} at {PIPELINE_TARGET_MHZ:g} MHz" if pipeline else ""
+        print(f"{name} seeds 1–{seeds}: {min(clocks):.2f}–{max(clocks):.2f} MHz, "
+              f"median {efficiency:.5f} MHz/ALM{gate}", flush=True)
+    if pipeline and min(clocks) < PIPELINE_TARGET_MHZ:
+        raise RuntimeError(f"{name}: {min(clocks):.2f} MHz misses the "
                            f"{PIPELINE_TARGET_MHZ:g} MHz pipeline target")
-    return name, profile, width, alms, fmax
+    return name, profile, width, median(areas), median(clocks)
 
 
 def main():
@@ -292,6 +315,8 @@ def main():
     parser.add_argument("--quartus", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--seeds", type=int, default=1, metavar="N",
+                        help="fit seeds 1 through N and report median ALMs and Fmax (default: 1)")
     parser.add_argument(
         "--parallel-configs", type=int, default=1,
         help="concurrent Quartus projects (default: 1; legacy 0 also runs sequentially)")
@@ -302,6 +327,8 @@ def main():
                         help="characterize only this configuration (repeatable)")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
+    if args.seeds < 1:
+        parser.error("--seeds must be positive")
     if args.jobs < 1 or args.parallel_configs < 0:
         parser.error("--jobs must be positive and --parallel-configs nonnegative")
 
@@ -343,7 +370,7 @@ def main():
         pending = [
             executor.submit(
                 characterize, spec, output_dir, root, quartus_syn,
-                quartus_fit, quartus_sta, project_jobs, args.prepare_only)
+                quartus_fit, quartus_sta, project_jobs, args.prepare_only, args.seeds)
             for spec in specs
         ]
         for future in concurrent.futures.as_completed(pending):
@@ -352,7 +379,8 @@ def main():
                 continue
             name, profile, width, alms, fmax = characterized
             results[(profile, width)] = (alms, fmax)
-            print(f"{name}: {alms:.1f} ALMs, {fmax:.2f} MHz", flush=True)
+            label = " median" if args.seeds > 1 else ""
+            print(f"{name}{label}: {alms:.1f} ALMs, {fmax:.2f} MHz", flush=True)
 
     if args.prepare_only:
         return

@@ -114,6 +114,50 @@ class ProjectConstraintsTests(unittest.TestCase):
                     log.assert_called_once_with(
                         "Quartus concurrency: 1 projects, 16 threads/project (16 total jobs)", flush=True)
 
+    def test_seed_sweep_uses_all_routes_and_paired_efficiency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            for tool in ("quartus_syn", "quartus_fit", "quartus_sta"):
+                (out / tool).touch()
+            args = ["characterize", "--quartus", str(out / "quartus_sh"), "--out", temp,
+                    "--family", "fast-a3", "--seeds", "9"]
+            routes = [(400, 216), (360, 228), (380, 280)] * 3
+            with patch("sys.argv", args), patch("builtins.print") as log, \
+                    patch("agilex_core_characterize.fit_project", side_effect=routes):
+                main()
+            name = "fast32_a3_native"
+            for seed in range(1, 10):
+                qsf = out / f"seed-{seed}" / name / f"{name}.qsf"
+                self.assertIn(f"set_global_assignment -name SEED {seed}", qsf.read_text().splitlines())
+            self.assertEqual((out / "results.tsv").read_text().splitlines()[1],
+                             f"{name}\t32\t380.0\t228.00")
+            log.assert_any_call(f"{name} seeds 1–9: 216.00–280.00 MHz, "
+                                "median 0.63333 MHz/ALM, 9/9 at 200 MHz", flush=True)
+
+    def test_incomplete_sweep_does_not_publish_a_median(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            for tool in ("quartus_syn", "quartus_fit", "quartus_sta"):
+                (out / tool).touch()
+            args = ["characterize", "--quartus", str(out / "quartus_sh"), "--out", temp,
+                    "--family", "fast-a3", "--seeds", "3"]
+            with patch("sys.argv", args), patch("builtins.print"), \
+                    patch("agilex_core_characterize.fit_project",
+                          side_effect=[(380, 250), RuntimeError("no timing report")]), \
+                    self.assertRaisesRegex(RuntimeError, "no timing report"):
+                main()
+            self.assertFalse((out / "results.tsv").exists())
+
+    def test_fast_sweep_does_not_hide_a_missed_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec = next(s for s in project_specs(root, "other") if s[0] == "fast32_dsp")
+            routes = [(380, 210), (375, 199.99), (370, 220)]
+            with patch("agilex_core_characterize.fit_project", side_effect=routes) as fit, \
+                    patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "199.99 MHz misses"):
+                characterize(spec, root, root, root / "syn", root / "fit", root / "sta", 3, False, 3)
+            self.assertEqual(fit.call_count, 3)
+
     def test_pipelines_reject_result_below_200_mhz(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
