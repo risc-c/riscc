@@ -88,9 +88,11 @@ runtime, simulator, and hardware must agree on the profile, width, and enabled
 instructions. RC32X is not supported; `-mrc32x` is rejected.
 
 Optimized leaf functions can use [temporary storage below SP](RISC-C-ABI.md#3-stack-and-registers)
-without moving the stack pointer. Budget stack space for these slots even when
-SP stays constant. Use `-mno-red-zone` to disable this optimization for compiled
-code. It does not change hand-written assembly or prebuilt libraries.
+without moving the stack pointer. This also applies when every call is a
+sibling transfer: the scratch is no longer live when the callee takes over.
+Budget stack space for these slots even when SP stays constant. Use
+`-mno-red-zone` to disable this optimization for compiled code. It does not
+change hand-written assembly or prebuilt libraries.
 
 ### Profiles
 
@@ -888,7 +890,7 @@ default). Increase `COREMARK_ITERATIONS`, `COREMARK_MAX_CYCLES` and
 `COREMARK_TIMEOUT` for longer runs. The JSON includes CoreMark/MHz only when
 the performance run meets the duration requirement and validation checks.
 
-Use 5,000 iterations at 100 MHz. At 4.1958 CoreMark/MHz, 4,000 iterations
+Use 5,000 iterations at 100 MHz. At 4.1959 CoreMark/MHz, 4,000 iterations
 would last only about 9.53 simulated seconds.
 
 ```sh

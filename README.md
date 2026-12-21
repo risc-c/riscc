@@ -47,7 +47,7 @@ from 163.84 to **185.69 MIPS**.
 
 The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
-adaptive branch folding and direct SRAM it delivers **4.1958 CoreMark/MHz**,
+adaptive branch folding and direct SRAM it delivers **4.1959 CoreMark/MHz**,
 ahead of both Arm Cortex-M4 (3.54) and
 [VexRiscv full max perf](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) (2.57).
 
@@ -83,11 +83,11 @@ DE23-Lite demo images pass timing at 200 MHz; Icepi Zero passes at 66.67 MHz.
 ### Benchmark performance and binary size
 
 RC32 Cached outperforms the Cortex-M4 reference per MHz on all three suites.
-Across the suites, its `-Os` images are 4.4% smaller than Thumb-2 by geometric mean.
+Across the suites, its `-Os` images are 4.5% smaller than Thumb-2 by geometric mean.
 
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
-| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1958** | **1.1707** | **76.2%** | **95.6%** |
+| [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1959** | **1.1709** | **76.1%** | **95.5%** |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#rc32-benchmark-throughput) (ECP5) | 1.1383 | 2.9248 | 0.7617 | 78.3% | 97.2% |
 | RISC-C RC32 Fast DSP and [Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) (Agilex 3) | 1.1360 | 2.8904 | 0.7914 | 78.3% | 97.2% |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
