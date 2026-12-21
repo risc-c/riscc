@@ -33,17 +33,10 @@ the board without any proprietary tools.
 RISC-C Nano fits a complete 16-bit CPU, including its register file, into
 just **57 LUT4s and one EBR** on ECP5.
 
-For programs that fit in on-chip SRAM, RC32 Fast fetches two instructions
-per 32-bit word and shares one port with data. The portable Fast DSP core
-uses **890 LUT4 sites** on ECP5 or **382.0 ALMs** on Agilex 3, including
-the register file but not the attached SRAM.
-
-[RC32 Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) uses native Agilex 3
-primitives. Across nine routing seeds, its median Fmax is **255.56 MHz**
-and its median area is **380.1 ALMs** plus two DSPs. It runs the same RC32
-Full binaries in the same number of cycles as portable Fast DSP on Agilex 3.
-The 13.3% higher median clock raises [assembly benchmark throughput](doc/HARDWARE.md#rc32-benchmark-throughput)
-from 163.84 to **185.69 MIPS**.
+RC32 Fast shares one on-chip SRAM port between instruction fetches and data,
+fetching two instructions per 32-bit word. It uses **890 LUT4 sites** on ECP5.
+On Agilex 3, the optimized [Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast)
+reaches **255.56 MHz** in **380.1 ALMs** plus two DSPs.
 
 The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
@@ -58,10 +51,7 @@ ahead of both Arm Cortex-M4 (3.54) and
 | [SERV minimal](https://serv.readthedocs.io/en/stable/datasheet.html#area) (excluding register file) | iCE40 | 198 LUT4s | — |
 | SERV minimal (excluding register file) | Artix-7 | 125 LUT6 sites | — |
 | RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
-| [RISC-C RC16 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 541 LUT4 sites + 1 DSP | 115.23 |
-| [RISC-C RC16 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 213.7 ALMs + 1 DSP | 267.09 |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 890 LUT4 sites + 3 DSPs | 90.16 |
-| [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | Agilex 3 | 382.0 ALMs + 2 DSPs | 225.48 |
 | [RISC-C RC32 Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) | Agilex 3 | 380.1 ALMs + 2 DSPs | 255.56 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
@@ -69,12 +59,9 @@ ahead of both Arm Cortex-M4 (3.54) and
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
 
-Fast uses no block RAM in these fits. Its ECP5 clocks are medians over
-32 routes, all above 67 MHz. On Agilex 3, the RC32 Fast rows use median
-area and restricted Fmax over [seeds 1–9](doc/HARDWARE.md#rc32-fast-on-agilex-3).
-Both met 200 MHz on all nine routes; Fast A3 met 250 MHz on seven.
-RC16 Fast uses seed 1 on Agilex 3. Portable Fast also supports
-[fabric multipliers](doc/HARDWARE.md#area) for DSP-free builds.
+Fast area includes the register file but excludes the attached SRAM.
+Fast DSP Fmax on ECP5 is the median of 32 routes. Fast A3 area and restricted Fmax
+are medians over [nine routes](doc/HARDWARE.md#rc32-fast-on-agilex-3).
 
 The full Cached core met its clock target on all nine routes on each FPGA:
 67 MHz on ECP5 and 200 MHz on Agilex 3. The DSP-only Atum A3 Nano and
@@ -89,7 +76,7 @@ Across the suites, its `-Os` images are 4.5% smaller than Thumb-2 by geometric m
 |---|---:|---:|---:|---:|---:|
 | [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1959** | **1.1709** | **76.1%** | **95.5%** |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#rc32-benchmark-throughput) (ECP5) | 1.1383 | 2.9248 | 0.7617 | 78.3% | 97.2% |
-| RISC-C RC32 Fast DSP and [Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) (Agilex 3) | 1.1360 | 2.8904 | 0.7914 | 78.3% | 97.2% |
+| [RISC-C RC32 Fast A3](doc/HARDWARE.md#rc32-benchmark-throughput) (Agilex 3) | 1.1360 | 2.8904 | 0.7914 | 78.3% | 97.2% |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
