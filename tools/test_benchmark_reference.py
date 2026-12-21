@@ -47,10 +47,10 @@ class ReferenceTests(unittest.TestCase):
         small = geometric_mean([1640 / 1839, 6784 / 6960, 4725 / 4772])
         self.assertIn(f'(measured) | 1.4192 | 3.6708 | {emb:.4f} | {throughput:.4f}× | '
                       f'{speed:.1%} | {small:.1%} |', text)
-        self.assertIn('cache (M4 = 1): 0.5000 vs 0.8522', text)
-        self.assertIn(f'{emb / 1.1696 - 1:+.2%}', text)
+        self.assertIn('cache (M4 = 1): 0.5000 vs 0.8533', text)
+        self.assertIn(f'{emb / 1.1707 - 1:+.2%}', text)
         self.assertIn(f'Speed | 2,001 | 10,696 | {image:,.0f} |', text)
-        self.assertIn(f'{image / 5738 - 1:+.2%}', text)
+        self.assertIn(f'{image / 5736 - 1:+.2%}', text)
         self.assertIn('`-Os` | 1,640 | 6,784 | 4,725 |', text)
 
     def test_round_only_after_normalization(self):
@@ -65,7 +65,7 @@ class ReferenceTests(unittest.TestCase):
     def test_references_without_measurements(self):
         text = ref.render([])
         self.assertIn('(measured) | — | — | — | — | — | — |', text)
-        self.assertIn('(recorded) | 1.4555 | 4.1898 | 1.1696 | 1.1725× | 76.2% | 95.7%', text)
+        self.assertIn('(recorded) | 1.4555 | 4.1958 | 1.1707 | 1.1734× | 76.2% | 95.6%', text)
         self.assertIn('Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 1.0000×', text)
         self.assertIn('RC32 Fast DSP, ECP5 | 1.1383 | 2.9248 | 0.7617 |', text)
         self.assertIn('RC32 Fast DSP, Agilex 3 | 1.1360 | 2.8904 | 0.7914 |', text)

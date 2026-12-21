@@ -87,6 +87,11 @@ Direct Clang invocations also need `--target=riscc-none-elf`. Application,
 runtime, simulator, and hardware must agree on the profile, width, and enabled
 instructions. RC32X is not supported; `-mrc32x` is rejected.
 
+Optimized leaf functions can use [temporary storage below SP](RISC-C-ABI.md#3-stack-and-registers)
+without moving the stack pointer. Budget stack space for these slots even when
+SP stays constant. Use `-mno-red-zone` to disable this optimization for compiled
+code. It does not change hand-written assembly or prebuilt libraries.
+
 ### Profiles
 
 | `PROFILE` | Use | RC16 ISS | RC32 ISS |
@@ -794,6 +799,8 @@ observed downward ABI stack-pointer displacement after startup. Set
 `--stack-top ADDRESS` for nonstandard linker scripts (default `0xfff0` on
 RC16 and `0x10000` on RC32). This excludes IRQ execution and scratch below
 SP, assumes normal ABI use, and reports `null` if initialization was not seen.
+For static per-function frame sizes including leaf scratch, compile with
+`-fstack-usage` and inspect the generated `.su` files.
 
 ### Benchmark comparison builds
 
@@ -881,8 +888,8 @@ default). Increase `COREMARK_ITERATIONS`, `COREMARK_MAX_CYCLES` and
 `COREMARK_TIMEOUT` for longer runs. The JSON includes CoreMark/MHz only when
 the performance run meets the duration requirement and validation checks.
 
-Use 5,000 iterations at 100 MHz. At 4.1898 CoreMark/MHz, 4,000 iterations
-would last only about 9.55 simulated seconds.
+Use 5,000 iterations at 100 MHz. At 4.1958 CoreMark/MHz, 4,000 iterations
+would last only about 9.53 simulated seconds.
 
 ```sh
 make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=5000 \
