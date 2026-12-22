@@ -30,6 +30,8 @@ an addition every clock. The difference becomes apparent when a program
 starts moving data. Fast shares one memory port between instructions and
 data. Cached can fetch an instruction and read data at the same time.
 
+[HF](#rc32-hf) is an experimental RC32 Full pipeline for a synchronous
+instruction SRAM and an independent data bus. It has no internal caches.
 Serial and Wide support Min, Sys and Full. Fast and Cached implement Full.
 For interrupts, choose Sys or Full. Nano has its own smaller RC16 profile.
 
@@ -172,6 +174,49 @@ writeback. The core uses two DSPs for multiplication and no M20Ks.
 The DSPs capture both operands on the first clock of `MUL` and hold them on
 the second. Writeback captures the product on the third. Only this product
 path has [two clocks to settle](../rtl/riscc_fast_a3.sdc).
+
+### RC32 HF
+
+[HF](../rtl/riscc_hf.v) implements RC32 Full with `MULHU`, `VSH`, `ADDS`
+and `IFLUSH`, but no `DIVU`. It has separate instruction and data ports
+and no caches.
+
+The four stages are Fetch, Decode, Execute and Memory/Writeback. Forwarding
+lets dependent additions run at one per clock. With a one-clock data response,
+an independent instruction can execute immediately after a load. A dependent
+instruction waits one clock. `MUL` takes four Execute clocks and `MULHU`
+takes five.
+
+Fetch looks up a 32-entry branch target buffer in parallel with instruction
+memory. A conditional branch can fold into the preceding instruction. A
+correct prediction costs no issue slot; a wrong prediction costs three.
+The predictor uses a stored direction or the saved zero and sign flags of
+`r0`. A one-entry return predictor tracks the most recent call.
+
+#### Connecting memory and interrupts
+
+- `imem_addr` is a halfword index. When `imem_en` is high, return the
+  requested 16 bits on the next clock. Otherwise hold the previous response.
+  Fetches are speculative and must have no side effects.
+- `dmem_addr` is a word index. The 32-bit Wishbone port supports four
+  little-endian byte enables, one outstanding transfer and same-cycle or
+  delayed acknowledgement. A pending transfer's `ACK` must not
+  depend on a new `STB`: the next request can be accepted on the same edge.
+- Tie `iflush_ack` high for plain SRAM. Otherwise acknowledge `iflush_req`
+  once instruction fetches can see the updated code.
+- Reset starts at byte address 0 with interrupts disabled. A level-sensitive
+  interrupt saves the interrupted byte PC in `S0` and vectors to byte address 4.
+
+#### Agilex 3 performance
+
+Define `RISCC_FMAX_HF` to use the Agilex primitives. On A3CZ135BB18AE7S
+with Quartus Pro 26.1, the core uses **708.2 ALMs**, two DSPs and no M20Ks,
+excluding SRAM. Median restricted Fmax is **300.39 MHz**.
+
+With separate one-clock SRAM ports, HF achieved **1.36 DMIPS/MHz**,
+**3.87 CoreMark iterations per million clocks** and **1.077× Cortex-M4
+performance per MHz** across 19 Embench programs (geometric mean). The
+100-iteration CoreMark run is not an official score.
 
 ### Cached core with internal caches
 

@@ -14,7 +14,34 @@ module riscc_fmax_top (
 `define RISCC_FMAX_CACHED_CORE
     localparam integer XLEN = 16;
 `endif
-`ifdef RISCC_FMAX_CACHED_CORE
+`ifdef RISCC_FMAX_HF
+    reg [3:0] reset_q = 0;
+    wire rst = !reset_q[3];
+    reg [31:0] traffic = 1;
+    reg [15:0] insn;
+    reg [31:0] rdata;
+    reg ack = 0, flush_ack = 0;
+    wire [30:0] fetch;
+    wire [29:0] addr;
+    wire [31:0] wdata;
+    wire [3:0] mask;
+    wire en, we, cyc, stb, flush;
+    always @(posedge clk) begin
+        reset_q <= {reset_q[2:0], 1'b1};
+        traffic <= {traffic[30:0], traffic[31] ^ traffic[21] ^ traffic[1] ^ traffic[0]};
+        if (en) insn <= traffic[15:0] ^ fetch[15:0];
+        ack <= stb && !traffic[18];
+        rdata <= traffic ^ {addr, 2'b0};
+        flush_ack <= flush;
+    end
+    riscc_hf cpu (
+        .clk(clk), .rst(rst), .irq(traffic[17]), .iflush_req(flush), .iflush_ack(flush_ack),
+        .imem_addr(fetch), .imem_en(en), .imem_rdata(insn),
+        .dmem_addr(addr), .dmem_wdata(wdata), .dmem_wmask(mask), .dmem_rdata(rdata),
+        .dmem_we(we), .dmem_cyc(cyc), .dmem_stb(stb), .dmem_stall(traffic[18]), .dmem_ack(ack)
+    );
+    assign keep = ^{fetch, en, addr, wdata, mask, we, cyc, stb, flush};
+`elsif RISCC_FMAX_CACHED_CORE
     reg [3:0] reset_q = 0;
     wire rst = !reset_q[3];
     reg irq_q = 0;

@@ -20,6 +20,7 @@ DEVICE = "A3CZ135BB18AE7S"
 FIT_SEED = 1
 TARGET_NS = 4.0
 PIPELINE_TARGET_MHZ = 200.0
+
 AREA_OPTIMIZATION = "AGGRESSIVE AREA"
 PERFORMANCE_OPTIMIZATION = "HIGH PERFORMANCE EFFORT"
 MAX_PLACEMENT = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
@@ -63,6 +64,8 @@ SERIAL_PERIODS = {
 
 def project_specs(root: Path, family: str):
     top = root / "rtl/test/riscc_fmax_top.v"
+    if family == "hf":
+        return [("hf32", "hf32", 32, root / "rtl/riscc_hf.v", ["RISCC_FMAX_HF"], top)]
     if family == "fast-a3":
         return [("fast32_a3", "fast32_a3", 32, root / "rtl/riscc_fast_a3.v",
                  ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3"], top)]
@@ -177,6 +180,8 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         optimization, period_ns = PERFORMANCE_OPTIMIZATION, TARGET_NS
         area_synthesis = ("RISCC_FMAX_WIDE_XLEN=32" in macros or
                           profile not in ("full", "muldiv"))
+    elif profile == "hf32":
+        optimization, period_ns = PERFORMANCE_OPTIMIZATION, 3.125
     elif profile in FAST_RECIPES:
         optimization, period_ns = FAST_RECIPES[profile]
     elif profile in CACHED_RECIPES:
@@ -198,7 +203,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         f'set_global_assignment -name OPTIMIZATION_MODE "{optimization}"',
         'set_global_assignment -name LAST_QUARTUS_VERSION "26.1.0 Pro Edition"',
     ]
-    if name.startswith(("fast", "cached")) and profile != "fast32_a3":
+    if profile == "hf32" or (name.startswith(("fast", "cached")) and profile != "fast32_a3"):
         # Include the common RF and shifter definitions for pipeline builds.
         qsf.append(f"set_global_assignment -name VERILOG_FILE {root / 'rtl/riscc_pipeline_shared.v'}")
     qsf.extend(f"set_global_assignment -name VERILOG_MACRO {macro}"
@@ -206,6 +211,8 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
     if area_synthesis:
         # Compact synthesis without disabling timing-driven placement and retiming.
         qsf.append("set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA")
+    elif profile == "hf32":
+        qsf.append("set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED")
     if profile == "fast32_dsp":
         # Packing both ends of the multiplier can limit restricted Fmax to 196.81 MHz.
         qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"')
@@ -279,19 +286,26 @@ def fit_project(directory: Path, name: str, quartus_syn: Path,
 
 def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
                  quartus_fit: Path, quartus_sta: Path, project_jobs: int,
-                 prepare_only: bool, seeds: int = 1):
+                 prepare_only: bool, seeds: int = 1, parallel_seeds: int = 1):
     name, profile, width, rtl, macros, top = spec
-    routes = []
-    for seed in range(1, seeds + 1):
+
+    def route(seed):
         parent = output_dir if seeds == 1 else output_dir / f"seed-{seed}"
         directory = parent / name
         write_project(directory, name, profile, root, rtl, macros, top, project_jobs, seed)
         if prepare_only:
-            continue
+            return None
         alms, fmax = fit_project(directory, name, quartus_syn, quartus_fit, quartus_sta)
-        routes.append((alms, fmax))
         if seeds > 1:
             print(f"{name} seed {seed}: {alms:.1f} ALMs, {fmax:.2f} MHz", flush=True)
+        return alms, fmax
+
+    seed_ids = range(1, seeds + 1)
+    if parallel_seeds == 1:
+        routes = list(map(route, seed_ids))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_seeds) as pool:
+            routes = list(pool.map(route, seed_ids))
     if prepare_only:
         return None
 
@@ -300,8 +314,9 @@ def characterize(spec, output_dir: Path, root: Path, quartus_syn: Path,
     if seeds > 1:
         # Pair each route's clock with its own area before taking the median.
         efficiency = median(clock / area for area, clock in routes)
-        passed = sum(clock >= PIPELINE_TARGET_MHZ for clock in clocks)
-        gate = f", {passed}/{seeds} at {PIPELINE_TARGET_MHZ:g} MHz" if pipeline else ""
+        target = 300.0 if profile == "hf32" else PIPELINE_TARGET_MHZ
+        passed = sum(clock >= target for clock in clocks)
+        gate = f", {passed}/{seeds} at {target:g} MHz" if pipeline or profile == "hf32" else ""
         print(f"{name} seeds 1–{seeds}: {min(clocks):.2f}–{max(clocks):.2f} MHz, "
               f"median {efficiency:.5f} MHz/ALM{gate}", flush=True)
     if pipeline and min(clocks) < PIPELINE_TARGET_MHZ:
@@ -317,18 +332,20 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--seeds", type=int, default=1, metavar="N",
                         help="fit seeds 1 through N and report median ALMs and Fmax (default: 1)")
+    parser.add_argument("--parallel-seeds", type=int, default=1, metavar="N",
+                        help="concurrent seeds per configuration, sharing --jobs (default: 1)")
     parser.add_argument(
         "--parallel-configs", type=int, default=1,
-        help="concurrent Quartus projects (default: 1; legacy 0 also runs sequentially)")
+        help="concurrent configurations sharing --jobs (default: 1; legacy 0 means 1)")
     parser.add_argument("--family",
-                        choices=("rc16", "rc32", "wide", "cached", "other", "fast-a3", "all"),
+                        choices=("rc16", "rc32", "wide", "cached", "other", "fast-a3", "hf", "all"),
                         default="rc16")
     parser.add_argument("--only", action="append", default=[], metavar="NAME",
                         help="characterize only this configuration (repeatable)")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
-    if args.seeds < 1:
-        parser.error("--seeds must be positive")
+    if args.seeds < 1 or args.parallel_seeds < 1:
+        parser.error("--seeds and --parallel-seeds must be positive")
     if args.jobs < 1 or args.parallel_configs < 0:
         parser.error("--jobs must be positive and --parallel-configs nonnegative")
 
@@ -362,15 +379,17 @@ def main():
     )
     # Available memory at startup cannot predict simultaneous fitter peaks.
     parallel_configs = min(args.parallel_configs or 1, args.jobs, len(specs))
-    project_jobs = max(1, args.jobs // parallel_configs)
-    print(f"Quartus concurrency: {parallel_configs} projects, "
+    parallel_seeds = min(args.parallel_seeds, args.seeds, args.jobs // parallel_configs)
+    projects = parallel_configs * parallel_seeds
+    project_jobs = args.jobs // projects
+    print(f"Quartus concurrency: {projects} projects, "
           f"{project_jobs} threads/project ({args.jobs} total jobs)", flush=True)
     with concurrent.futures.ThreadPoolExecutor(
             max_workers=parallel_configs) as executor:
         pending = [
             executor.submit(
                 characterize, spec, output_dir, root, quartus_syn,
-                quartus_fit, quartus_sta, project_jobs, args.prepare_only, args.seeds)
+                quartus_fit, quartus_sta, project_jobs, args.prepare_only, args.seeds, parallel_seeds)
             for spec in specs
         ]
         for future in concurrent.futures.as_completed(pending):

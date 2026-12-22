@@ -5,7 +5,7 @@ Author: Arto Vuori <avuori@iki.fi>
 RISC-C is an open processor architecture and FPGA soft-core family for compact
 systems. Its RISC-style instruction set is designed for compiled C and
 C++, and the family includes both 16- and 32-bit architectures. Implementations
-range from tiny bit-serial cores to a four-stage pipelined core.
+range from tiny bit-serial cores to four-stage pipelines.
 
 RISC-C Nano is the smallest practical C/C++-programmable FPGA soft CPU.
 Cores with the Sys or Full profile support interrupts and can run a
@@ -39,6 +39,11 @@ On Agilex 3, the optimized [Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast)
 overlaps loads with independent instructions and reaches **258.80 MHz** in
 **397.6 ALMs** plus two DSPs.
 
+[RC32 HF](doc/HARDWARE.md#rc32-hf) can fetch a 16-bit instruction and access
+32-bit data in the same clock through separate ports. Its four-stage pipeline
+uses branch folding and no caches. On Agilex 3, it reaches a median
+**300.39 MHz** in **708.2 ALMs** plus two DSPs.
+
 The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
 adaptive branch folding and direct SRAM it delivers **4.1959 CoreMark/MHz**,
@@ -54,13 +59,14 @@ ahead of both Arm Cortex-M4 (3.54) and
 | RISC-C RC32 Full /32 | Agilex 3 | 226.5 ALMs | 219.44 |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 811 LUT4 sites + 3 DSPs | 102.71 |
 | [RISC-C RC32 Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) | Agilex 3 | 397.6 ALMs + 2 DSPs | 258.80 |
+| [RISC-C RC32 HF](doc/HARDWARE.md#rc32-hf) | Agilex 3 | 708.2 ALMs + 2 DSPs | 300.39 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
 | [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
 
-Fast area includes the register file but excludes the attached SRAM.
+Fast and HF area figures include the register file but exclude attached SRAM.
 Fast DSP Fmax on ECP5 is the median of 32 routes. Fast A3 area and restricted Fmax
 are medians over [nine routes](doc/HARDWARE.md#rc32-fast-on-agilex-3).
 
@@ -76,12 +82,16 @@ Across the suites, its `-Os` images are 4.5% smaller than Thumb-2 by geometric m
 | Core | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) | [Speed build size](doc/HARDWARE.md#benchmark-binary-size) vs M4 | `-Os` size vs M4 |
 |---|---:|---:|---:|---:|---:|
 | [RISC-C RC32 Cached](doc/HARDWARE.md#benchmark-performance-per-mhz) (SRAM) | **1.4555** | **4.1959** | **1.1709** | **76.1%** | **95.5%** |
+| [RISC-C RC32 HF](doc/HARDWARE.md#rc32-hf) (SRAM) | 1.3582 | 3.8725 | 1.0773 | — | — |
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#rc32-benchmark-throughput) (ECP5) | 1.1383 | 2.9248 | 0.7617 | 78.3% | 97.2% |
 | [RISC-C RC32 Fast A3](doc/HARDWARE.md#rc32-benchmark-throughput) (Agilex 3) | 1.2427 | 3.2824 | 0.9172 | 78.3% | 97.2% |
 | Arm Cortex-M4 | 1.25 | 3.54 | 1.0000 | 100% | 100% |
 | VexRiscv full max perf (RV32IM, uncompressed) | 1.38 | 2.57 | — | 109.3% | 144.6% |
 | VexRiscv LiteX (RV32IMAC, compressed) | 0.5144 | — | 1.0061 | 84.4% | 107.7% |
 | PicoRV32 | 0.1471 | — | 0.2949 | 84.4% | 107.7% |
+
+HF uses separate one-clock instruction and data SRAM ports in RTL simulation.
+Its 100-iteration CoreMark run is not an official score.
 
 RC32 Fast and Cached use one-clock SRAM in RTL simulation. Fast runs the
 same base Full binaries on both FPGAs; load, multiply and shift timing differs.
@@ -276,6 +286,7 @@ make -j16 test-all
 | `make -j16 test-compiler` | Builds LLVM/Clang when needed, then tests the compiler, C library, thread-local storage (TLS), interrupt requests (IRQs), ISS, and board RTL. |
 | `make -j16 all` | Runs `test-all`, then the architecture benchmarks; it does not require Quartus. |
 | `make -j16 test-fast-a3` | Checks Fast A3 pipeline timing, writeback, DSP holds and interrupts in Verilator, without Quartus. |
+| `make -j16 test-hf` | Checks RC32 HF memory timing, branch folding, instruction extensions and interrupts in Icarus Verilog. |
 | `make -j16 bench-fast32` | Runs the RC32 Fast assembly benchmark with one-clock SRAM in Verilator. |
 | `make -j16 coremark` | Runs RC32 CoreMark CRC checks and RTL cycle measurements with direct SRAM and caches. |
 | `make -j16 embench` | Runs all 19 Embench workloads on RC32 with upstream verification, binary sizes and throughput relative to Cortex-M4. |

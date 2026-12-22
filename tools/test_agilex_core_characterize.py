@@ -23,12 +23,16 @@ class ProjectConstraintsTests(unittest.TestCase):
             self.assertEqual('DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"' in qsf,
                              profile == "fast32_dsp")
             self.assertNotIn("set_multicycle_path", (directory / f"{profile}.sdc").read_text())
+            if profile == "hf32":
+                self.assertIn("riscc_pipeline_shared.v", qsf)
             compact = profile == "cached32_dsp_mulh-vsh-adds"
             self.assertEqual("MUX_RESTRUCTURE OFF" in qsf, compact)
             self.assertEqual('OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"' in qsf,
                              compact)
             self.assertEqual("OPTIMIZATION_TECHNIQUE AREA" in qsf,
                              wide_area or profile.startswith(("fast", "cached")))
+            self.assertEqual("set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED" in qsf,
+                             profile == "hf32")
 
     def test_cached_uses_selected_efficiency_recipe(self):
         periods = {
@@ -82,6 +86,14 @@ class ProjectConstraintsTests(unittest.TestCase):
             for edge in ("-setup 2", "-hold 1"):
                 self.assertIn(f"set_multicycle_path {edge} -through $mac_pins -to $mac_dest", sdc)
 
+    def test_hf(self):
+        (spec,) = project_specs(Path.cwd(), "hf")
+        name, profile, width, rtl, macros, _ = spec
+        self.assertEqual((name, profile, width), ("hf32", "hf32", 32))
+        self.assertEqual(rtl, Path.cwd() / "rtl/riscc_hf.v")
+        self.assertEqual(macros, ["RISCC_FMAX_HF"])
+        self.check_project(profile, "3.125", "HIGH PERFORMANCE EFFORT", macros)
+
     def test_nano_recipe(self):
         self.check_project("nano", "4.000", "AGGRESSIVE AREA")
 
@@ -134,6 +146,31 @@ class ProjectConstraintsTests(unittest.TestCase):
             log.assert_any_call(f"{name} seeds 1–9: 216.00–280.00 MHz, "
                                 "median 0.63333 MHz/ALM, 9/9 at 200 MHz", flush=True)
 
+    def test_parallel_hf_seeds_share_budget_and_report_all_routes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            for tool in ("quartus_syn", "quartus_fit", "quartus_sta"):
+                (out / tool).touch()
+            args = ["characterize", "--quartus", str(out / "quartus_sh"), "--out", temp,
+                    "--family", "hf", "--seeds", "9", "--parallel-seeds", "9", "--jobs", "27"]
+
+            def fit(directory, name, *_):
+                seed = int(directory.parent.name.split("-")[1])
+                qsf = (directory / f"{name}.qsf").read_text().splitlines()
+                self.assertIn("set_global_assignment -name NUM_PARALLEL_PROCESSORS 3", qsf)
+                self.assertIn(f"set_global_assignment -name SEED {seed}", qsf)
+                return 900, 295 + seed
+
+            with patch("sys.argv", args), patch("builtins.print") as log, \
+                    patch("agilex_core_characterize.fit_project", side_effect=fit):
+                main()
+            log.assert_any_call("Quartus concurrency: 9 projects, 3 threads/project (27 total jobs)",
+                                flush=True)
+            log.assert_any_call("hf32 seeds 1–9: 296.00–304.00 MHz, "
+                                "median 0.33333 MHz/ALM, 5/9 at 300 MHz", flush=True)
+            self.assertEqual((out / "results.tsv").read_text().splitlines()[1],
+                             "hf32\t32\t900.0\t300.00")
+
     def test_incomplete_sweep_does_not_publish_a_median(self):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
@@ -141,12 +178,20 @@ class ProjectConstraintsTests(unittest.TestCase):
                 (out / tool).touch()
             args = ["characterize", "--quartus", str(out / "quartus_sh"), "--out", temp,
                     "--family", "fast-a3", "--seeds", "3"]
-            with patch("sys.argv", args), patch("builtins.print"), \
-                    patch("agilex_core_characterize.fit_project",
-                          side_effect=[(380, 250), RuntimeError("no timing report")]), \
-                    self.assertRaisesRegex(RuntimeError, "no timing report"):
-                main()
-            self.assertFalse((out / "results.tsv").exists())
+
+            def fit(directory, *_):
+                if directory.parent.name == "seed-2":
+                    raise RuntimeError("no timing report")
+                return 380, 250
+
+            for workers in (1, 3):
+                with self.subTest(workers=workers), \
+                        patch("sys.argv", args + ["--parallel-seeds", str(workers)]), \
+                        patch("builtins.print"), \
+                        patch("agilex_core_characterize.fit_project", side_effect=fit), \
+                        self.assertRaisesRegex(RuntimeError, "no timing report"):
+                    main()
+                self.assertFalse((out / "results.tsv").exists())
 
     def test_fast_sweep_does_not_hide_a_missed_route(self):
         with tempfile.TemporaryDirectory() as temp:

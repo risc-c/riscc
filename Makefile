@@ -193,6 +193,8 @@ help:
 	  '  test-fast-a3                test RC32 Fast A3 pipeline, writeback and IRQ' \
 	  '  test-fast-all               test all fast-core variants' \
 	  '  test-fast-irq-all           sweep IRQ timing across all Fast variants' \
+	  '  test-hf                     check RC32 HF pipeline, extensions and IRQ timing' \
+	  '  fuzz-hf                     compare RC32 HF to the ISS with memory stalls' \
 	  '  test-cached                  test XLEN and MEMORY with DSP Cached' \
 	  '  test-cached-all              test RC16/RC32 Cached caches and pipeline' \
 	  '  test-cached-models           compare RC32 ISS and Verilator timing traces' \

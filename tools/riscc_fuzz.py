@@ -67,6 +67,8 @@ RC16_CONFIGS = ("min", "sys", "full", "full-mulh", "full-muldiv")
 CACHED_CONFIGS = ("full", "full-mulh", "full-vsh", "full-mulh-vsh",
                   "full-adds", "full-mulh-adds", "full-vsh-adds",
                   "full-mulh-vsh-adds")
+HF_CONFIG = "full-mulh-vsh-adds-iflush"
+HF_CORE = "hf32"
 SERIAL16_WIDTHS = (1, 2, 4, 8)
 
 
@@ -103,7 +105,7 @@ def available_cpu_count():
 
 
 def parse_config(config):
-    if config not in RC16_CONFIGS and config not in CACHED_CONFIGS:
+    if config not in RC16_CONFIGS and config not in CACHED_CONFIGS and config != HF_CONFIG:
         raise ValueError("unknown config: %s" % config)
     profile, _, extension = config.partition("-")
     extensions = set(extension.split("-")) if extension else set()
@@ -1023,6 +1025,8 @@ class RC32Gen:
             "    .long %s" % after_jmp,
             "%s:" % after_jmp,
         ]
+        if self.config == HF_CONFIG:
+            lines.append("    iflush")
         if self.adds:
             lines += [
                 "    mts   s3, r1",
@@ -1222,6 +1226,8 @@ def assemble_rc32(asm_path, bin_path, config):
                           ",+mulhu" if cfg["mulhu"] else "")
     if cfg["adds"]:
         features += ",+adds"
+    if config == HF_CONFIG:
+        features += ",+iflush"
     obj_path = bin_path + ".o"
     elf_path = bin_path + ".elf"
     subprocess.run([mc, "-triple=riscc-none-elf", "-mcpu=" + cfg["profile"],
@@ -1439,6 +1445,8 @@ def sim_base_args(family, config, image, fast_iss):
             args.append("--vsh")
         if cfg["adds"]:
             args.append("--adds")
+        if config == HF_CONFIG:
+            args.append("--iflush")
         return args
     if family == "nano":
         return [fast_iss, image, "--nano"]
@@ -1732,8 +1740,12 @@ def compare_final_state(core, family, config, seed, image, tb):
     return True, detail, iss_output, rtl_run.stdout
 
 
+def final_state_core(core):
+    return core == HF_CORE or core.startswith(("fast-", "fast32-", "cached-", "cached32-"))
+
+
 def build_tb(core, family, config, outdir):
-    if family != "fast" and not core.startswith(("fast32-", "cached-", "cached32-")) and not trace_supported(family, core):
+    if family != "fast" and not final_state_core(core) and not trace_supported(family, core):
         raise ValueError("trace compare does not support %s" % core)
 
     generic_rc16 = family == "rc16" and (
@@ -1791,6 +1803,13 @@ def build_tb(core, family, config, outdir):
         defs += ["-GMULH=%d" % int(cfg["mulhu"]),
                  "-GVSH=%d" % int(cfg["vsh"]),
                  "-GADDS=%d" % int(cfg["adds"])]
+    elif core == HF_CORE:
+        if family != "rc32" or config != HF_CONFIG:
+            raise ValueError("HF requires --family rc32 --config " + HF_CONFIG)
+        d = os.path.join(outdir, "v_state_" + core)
+        top = "riscc_hf"
+        rtl = os.path.join(RTL, "riscc_hf.v")
+        defs = []
     elif core == "fast32-a3":
         if family != "rc32" or config != "full":
             raise ValueError("Fast A3 requires --family rc32 --config full")
@@ -1812,7 +1831,8 @@ def build_tb(core, family, config, outdir):
             defs.append("-DRISCC_FAST_SOFT_MUL")
     else:
         raise ValueError("unsupported core: %s" % core)
-    with_trace = family != "fast" and not core.startswith(("fast32-", "cached-", "cached32-"))
+    with_trace = not final_state_core(core)
+    fixture = os.path.join(TEST, "riscc_hf_fuzz.cpp" if core == HF_CORE else "riscc_test.cpp")
     if with_trace:
         defs.append("-DRISCC_TRACE")
     tb = os.path.join(d, "tb")
@@ -1836,7 +1856,7 @@ def build_tb(core, family, config, outdir):
     if top == "riscc_fast_a3_tb":
         rtl_sources.append(os.path.join(TEST, "riscc_fast_a3_tb.v"))
         rtl_dependencies = list(rtl_sources)
-    if top == "riscc_fast":
+    if top in ("riscc_fast", "riscc_hf"):
         rtl_sources.append(os.path.join(RTL, "riscc_pipeline_shared.v"))
         rtl_dependencies = list(rtl_sources)
     if top in ("riscc_serial", "riscc_wide"):
@@ -1847,7 +1867,7 @@ def build_tb(core, family, config, outdir):
                      os.path.getmtime(os.path.join(trace_rtl, "riscc_trace_state.vh")),
                      os.path.getmtime(os.path.join(trace_rtl, "riscc_trace_ports32.vh")),
                      os.path.getmtime(os.path.join(trace_rtl, "riscc_trace_state32.vh")),
-                     os.path.getmtime(os.path.join(TEST, "riscc_test.cpp")))
+                     os.path.getmtime(fixture))
     if os.path.exists(tb) and os.path.getmtime(tb) > newest_src:
         return tb
 
@@ -1874,7 +1894,7 @@ def build_tb(core, family, config, outdir):
         (" -DRISCC_TB_TRACE_DRAIN=0" if family == "rc16" or core == "wide32" else ""),
         "-o", "tb",
         *rtl_sources,
-        os.path.join(TEST, "riscc_test.cpp"),
+        fixture,
     ]
     subprocess.run(cmd, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1909,6 +1929,8 @@ def main():
         valid_configs = tuple(dict.fromkeys(RC16_CONFIGS + CACHED_CONFIGS))
     elif args.family == "fast":
         valid_configs = CACHED_CONFIGS
+    if args.family == "rc32":
+        valid_configs += (HF_CONFIG,)
     if args.config is not None and args.config not in valid_configs:
         ap.error("--config must be one of: %s" % ", ".join(valid_configs))
     requested_cores = args.cores.split(",") if args.cores else None
@@ -1921,7 +1943,9 @@ def main():
             not all(core.startswith(("cached-", "cached32-"))
                     for core in requested_cores)):
         ap.error("ADDS configurations require cached cores")
-    if (args.family == "rc32" and args.config not in (None, *RC32_CONFIGS)
+    if args.config == HF_CONFIG and requested_cores and requested_cores != [HF_CORE]:
+        ap.error(HF_CONFIG + " requires " + HF_CORE)
+    if (args.family == "rc32" and args.config not in (None, HF_CONFIG, *RC32_CONFIGS)
             and not (requested_cores and
                      ((requested_cores == ["wide32"] and
                        args.config in ("full-mulh", "full-muldiv")) or
@@ -1958,7 +1982,9 @@ def main():
             if args.family == "nano":
                 cores = ["nano"]
             elif args.family == "rc32":
-                if config in ("full-mulh", "full-muldiv"):
+                if config == HF_CONFIG:
+                    cores = [HF_CORE]
+                elif config in ("full-mulh", "full-muldiv"):
                     cores = ["wide32"]
                 elif config in RC32_CONFIGS:
                     cores = ["rc32-%d" % width for width in RC32_WIDTHS]
@@ -2015,8 +2041,7 @@ def main():
 
         def compare(item):
             core, tb, seed, image = item
-            checker = (compare_final_state if core.startswith(("fast-", "fast32-", "cached-", "cached32-"))
-                       else compare_trace)
+            checker = compare_final_state if final_state_core(core) else compare_trace
             return (core, seed, image,
                     checker(core, args.family, config, seed, image, tb))
 
@@ -2028,8 +2053,7 @@ def main():
                 ok, detail, _, _ = result
                 if not ok:
                     fails += 1
-                    divergence = ("STATE-DIVERGE" if core.startswith(("fast-", "fast32-", "cached-", "cached32-"))
-                                  else "TRACE-DIVERGE")
+                    divergence = "STATE-DIVERGE" if final_state_core(core) else "TRACE-DIVERGE"
                     print("%s %s %s/%s seed=%d: %s\n%s"
                           % (divergence, core, args.family, config, seed,
                              os.path.basename(image), detail))

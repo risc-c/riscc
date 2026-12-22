@@ -16,7 +16,7 @@ check-version:
 test: test-core
 test-rtl: test-jalz-cores test-cores test-extensions test-nano test-rc32 \
 	test-applications \
-	test-fast-all test-cached-all test-cached-irq-all \
+	test-fast-all test-hf test-cached-all test-cached-irq-all \
 	test-peripherals test-funnel test-high-address
 
 # Run the ISA and compiler gates in order because they share LLVM, firmware, and RTL
@@ -210,7 +210,32 @@ fuzz: $(RISCC_SIM)
 	  --family nano --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) \
 	  --jobs $(FUZZ_JOBS) --config nano --outdir build/fuzz/nano
 
-fuzz-all: fuzz fuzz-rc32 fuzz-fast fuzz-fast32 fuzz-cached fuzz-cached32
+fuzz-all: fuzz fuzz-rc32 fuzz-fast fuzz-fast32 fuzz-hf fuzz-cached fuzz-cached32
+
+HF_ATTRS := --mattr=+rc32,+mulhu,+adds,+vsh,+iflush
+build/hf-directed/hf.bin: test/test_hf.asm test/flat.ld | llvm-riscc
+	$(call ASSEMBLE_IMAGE,$<,full,$(HF_ATTRS),,test/flat.ld)
+
+.PHONY: test-hf fuzz-hf
+HF_RTL := rtl/riscc_hf.v rtl/riscc_pipeline_shared.v
+test-hf: $(RC32_FULL_ISA_IRQ_BIN) build/hf-directed/hf.bin test/riscc_hf_tb.v \
+		test/riscc_hf_memory_tb.v test/riscc_hf_flow_tb.v test/riscc_hf_units_tb.v $(HF_RTL)
+	mkdir -p build/hf-directed
+	iverilog -g2012 -s riscc_hf_memory_tb -o build/hf-directed/memory.vvp test/riscc_hf_memory_tb.v $(HF_RTL)
+	vvp build/hf-directed/memory.vvp
+	iverilog -g2012 -s riscc_hf_flow_tb -o build/hf-directed/flow.vvp test/riscc_hf_flow_tb.v $(HF_RTL)
+	vvp build/hf-directed/flow.vvp
+	iverilog -g2012 -s riscc_hf_units_tb -o build/hf-directed/units.vvp test/riscc_hf_units_tb.v $(HF_RTL)
+	vvp build/hf-directed/units.vvp
+	vvp build/hf-directed/units.vvp +immediate
+	iverilog -g2012 -s riscc_hf_tb -o build/hf-directed/hf.vvp test/riscc_hf_tb.v $(HF_RTL)
+	vvp build/hf-directed/hf.vvp +isa=$(RC32_FULL_ISA_IRQ_BIN) +ext=build/hf-directed/hf.bin
+
+fuzz-hf: $(RISCC_SIM) llvm-riscc
+	RISCC_SIM=$(abspath $(RISCC_SIM)) RISCC_LLVM_BIN=$(abspath $(LLVM_BIN)) \
+	  $(PYTHON) tools/riscc_fuzz.py --family rc32 --config full-mulh-vsh-adds-iflush \
+	  --cores hf32 --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) --jobs $(FUZZ_JOBS) \
+	  --outdir build/fuzz/hf
 
 # llvm-riscc is declared later, after its binary paths are configured.  Use
 # the aggregate prerequisite here so this early fuzz rule still builds all
