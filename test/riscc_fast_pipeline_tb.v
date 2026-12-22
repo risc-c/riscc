@@ -118,11 +118,20 @@ module riscc_fast_pipeline_tb #(
     localparam integer IRQ_MAIN_LOAD_PC = 12;
     localparam integer IRQ_MAIN_RETURN_PC = IRQ_MAIN_LOAD_PC + 1;
     localparam integer IRQ_SHIFT_RETURN_PC = 16;
-    localparam integer IRQ_ALIAS_RETURN_PC = 16;
+`ifdef RISCC_TEST_FAST_A3
+    localparam POST_LOADS = 1;
+`elsif RISCC_ECP5
+    localparam POST_LOADS = 0;
+`elsif RISCC_FAST_SOFT_MUL
+    localparam POST_LOADS = 0;
+`else
+    localparam POST_LOADS = XLEN == 32;
+`endif
+    localparam integer IRQ_ALIAS_SECOND_PC = 16;
     wire shift_irq_case = test_case == 7 || test_case == 9;
     wire irq_case = shift_irq_case || test_case == 5 || test_case == 8;
     wire [31:0] irq_return_pc = test_case == 5 ? IRQ_MAIN_RETURN_PC :
-                                shift_irq_case ? IRQ_SHIFT_RETURN_PC : IRQ_ALIAS_RETURN_PC;
+                                shift_irq_case ? IRQ_SHIFT_RETURN_PC : IRQ_ALIAS_SECOND_PC + POST_LOADS;
     reg stall_seen_q;
     reg [ADDR_BITS-1:0] stall_addr_q;
     reg [XLEN-1:0] stall_wdata_q;
@@ -133,9 +142,8 @@ module riscc_fast_pipeline_tb #(
     reg response_drop_q;
     reg [XLEN-1:0] last_response_data_q;
 
-`ifdef RISCC_TEST_FAST_A3_NATIVE
-    riscc_fast_a3_native dut (
-
+`ifdef RISCC_TEST_FAST_A3
+    riscc_fast_a3 dut (
 `else
     riscc_fast #(.XLEN(XLEN), .RESET_PC(0)) dut (
 `endif
@@ -147,10 +155,14 @@ module riscc_fast_pipeline_tb #(
         .mem_ack(mem_ack)
     );
 
-`ifdef RISCC_TEST_FAST_A3_NATIVE
+`ifdef RISCC_TEST_FAST_A3
     wire [30:0] execute_pc = dut.f_pc_q - 31'd1;
+    wire waiting_data = dut.live_load && !mem_ack;
+    wire alias_irq_slot = dut.op_reg && !dut.op_mem; // ADD after the two loads
 `else
     wire [XLEN-2:0] execute_pc = dut.x_pc_q;
+    wire waiting_data = dut.data_pending || (dut.load_pending_q && !mem_ack);
+    wire alias_irq_slot = POST_LOADS ? (!dut.x_memory && dut.x_run_rf_b_q) : dut.x_native_word_q;
 `endif
 
     // ISA encoders used by the programs below (see doc/RISC-C-ISA.md).
@@ -190,7 +202,10 @@ module riscc_fast_pipeline_tb #(
     task automatic expect_data(input integer address, input store);
         begin
             expected_mask[address] = {LANES{1'b1}};
-            expected_gap[address] = store && XLEN == 32 ? 1 : 2;
+            if (!POST_LOADS) expected_gap[address] = store && XLEN == 32 ? 1 : 2;
+            // In the lane test every load is followed by a dependent store
+            // or another transfer that has to wait for a refill.
+            else if (!store && test_case == 2) expected_gap[address+1] = 2;
             if (store) expected_writes = expected_writes + 1;
             else expected_reads = expected_reads + 1;
         end
@@ -205,10 +220,14 @@ module riscc_fast_pipeline_tb #(
         end
     endtask
 
-    function automatic integer shift_cycles(input integer bits);
+    function automatic integer shift_cycles(input integer bits, input right);
 `ifdef RISCC_ECP5
         shift_cycles = (bits + 1) / 2;
 `else
+`ifdef RISCC_TEST_FAST_A3
+        if (right) shift_cycles = (bits == 3 || bits == 6 || bits == 7) ? 2 : 1;
+        else
+`endif
         case (bits)
             1, 2, 4: shift_cycles = 1;
             7:       shift_cycles = 3;
@@ -225,7 +244,7 @@ module riscc_fast_pipeline_tb #(
             case (func)
                 5'h07: expected_gap[address] = MUL_CYCLES;
                 5'h08, 5'h0a, 5'h0b: expect_data(address, func == 5'h0b);
-                5'h0c, 5'h0d, 5'h0f: expected_gap[address] = shift_cycles(rb + 1);
+                5'h0c, 5'h0d, 5'h0f: expected_gap[address] = shift_cycles(rb + 1, func != 5'h0f);
                 default: ;
             endcase
         end
@@ -369,6 +388,10 @@ module riscc_fast_pipeline_tb #(
                 put_r(pc, 3'd3, 3'd4, 5'h07, 3'd1); pc = pc + 1; // MUL
                 put_mem(pc, 1'b1, 3'd3, 3'd7,
                         RESULT_BYTE-DATA_BYTE); pc = pc + 1;
+                for (count = 1; count <= 8; count = count + 1) begin
+                    put_r(pc, 3'd2, 3'd4, 5'h0c, count-1); pc = pc + 1;
+                    put_r(pc, 3'd2, 3'd4, 5'h0d, count-1); pc = pc + 1;
+                end
                 put_i(pc, 3'd6, 3'd0, DONE_VALUE[7:0]); pc = pc + 1;
                 put_mem(pc, 1'b1, 3'd6, 3'd7,
                         DONE_BYTE-DATA_BYTE);
@@ -387,7 +410,7 @@ module riscc_fast_pipeline_tb #(
                 mem[pc] = enc_r(3'd2, 3'd0, 5'h1f, 3'd0); pc = pc + 1; // CLI
                 mem[pc] = enc_r(3'd7, 3'd0, 5'h1f, 3'd0); pc = pc + 1; // STI
                 put_r(pc, 3'd1, 3'd1, 5'h0c, 3'd2); pc = pc + 1; // 64 >> 3
-                // Interrupt the longest Agilex shift (7) and the 4+4 path (8).
+                // Interrupt a multi-step shift (7) or a byte shift (8).
                 count = test_case == 7 ? 7 : 8;
                 put_r(pc, 3'd3, 3'd1, 5'h0f, count-4); pc = pc + 1;
                 put_r(pc, 3'd3, 3'd3, 5'h0c, count-1); pc = pc + 1;
@@ -398,8 +421,8 @@ module riscc_fast_pipeline_tb #(
                 put_mem(pc, 1'b1, 3'd6, 3'd7,
                         DONE_BYTE-DATA_BYTE);
             end else if (test_case == 8) begin
-                // LD aliases its base and LDX aliases its index. Interrupt
-                // between them, then immediately consume both results.
+                // LD aliases its base and LDX aliases its index. When LD
+                // posts, LDX has issued before the interrupt pin rises.
                 mem[0] = enc_branch(3'd4, 8'sd7); // JMP8 -> 8
                 mem[2] = enc_r(3'd1, 3'd0, 5'h1f, 3'd3); // MTS S1, r0
                 put_i(3, 3'd0, 3'd0, 8'd1);             // LDI r0, 1
@@ -468,7 +491,7 @@ module riscc_fast_pipeline_tb #(
                     put_mem(pc, 1, 3, 7, RESULT_BYTE-DATA_BYTE+40); pc = pc + 1;
                     // The preceding high-half store used the refill slot.
                     put_typed(pc, 5, 6, 5'h0b, 2, 12);
-                    expected_gap[pc] = 2; pc = pc + 1;
+                    expected_gap[pc + POST_LOADS] = 2; pc = pc + 1;
                     // LDPC uses the sequential halfword PC, not the next
                     // refill word. The positive displacement fits rel7.
                     put_i(pc, 3, 1, (DATA_HALF+2-pc-1) << 1);
@@ -478,7 +501,7 @@ module riscc_fast_pipeline_tb #(
                     // Two posted stores consume the buffered word. The
                     // next low-half store has to wait for its response.
                     put_mem(pc, 1, 4, 7, RESULT_BYTE-DATA_BYTE+52);
-                    expected_gap[pc] = 2; pc = pc + 1;
+                    expected_gap[pc + POST_LOADS] = 2; pc = pc + 1;
                 end
                 // The marker is after all checks and is always native-width.
                 put_i(pc, 3'd6, 3'd0, DONE_VALUE[7:0]); pc = pc + 1;
@@ -554,7 +577,7 @@ module riscc_fast_pipeline_tb #(
                 fail("fetch response and held instruction exceed the Decode slot");
 
             // Raise the pin just after issue, even for a single-step shift.
-            if (shift_irq_case && dut.d_issue && dut.f_pc_q == IRQ_SHIFT_RETURN_PC-1 &&
+            if (shift_irq_case && dut.d_issue && execute_pc == IRQ_SHIFT_RETURN_PC-2 &&
                 !irq_raised_q) begin
                 irq_raised_q <= 1'b1;
                 irq <= 1'b1;
@@ -572,8 +595,8 @@ module riscc_fast_pipeline_tb #(
             // either can be overwritten by its own load result.
             if (test_case == 8 && data_accept && !mem_we) begin
                 if (mem_half != DATA_HALF + 2*alias_data_accepts ||
-                    execute_pc != IRQ_ALIAS_RETURN_PC - 1 + alias_data_accepts ||
-                    irq_take_count != alias_data_accepts)
+                    execute_pc != IRQ_ALIAS_SECOND_PC - 1 + alias_data_accepts ||
+                    irq_take_count != (POST_LOADS ? 0 : alias_data_accepts))
                     alias_addr_errors <= alias_addr_errors + 1;
                 alias_data_accepts <= alias_data_accepts + 1;
                 if (alias_data_accepts == 0 && !irq_raised_q) begin
@@ -589,14 +612,14 @@ module riscc_fast_pipeline_tb #(
                 irq <= 1'b1;
             end
             if (dut.take_irq && dut.frontend_flush) begin
-                if (!irq_case || dut.commit_valid || dut.data_pending ||
+                if (!irq_case || dut.commit_valid || waiting_data ||
                     last_commit_pc != irq_return_pc-1 || execute_pc != irq_return_pc)
                     fail("IRQ entered outside the expected instruction boundary");
                 irq_take_count <= irq_take_count + 1;
                 irq <= 1'b0;
                 if (shift_irq_case && (dut.in_shift || dut.x_shift_start))
                     irq_shift_entry_errors <= irq_shift_entry_errors + 1;
-                if (test_case == 8 && XLEN == 32 && !dut.x_native_word_q)
+                if (test_case == 8 && XLEN == 32 && !alias_irq_slot)
                     alias_irq_entry_errors <= alias_irq_entry_errors + 1;
                 if (!dut.rf_we || dut.rf_waddr !== 4'h8 ||
                     dut.rf_wdata !== (irq_return_pc << 1)) begin
@@ -773,7 +796,7 @@ module riscc_fast_pipeline_tb #(
                 if (test_case == 6 && expected_pc >= 2 && expected_pc <= 9 &&
                     (!dut.rf_we || dut.rf_waddr != 4 ||
                      dut.rf_wdata !== (32'h41 << (expected_pc-1)) ||
-                     dut.in_shift != (shift_cycles(expected_pc-1) > 1)))
+                     dut.in_shift != (expected_gap[expected_pc] > 1)))
                     fail("incorrect shift result or continuation state");
                 if (test_case == 4 && have_last_commit && last_commit_pc == 3) begin
                     if (execute_pc == 2) loop_taken <= loop_taken + 1;
@@ -804,7 +827,12 @@ module riscc_fast_pipeline_tb #(
                     wanted_gap = expected_gap[expected_pc];
                     // A taken redirect costs one bubble. IRQ also displaces
                     // the instruction that would otherwise have retired.
-                    if (irq_case && expected_pc == 2) wanted_gap = wanted_gap + 2;
+                    if (irq_case && expected_pc == 2) begin
+                        wanted_gap = wanted_gap + 2;
+                        // A posted load commits one edge before its ACK.
+                        if (POST_LOADS && (test_case == 5 || test_case == 8))
+                            wanted_gap = wanted_gap + 1;
+                    end
                     else if (expected_pc != last_commit_pc + 1) wanted_gap = wanted_gap + 1;
                     if (cycle_q - last_commit_cycle != wanted_gap) begin
                         $display("GAP pc=%0d expected=%0d actual=%0d", execute_pc,
@@ -891,7 +919,7 @@ module riscc_fast_pipeline_tb #(
                     fail("aliased native loads used incorrect addresses or order");
                 if (irq_take_count != 1 || irq_epc_errors != 0 ||
                     alias_irq_entry_errors != 0)
-                    fail("aliased-load IRQ did not save the second load EPC");
+                    fail("aliased-load IRQ saved the wrong EPC");
                 if (reti_count != 1)
                     fail("aliased-load IRQ handler did not return through RETI");
             end else begin

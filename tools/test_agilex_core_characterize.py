@@ -52,11 +52,11 @@ class ProjectConstraintsTests(unittest.TestCase):
                 self.check_project(profile, f"{expected[profile]:.3f}", mode, macros)
 
     def test_fast_multiplier_recipes(self):
-        periods = {"fast_dsp": "3.400", "fast_soft": "3.500",
-                   "fast32_dsp": "3.400", "fast32_soft": "3.650"}
+        periods = {"fast_dsp": "3.600", "fast_soft": "3.600",
+                   "fast32_dsp": "3.400", "fast32_soft": "3.400"}
         for profile, period in periods.items():
             mode = "HIGH PERFORMANCE EFFORT"
-            if profile.startswith("fast32"):
+            if profile.startswith("fast_"):
                 mode += " WITH MAXIMUM PLACEMENT EFFORT"
             with self.subTest(profile=profile):
                 self.check_project(profile, period, mode)
@@ -65,8 +65,8 @@ class ProjectConstraintsTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         (spec,) = project_specs(root, "fast-a3")
         name, profile, width, rtl, macros, top = spec
-        self.assertEqual((width, rtl.name), (32, "riscc_fast_a3_native.v"))
-        self.assertEqual(macros, ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3_NATIVE"])
+        self.assertEqual((width, rtl.name), (32, "riscc_fast_a3.v"))
+        self.assertEqual(macros, ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3"])
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             write_project(directory, name, profile, root, rtl, macros, top, 3)
@@ -125,7 +125,7 @@ class ProjectConstraintsTests(unittest.TestCase):
             with patch("sys.argv", args), patch("builtins.print") as log, \
                     patch("agilex_core_characterize.fit_project", side_effect=routes):
                 main()
-            name = "fast32_a3_native"
+            name = "fast32_a3"
             for seed in range(1, 10):
                 qsf = out / f"seed-{seed}" / name / f"{name}.qsf"
                 self.assertIn(f"set_global_assignment -name SEED {seed}", qsf.read_text().splitlines())

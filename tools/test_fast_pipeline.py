@@ -60,8 +60,8 @@ def one_variant(root: Path, verilator: str, build_root: Path, xlen: int,
     mdir.mkdir(parents=True, exist_ok=True)
     binary = mdir / "Vriscc_fast_pipeline_tb"
 
-    if target == "a3_native":
-        defines = ["-DRISCC_TEST_FAST_A3_NATIVE", "-Wno-PINMISSING",
+    if target == "a3":
+        defines = ["-DRISCC_TEST_FAST_A3", "-Wno-PINMISSING",
                    str(root / "test/riscc_fast_a3_tb.v")]
     else:
         defines = list(TARGET_DEFINES[target])
@@ -126,7 +126,7 @@ def main() -> int:
     build_root = args.build_dir
     if not build_root.is_absolute():
         build_root = root / build_root
-    rtl_source = args.rtl or root / ("rtl/riscc_fast_a3_native.v" if args.a3 else "rtl/riscc_fast.v")
+    rtl_source = args.rtl or root / ("rtl/riscc_fast_a3.v" if args.a3 else "rtl/riscc_fast.v")
     if not rtl_source.is_absolute():
         rtl_source = root / rtl_source
     rtl_source = rtl_source.resolve()
@@ -137,7 +137,7 @@ def main() -> int:
                 for target in TARGET_DEFINES
                 if not args.no_block_rf or target != "ecp5-block"]
     if args.a3:
-        variants = [(32, "dsp", "a3_native")]
+        variants = [(32, "dsp", "a3")]
     coverage = {key: 0 for key in ("early", "ack_stalls", "stalls", "stable",
                                    "drops", "ack_idle")}
     for xlen, multiplier, target in variants:

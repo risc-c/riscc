@@ -1,6 +1,6 @@
 // RC32, structural Agilex 3. Addresses on the bus count words; PC counts halves.
 `default_nettype none
-module riscc_fast_a3_native (
+module riscc_fast_a3 (
     input wire clk, rst, irq,
     output wire [29:0] mem_addr,
     input wire [31:0] mem_rdata,
@@ -40,28 +40,31 @@ module riscc_fast_a3_native (
     wire [30:0] f_pc_q;
     wire [31:0] ra, rb, rf_wdata, sum, product, shifted;
     wire [3:0] dest, rf_waddr;
-    wire rf_we, commit_valid, run_commit, frontend_flush, d_issue;
+    wire rf_we, commit_valid, run_commit, frontend_flush, capture;
     wire op_mem, op_store, op_mul, op_shift, op_ldi, op_cmp, op_unsigned, op_write;
     wire op_byte, op_signed, x_native_word_q, op_ldpc, op_reg, op_sub, op_sext;
     wire op_rel, op_long, op_short, op_jump, op_ie, op_left, op_asr, op_funnel;
     wire [1:0] fn;
     wire [10:0] arg;
 
-    // Request tokens distinguish fetch and blocking data replies. A posted
-    // store has neither token but still owns the single outstanding slot.
-    wire busy, fetch_pending_q, data_pending, word_valid_q, tail_valid;
-    wire step, advance, accept, owes, next_fetch, next_data, offered, data_request;
-    wire word_ready, available, full, post, room, refill, branch, jump, redirect;
-    wire ready, retire, early, write_done, offered_data, move, pop, save_word;
+    // A data command leaves Execute on acceptance. Only a delayed load
+    // needs a response tag in W; a store simply keeps the bus busy.
+    wire busy, fetch_pending_q, live_load, word_valid_q, tail_valid;
+    wire step, advance, accept, owes, next_fetch, next_load, offered, data_request;
+    wire word_ready, available, full, room, refill, branch, jump, redirect;
+    wire ready, retire, early, offered_data, move, pop, save_word, conflict;
     wire push_tail, tail_next, next_valid, early_fetch, word_next;
+    wire [31:0] write_data;
     `N2(step_l, step, ~A|B, busy, mem_ack)
     `N2(advance_l, advance, A|B, step, rst)
     `N2(word_l, word_ready, A|B, word_valid_q, fetch_pending_q)
     `N2(avail_l, available, A|B, word_ready, tail_valid)
     `N2(full_l, full, A&B, word_ready, tail_valid)
-    `N4(data_l, data_request, A&B&~C&~D, valid, op_mem, data_pending, take_irq)
-    `N2(post_l, post, A&B, op_store, word_ready)
-    `N5(room_l, room, ~A|(~B&(~C|D|E)), valid, more, op_mem, data_pending, post)
+    `N3(data_l, data_request, A&B&~C, valid, op_mem, take_irq)
+    // A buffered successor can issue when a data command is accepted.
+    `N3(post_ld, next_load, A&B&~C, owes, data_request, op_store)
+    `NF(ld_tag, live_load, next_load, advance, rst)
+    `N4(room_l, room, ~A|(~B&(~C|D)), valid, more, op_mem, word_ready)
     `N3(refill_l, refill, ~A|(B&~C), available, room, full)
     `N3(cmd_l, offered, A|B|C, refill, data_request, redirect)
     `N3(stb_l, mem_stb, A&B&~C, offered, step, rst)
@@ -69,15 +72,13 @@ module riscc_fast_a3_native (
     `N2(accept_l, accept, A&~B, mem_stb, mem_stall)
     `N3(owes_l, owes, A&(B|~C), accept, busy, mem_ack)
     `N2(fetch_l, next_fetch, A&~B, owes, data_request)
-    `N3(wait_l, next_data, A&B&~C, owes, data_request, post)
+
     `NF(outstanding, busy, owes, advance, rst)
     `NF(fetch_tag, fetch_pending_q, next_fetch, advance, rst)
-    `NF(data_tag, data_pending, next_data, advance, rst)
     `N3(early_l, early, A&~B&C, accept, busy, mem_ack)
     `N2(first_l, early_fetch, A&~B, early, data_request)
     `N2(send_l, offered_data, A&B, accept, data_request)
-    `N4(done_l, write_done, A|(B&(C|D)), data_pending, offered_data, post, early)
-    `N5(retire_l, retire, A&~B&~C&(~D|E), valid, take_irq, more, op_mem, write_done)
+    `N5(retire_l, retire, A&~B&~C&(~D|E), valid, take_irq, more, op_mem, offered_data)
     `N4(commit_l, commit_valid, A&B&(~C|~D), step, retire, redirect, mem_stall)
     `N3(run_l, run_commit, A&~B&~C, commit_valid, in_mul, in_shift)
     // A redirect always offers a fetch, independent of refill or data.
@@ -86,7 +87,11 @@ module riscc_fast_a3_native (
     `N2(flush_l, frontend_flush, A&B, redirect, can_flush)
     `N2(ready_l, ready, A|~B, full, mem_stall)
     `N6(move_l, move, A&B&C&D&~(E&F), step, room, available, ready, mem_stall, data_request)
-    `N2(issue_l, d_issue, A&~B, move, redirect)
+    // Capture Decode speculatively. A load-use hazard discards the
+    // latched operands and retries the same halfword on the next step.
+    wire d_issue;
+    `N2(capture_l, capture, A&~B, move, redirect)
+    `N2(issue_l, d_issue, A&~B, capture, conflict)
     `N4(live_l, next_valid, A|(B&~C&~D), d_issue, valid, commit_valid, frontend_flush)
     `NF(exec_valid, valid, next_valid, H, rst)
 
@@ -186,56 +191,60 @@ module riscc_fast_a3_native (
     assign src2[3] = Z;
     assign dst[3] = sys_dst;
     generate for (i = 0; i < 4; i = i+1) begin: destination
-        `NF(q, dest[i], dst[i], d_issue, Z)
+        `NF(q, dest[i], dst[i], capture, Z)
         `N2(waddr, rf_waddr[i], i==3 ? (A|B) : (A&~B), dest[i], take_irq)
     end endgenerate
     generate for (i = 0; i < 11; i = i+1) begin: argument
-        `NF(q, arg[i], ins[i], d_issue, Z)
+        `NF(q, arg[i], ins[i], capture, Z)
     end endgenerate
     wire sub, shift_class, relative;
     `N2(sub_l, sub, A|B, flip, cmp)
     `N2(sh_l, shift_class, A|B, shift, funnel)
     `N2(relative_l, relative, A&~B, rel, short_call)
-    `NF(mem_q, op_mem, access, d_issue, Z)
-    `NF(store_q, op_store, store, d_issue, Z)
-    `NF(mul_q, op_mul, mul, d_issue, Z)
-    `NF(sh_q, op_shift, shift_class, d_issue, Z)
-    `NF(ldi_q, op_ldi, ldi, d_issue, Z)
-    `NF(cmp_q, op_cmp, cmp, d_issue, Z)
-    `NF(write_q, op_write, wr, d_issue, Z)
-    `NF(byte_q, op_byte, is_byte, d_issue, Z)
-    `NF(word_q, x_native_word_q, native_word, d_issue, Z)
-    `NF(ldpc_q, op_ldpc, ldpc, d_issue, Z)
-    `NF(reg_q, op_reg, use_r, d_issue, Z)
-    `NF(sub_q, op_sub, sub, d_issue, Z)
-    `NF(sext_q, op_sext, sign_ext, d_issue, Z)
-    `NF(rel_q, op_rel, relative, d_issue, Z)
-    `NF(long_q, op_long, literal, d_issue, Z)
-    `NF(short_q, op_short, short_call, d_issue, Z)
-    `NF(jump_q, op_jump, regjump, d_issue, Z)
-    `NF(ie_q, op_ie, ie_op, d_issue, Z)
-    `NF(left_q, op_left, left, d_issue, Z)
-    `NF(asr_q, op_asr, signed_shift, d_issue, Z)
-    `NF(funnel_q, op_funnel, funnel, d_issue, Z)
-    `NF(fn_lo_q, fn[0], logic_fn[0], d_issue, Z)
-    `NF(fn_hi_q, fn[1], fn_hi, d_issue, Z)
+    `NF(mem_q, op_mem, access, capture, Z)
+    `NF(store_q, op_store, store, capture, Z)
+    `NF(mul_q, op_mul, mul, capture, Z)
+    `NF(sh_q, op_shift, shift_class, capture, Z)
+    `NF(ldi_q, op_ldi, ldi, capture, Z)
+    `NF(cmp_q, op_cmp, cmp, capture, Z)
+    `NF(write_q, op_write, wr, capture, Z)
+    `NF(byte_q, op_byte, is_byte, capture, Z)
+    `NF(word_q, x_native_word_q, native_word, capture, Z)
+    `NF(ldpc_q, op_ldpc, ldpc, capture, Z)
+    `NF(reg_q, op_reg, use_r, capture, Z)
+    `NF(sub_q, op_sub, sub, capture, Z)
+    `NF(sext_q, op_sext, sign_ext, capture, Z)
+    `NF(rel_q, op_rel, relative, capture, Z)
+    `NF(long_q, op_long, literal, capture, Z)
+    `NF(short_q, op_short, short_call, capture, Z)
+    `NF(jump_q, op_jump, regjump, capture, Z)
+    `NF(ie_q, op_ie, ie_op, capture, Z)
+    `NF(left_q, op_left, left, capture, Z)
+    `NF(asr_q, op_asr, signed_shift, capture, Z)
+    `NF(funnel_q, op_funnel, funnel, capture, Z)
+    `NF(fn_lo_q, fn[0], logic_fn[0], capture, Z)
+    `NF(fn_hi_q, fn[1], fn_hi, capture, Z)
     assign op_unsigned = arg[3];
     assign op_signed = arg[0];
 
     // The pair {more,again} is a unary count of remaining extra clocks.
-    // The initial shift takes the least significant power of two first.
+    // Right shifts by 5, 7 and 8 start on the far tap; 7 continues by 2.
     wire start_more, start_again, next_more, next_again, first_one, first_two;
     wire one, two, next_one, next_two, repeat_q, repeating, recirc, read_a;
-    `N5(m1, start_more, A|(B&(C|(D&~E))), mul, shift, b[2], b[1], b[0])
-    `N5(m2, start_again, A|(B&C&D&~E), mul, shift, b[2], b[1], b[0])
+    wire fast_right, far_step, next_far;
+    `N4(far_l, fast_right, ~A&B&(~D|C), left, b[2], b[1], b[0])
+    `N3(next_far_l, next_far, A&B&C, capture, shift, fast_right)
+    `NF(far_q, far_step, next_far, step, Z)
+    `N6(m1, start_more, A|(B&((C&~F)|(D&~E))), mul, shift, b[2], b[1], b[0], fast_right)
+    `N6(m2, start_again, A|(B&C&D&~E&~F), mul, shift, b[2], b[1], b[0], fast_right)
     `N4(n1, next_more, (A&B)|(~A&C&~D), d_issue, start_more, again, take_irq)
     `N2(n2, next_again, A&B, d_issue, start_again)
     `NF(more_q, more, next_more, advance, rst)
     `NF(again_q, again, next_again, advance, rst)
     `N2(s1, first_one, A|~B, funnel, b[0])
     `N3(s2, first_two, ~A&B&~C, funnel, b[0], b[1])
-    `N2(ns1, next_one, A&B, d_issue, first_one)
-    `N4(ns2, next_two, (A&B)|(~A&C&D), d_issue, first_two, one, arg[1])
+    `N2(ns1, next_one, A&B, capture, first_one)
+    `N4(ns2, next_two, (A&B)|(~A&C&D), capture, first_two, one, arg[1])
     `NF(ones, one, next_one, step, Z)
     `NF(twos, two, next_two, step, Z)
     `N3(rep, repeating, A&B&~C, valid, more, take_irq)
@@ -244,7 +253,7 @@ module riscc_fast_a3_native (
     `N2(shifting, in_shift, A&B, repeat_q, op_shift)
     `N3(starts, x_shift_start, A&B&~C, repeating, op_shift, repeat_q)
     `N3(fb, recirc, A&B&C, step, repeating, op_shift)
-    `N2(ra_ena, read_a, A|B, d_issue, recirc)
+    `N2(ra_ena, read_a, A|B, capture, recirc)
 
     // Only the retiring instruction may change IE. A sampled interrupt
     // replaces the next slot and remains selected until its fetch is accepted.
@@ -257,12 +266,15 @@ module riscc_fast_a3_native (
     `N2(irq_wr, irq_enter, A&B, frontend_flush, take_irq)
     `N5(we, rf_we, ~A&(B|(C&D)|E), rst, irq_enter, commit_valid, op_write, recirc)
 
-    // Execute retires into W. The physical write drains even during a stall;
-    // keep the result stable until another writer replaces it.
+    // A delayed load owns W until ACK. Forward its result to Decode
+    // at the RF write edge, never through the Execute ALU.
     wire w_valid;
     wire [3:0] w_addr;
     wire [31:0] w_data;
-    `NF(w_en, w_valid, rf_we, H, rst)
+    wire drain, w_drain;
+    `N2(drain_l, drain, ~A|B, live_load, mem_ack)
+    `N3(wport, w_drain, A&B&~C, w_valid, drain, rst)
+    `NF(w_en, w_valid, rf_we, drain || rst, rst)
     generate for (i = 0; i < 4; i = i+1) begin: w_dest
         `NF(q, w_addr[i], rf_waddr[i], rf_we, Z)
     end endgenerate
@@ -280,8 +292,6 @@ module riscc_fast_a3_native (
     `N4(ha, hit_a, A|(B&C&D), recirc, producer, a_lo, a_hi)
     `N3(hb, hit_b, A&B&C, producer, b_lo, b_hi)
     // A simultaneous RF write is one instruction older than the X result.
-    // Fix B before latching it, leaving one mux before ALU operand selection.
-    // A uses a three-way mux in Execute. The younger write wins on both ports.
     wire wa_lo, wa_hi, wb_lo, wb_hi, write_a, write_b;
     `N4(wal, wa_lo, ~(A^B)&~(C^D), src1[0], w_addr[0], src1[1], w_addr[1])
     `N4(wah, wa_hi, ~(A^B)&~(C^D), src1[2], w_addr[2], src1[3], w_addr[3])
@@ -289,31 +299,41 @@ module riscc_fast_a3_native (
     `N3(wbh, wb_hi, ~(A^B)&~C, src2[2], w_addr[2], w_addr[3])
     `N3(wa, write_a, A&B&C, w_valid, wa_lo, wa_hi)
     `N3(wb, write_b, A&B&C, w_valid, wb_lo, wb_hi)
+
+    // Match the instruction fields before the RF address mux. Stores use
+    // rd for data, funnels read rd and a, and branches test r0 implicitly.
+    wire eq_d = (rd == dest[2:0]);
+    wire eq_a = (a == dest[2:0]);
+    wire eq_b = (b == dest[2:0]);
+    wire needs_d = (imm && !rel && !ldi && !ldpc) || funnel || store;
+    assign conflict = data_request && !op_store &&
+        ((needs_d && eq_d) || (ins[14] && eq_a) || (use_r && eq_b) ||
+         (rel && dest[2:0] == 3'd0));
+
     // Carry a copy of the value in W when a same-edge RF read may be stale.
-    wire forward_a, forward_b, prior_a;
-    `NF(old_a, prior_a, write_a, d_issue, Z)
+    wire forward_a, forward_b, prior_a, prior_b;
+    `NF(old_b, prior_b, write_b, capture, Z)
+    `NF(old_a, prior_a, write_a, capture, Z)
     `NF(fa, forward_a, hit_a, read_a, Z)
-    `NF(fb_q, forward_b, hit_b, d_issue, Z)
+    `NF(fb_q, forward_b, hit_b, capture, Z)
     generate for (i = 0; i < 32; i = i+1) begin: file
         (* dont_retime *) `NF(wb_q, w_data[i], rf_wdata[i], rf_we, Z)
         wire old, data_a, raw_a, data_b, raw_b;
-        `NF(old_word, old, w_data[i], d_issue, Z)
-        `NF(a_q, raw_a, data_a, d_issue, Z)
-        wire operand_b;
-        `N3(recent_b, operand_b, MUX, data_b, w_data[i], write_b)
-        `NF(b_q, raw_b, operand_b, d_issue, Z)
+        `NF(old_word, old, write_data[i], capture, Z)
+        `NF(a_q, raw_a, data_a, capture, Z)
+        `NF(b_q, raw_b, data_b, capture, Z)
         `N5(bypass_a, ra[i], (A&B)|(~A&((C&D)|(~C&E))), forward_a, w_data[i], prior_a, old, raw_a)
-        `N3(bypass_b, rb[i], MUX, raw_b, w_data[i], forward_b)
+        `N5(bypass_b, rb[i], (A&B)|(~A&((C&D)|(~C&E))), forward_b, w_data[i], prior_b, old, raw_b)
         tennm_mlab_cell #(.address_width(4), .data_width(1), .first_address(0), .last_address(15),
             .first_bit_number(i), .logical_ram_depth(16), .logical_ram_width(32),
             .logical_ram_name("a"), .mixed_port_feed_through_mode("dont care")) bank_a (
-            .clk0(clk), .ena0(w_valid), .portabyteenamasks(H), .portaaddr(w_addr),
-            .portadatain(w_data[i]), .portbaddr(src1), .portbdataout(data_a));
+            .clk0(clk), .ena0(w_drain), .portabyteenamasks(H), .portaaddr(w_addr),
+            .portadatain(write_data[i]), .portbaddr(src1), .portbdataout(data_a));
         tennm_mlab_cell #(.address_width(4), .data_width(1), .first_address(0), .last_address(15),
             .first_bit_number(i), .logical_ram_depth(16), .logical_ram_width(32),
             .logical_ram_name("b"), .mixed_port_feed_through_mode("dont care")) bank_b (
-            .clk0(clk), .ena0(w_valid), .portabyteenamasks(H), .portaaddr(w_addr),
-            .portadatain(w_data[i]), .portbaddr(src2), .portbdataout(data_b));
+            .clk0(clk), .ena0(w_drain), .portabyteenamasks(H), .portaaddr(w_addr),
+            .portadatain(write_data[i]), .portbaddr(src2), .portbdataout(data_b));
     end endgenerate
 
     // Arithmetic mode is a pair of 16-bit tables: propagate below,
@@ -328,7 +348,7 @@ module riscc_fast_a3_native (
     generate for (i = 0; i < 8; i = i+1) begin: literals
         wire imm_bit;
         `N3(sel, imm_bit, i>=2 ? (A&(B|C)) : (A&B), ins[i], imm, disp)
-        `NF(q, imm8[i], imm_bit, d_issue, Z)
+        `NF(q, imm8[i], imm_bit, capture, Z)
     end endgenerate
     // The first cell injects +1 for subtraction. The last turns carry
     // back into a routable signal for signed and unsigned comparisons.
@@ -345,24 +365,27 @@ module riscc_fast_a3_native (
     `NC(cout0, carry_out,, 64'b0, Z, Z, Z, Z, ac[32])
     `N4(slt, less, ~A^(~B&(C^D)), carry_out, op_unsigned, ra[31], rb[31])
 
-    // Source offsets {-4,-1,+2} and the same set plus two. Adjacent output
-    // bits reuse the first row; only the endpoints need funnel inputs.
+    // Row offsets {-4,-1,+2} plus 0, 2 or 6. The last tap supplies
+    // right shifts by 5 and 8; a right shift by 7 uses 5 then 2.
     wire sign, lsb, right2;
-    wire [33:0] row;
+    wire [37:0] row;
     `N4(msb_l, sign, PAIR, op_asr, ra[31], op_funnel, rb[0])
     `N2(lsb_l, lsb, A&B, op_funnel, rb[31])
+    wire pick0, pick2;
     `N2(dir_l, right2, ~(A^B), op_left, two)
-    wire [33:0] dist1 = {sign, ra, lsb};
-    wire [33:0] distl = {ra[29:0], 4'b0};
-    wire [33:0] distr = {{4{sign}}, ra[31:2]};
-    generate for (i = 0; i < 34; i = i+1) begin: sh_row
+    `N3(s0_l, pick0, A&(B|~C), op_shift, far_step, right2)
+    `N3(s2_l, pick2, A&(B|C), op_shift, far_step, right2)
+    wire [37:0] dist1 = {{5{sign}}, ra, lsb};
+    wire [37:0] distl = {2'b0, ra, 4'b0};
+    wire [37:0] distr = {{8{sign}}, ra[31:2]};
+    generate for (i = 0; i < 38; i = i+1) begin: sh_row
         `N5(sel, row[i], (A&B)|(~A&((C&D)|(~C&E))), one, dist1[i], op_left, distl[i], distr[i])
     end endgenerate
     generate for (i = 0; i < 32; i = i+1) begin: sh_out
-        `N4(sel, shifted[i], MUX&D, row[i], row[i+2], right2, op_shift)
+        `N5(sel, shifted[i], (A&~B&C)|(~A&B&D)|(A&B&E), pick0, pick2, row[i], row[i+2], row[i+6])
     end endgenerate
 
-    // With riscc_fast_a3_native.sdc, again enables both DSPs on the first
+    // With riscc_fast_a3.sdc, again enables both DSPs on the first
     // multiply edge. They hold through the second edge. Only the third
     // edge can capture the product in W. A stall may repeat the first
     // sample or extend the hold; it cannot shorten the interval.
@@ -389,17 +412,18 @@ module riscc_fast_a3_native (
         end
     end endgenerate
 
-    // W holds the latest register result even when the bus stalls. Save its
-    // flags on the following edge. Select W only if it actually wrote r0.
+    // Only an ALU result can feed a branch immediately. A load to r0
+    // interlocks the branch until the aligned flags have been saved.
     wire [31:0] r0 = w_data;
     wire [7:0] nz;
-    wire low_nz, high_nz, taken, writing_r0, bypass_flags, recent_nz;
+    wire low_nz, high_nz, taken, writing_r0, bypass_flags;
     wire older_neg, older_nz, recent_test, older_test;
     `N4(we0, writing_r0, ~(A|B|C|D), rf_waddr[0], rf_waddr[1], rf_waddr[2], rf_waddr[3])
-    `NF(latest, bypass_flags, writing_r0, rf_we, Z)
-    `N2(any_l, recent_nz, A|B, low_nz, high_nz)
-    `NF(neg_q, older_neg, w_data[31], bypass_flags, Z)
-    `NF(nz_q, older_nz, recent_nz, bypass_flags, Z)
+    wire fresh_r0;
+    `N2(fresh, fresh_r0, A&B, writing_r0, rf_we)
+    `NF(latest, bypass_flags, fresh_r0, drain || rst, rst)
+    `NF(neg_q, older_neg, write_data[31], bypass_flags, Z)
+    `NF(nz_q, older_nz, |write_data, bypass_flags, Z)
     generate for (i = 0; i < 8; i = i+1) begin: flags
         `N4(reduce_l, nz[i], A|B|C|D, r0[4*i], r0[4*i+1], r0[4*i+2], r0[4*i+3])
     end endgenerate
@@ -445,12 +469,12 @@ module riscc_fast_a3_native (
     `N3(jf, jump_far, A&B&~C, jump, op_long, take_irq)
     `N3(jn, jump_near, A&B&~C, jump, op_short, take_irq)
     wire use_seq, op_ldpc_active;
-    `N4(pc_select, use_sum, ~A&(B|(C&D)), take_irq, branch, op_ldpc, data_request)
-    `N4(seq_select, use_seq, ~(A|B|C|D), branch, jump, take_irq, op_ldpc_active)
+    `N2(pc_select, use_sum, ~A&B, take_irq, branch)
+    `N3(seq_select, use_seq, ~(A|B|C), branch, jump, take_irq)
     `N2(active_l, op_ldpc_active, A&B, op_ldpc, data_request)
     `N2(addr_select, use_data, A&~B, data_request, op_ldpc)
-    `N5(write_pc, pc_we, A|(B&C)|(~B&D&E), rst, redirect, can_flush, move, f_pc_q[0])
-    `N4(write_half, half_we, A|(B&C)|(~B&D), rst, redirect, can_flush, move)
+    `N5(write_pc, pc_we, A|(B&C)|(~B&D&E), rst, redirect, can_flush, d_issue, f_pc_q[0])
+    `N4(write_half, half_we, A|(B&C)|(~B&D), rst, redirect, can_flush, d_issue)
     `N3(half, half_d, (A&B)|(~A&~C), redirect, target[0], f_pc_q[0])
     `NF(half_q, f_pc_q[0], half_d, half_we, rst)
     generate for (i = 0; i < 31; i = i+1) begin: pc
@@ -466,7 +490,7 @@ module riscc_fast_a3_native (
         `N5(mux_l, target[i], A|(B&C)|(D&E), indirect, use_seq, sequential[i], use_sum, pc_sum[i])
         if (i > 0) begin: word
             `NF(q, f_pc_q[i], target[i], pc_we, rst)
-            `N3(bus, mem_addr[i-1], MUX, target[i], sum[i+1], use_data)
+            `N5(bus, mem_addr[i-1], (A&B)|(~A&((C&D)|(~C&E))), use_data, sum[i+1], op_ldpc_active, pc_sum[i], target[i])
         end
     end endgenerate
 
@@ -474,28 +498,33 @@ module riscc_fast_a3_native (
     // commands always use all four, including instruction fetches.
     wire [15:0] half_data;
     wire [7:0] byte_data;
-    wire [31:0] load_data;
-    wire high_lane, extend, narrow;
+    wire high_lane, odd_byte, byte_load, sign_load, narrow_load, extend, narrow;
     `N2(write_l, mem_we, A&B, data_request, op_store)
     `N2(narrow_l, narrow, A&~B, data_request, x_native_word_q)
-    `N2(high_l, high_lane, A&~B, ra[1], x_native_word_q)
+    // Capture the lane selection with W. A non-load writer selects the
+    // full word. Immediate ACK data is already in W; late data is on the bus.
+    `NF(narrow_q, narrow_load, narrow, rf_we, Z)
+    `NF(high_q, high_lane, narrow && ra[1], rf_we, Z)
+    `NF(byte_w, byte_load, data_request && op_byte, rf_we, Z)
+    `NF(odd_q, odd_byte, op_byte && ra[0] && data_request, rf_we, Z)
+    `NF(sign_q, sign_load, op_signed, rf_we, Z)
     generate for (i = 0; i < 4; i = i+1) begin: mask
         localparam [63:0] MATCH_H = (i>=2 ? B : ~B), MATCH_B = (i%2==1 ? C : ~C);
         `N4(be, mem_wmask[i], ~A|(MATCH_H&(~D|MATCH_B)), narrow, ra[1], ra[0], op_byte)
     end endgenerate
     generate for (i = 0; i < 16; i = i+1) begin: halfword
-        `N3(lane, half_data[i], MUX, mem_rdata[i], mem_rdata[i+16], high_lane)
-        `N3(upper_data, load_data[i+16], MUX, extend, mem_rdata[i+16], x_native_word_q)
+        `N6(lane, half_data[i], (A&((B&C)|(~B&D)))|(~A&((B&E)|(~B&F))), high_lane, live_load, mem_rdata[i+16], w_data[i+16], mem_rdata[i], w_data[i])
+        `N5(upper_data, write_data[i+16], (A&B)|(~A&((C&D)|(~C&E))), narrow_load, extend, live_load, mem_rdata[i+16], w_data[i+16])
         `N3(upper_out, mem_wdata[i+16], MUX, mem_wdata[i], rb[i+16], x_native_word_q)
     end endgenerate
     generate for (i = 0; i < 8; i = i+1) begin: byte_lane
-        `N3(pick, byte_data[i], MUX, half_data[i], half_data[8+i], ra[0])
-        `N3(low, load_data[i], MUX, half_data[i], byte_data[i], op_byte)
-        `N3(high, load_data[i+8], MUX, half_data[i+8], extend, op_byte)
+        `N3(pick, byte_data[i], MUX, half_data[i], half_data[8+i], odd_byte)
+        assign write_data[i] = byte_data[i];
+        `N3(high, write_data[i+8], MUX, half_data[i+8], extend, byte_load)
         `N3(odd, mem_wdata[i+8], MUX, rb[i+8], rb[i], op_byte)
     end endgenerate
     assign mem_wdata[7:0] = rb[7:0];
-    `N4(ext, extend, MUX&D, half_data[15], byte_data[7], op_byte, op_signed)
+    `N4(ext, extend, MUX&D, half_data[15], byte_data[7], byte_load, sign_load)
 
     // Form the side result in parallel with the ALU carry. Link or EPC
     // overrides both, even when an interrupt displaced a data operation.
@@ -508,9 +537,9 @@ module riscc_fast_a3_native (
         if (i < 8) begin: low
             wire alt;
             `N5(extra, alt, i==0 ? (A|(B&C)|(D&E)) : (A|(B&C)), shifted[i], op_ldi, arg[i], less, op_cmp)
-            `N5(side, other, A|((B&C)|(D&E)), alt, op_mul, product[i], op_mem, load_data[i])
+            `N5(side, other, A|((B&C)|(D&E)), alt, op_mul, product[i], op_mem, mem_rdata[i])
         end else begin: high
-            `N5(side, other, A|((B&C)|(D&E)), shifted[i], op_mul, product[i], op_mem, load_data[i])
+            `N5(side, other, A|((B&C)|(D&E)), shifted[i], op_mul, product[i], op_mem, mem_rdata[i])
         end
         `N5(wb, rf_wdata[i], (A&B)|(~A&(C|(D&E))), use_link, saved_pc[i], other, use_alu, sum[i])
     end endgenerate

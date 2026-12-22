@@ -13,7 +13,7 @@ SIZE = 'Benchmark binary size'
 BUILDS = ('Speed', '`-Os`')
 DASH = '—'
 CORES = ('RC32 Cached, SRAM', 'Arm Cortex-M4',
-         'RC32 Fast DSP, ECP5', 'RC32 Fast DSP, Agilex 3',
+         'RC32 Fast DSP, ECP5', 'RC32 Fast DSP, Agilex 3', 'RC32 Fast A3, Agilex 3',
          'VexRiscv full max perf (RV32IM, uncompressed)',
          'VexRiscv LiteX (RV32IMAC, compressed)', 'PicoRV32')
 TARGETS = ('RC32 Cached', 'Cortex-M4', 'RC32 Fast', 'VexRiscv full max perf (uncompressed)',

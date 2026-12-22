@@ -1,4 +1,4 @@
-// Cycle-by-cycle comparison on the same Wishbone responses and interrupts.
+// Check Fast A3 writeback and DSP timing in both the program and pipeline fixtures.
 // The atom models below are functional subsets, not Quartus simulation libraries.
 `default_nettype none
 module riscc_fast_a3_tb (
@@ -10,36 +10,68 @@ module riscc_fast_a3_tb (
     output wire mem_we, mem_cyc, mem_stb,
     input wire mem_stall, mem_ack
 );
-    wire [29:0] addr;
-    wire [31:0] data;
-    wire [3:0] mask;
-    wire we, cyc, stb;
+    riscc_fast_a3 dut (.*);
+endmodule
 
-    riscc_fast_a3_native dut (.*);
-    riscc_fast #(.XLEN(32)) golden (
-        .mem_addr(addr), .mem_wdata(data), .mem_wmask(mask),
-        .mem_we(we), .mem_cyc(cyc), .mem_stb(stb), .*
-    );
+bind riscc_fast_a3 riscc_fast_a3_checks checks (
+    .mac_enable({low_mac.ena[0], high_mac.ena[0]}), .*
+);
 
-    reg previous_write;
-    reg [35:0] previous_data;
+module riscc_fast_a3_checks (
+    input wire clk, rst, mem_cyc, mem_stb, mem_we, mem_stall, mem_ack,
+    input wire [31:0] mem_rdata, rf_wdata, write_data, ra, rb,
+    input wire [3:0] mem_wmask, rf_waddr, w_addr,
+    input wire [30:0] f_pc_q,
+    input wire [1:0] mac_enable,
+    input wire data_request, op_signed, op_mul, valid, take_irq, again,
+    input wire rf_we, w_valid, live_load, w_drain, commit_valid, d_issue
+);
+    // ACK belongs to the previous request when the bus turns over. Check
+    // the physical RF write against the accepted lanes, not X's raw data.
+    wire accept = mem_cyc && mem_stb && !mem_stall;
+    wire new_load = accept && data_request && !mem_we;
+    reg outstanding, pending, load, delayed, sext;
+    reg [3:0] dst, lanes;
+    reg [31:0] data, result;
+    wire [31:0] value = delayed ? mem_rdata : data;
+    always @* begin
+        case (lanes)
+            4'b0001: result = {{24{sext && value[7]}}, value[7:0]};
+            4'b0010: result = {{24{sext && value[15]}}, value[15:8]};
+            4'b0100: result = {{24{sext && value[23]}}, value[23:16]};
+            4'b1000: result = {{24{sext && value[31]}}, value[31:24]};
+            4'b0011: result = {{16{sext && value[15]}}, value[15:0]};
+            4'b1100: result = {{16{sext && value[31]}}, value[31:16]};
+            default: result = value;
+        endcase
+    end
     always @(posedge clk) begin
-        previous_write <= !rst && golden.rf_we;
-        previous_data <= {golden.rf_waddr, golden.rf_wdata};
-        if (!rst) begin
-            if ({cyc, stb} !== {mem_cyc, mem_stb} ||
-                (stb && ({addr, mask, we} !== {mem_addr, mem_wmask, mem_we} ||
-                         (we && data !== mem_wdata))))
-                $fatal(1, "Bus mismatch at PC %h", golden.x_pc_q);
-            if ({golden.rf_we, golden.commit_valid, golden.take_irq} !==
-                {dut.rf_we, dut.commit_valid, dut.take_irq} ||
-                (dut.commit_valid && golden.x_pc_q !== dut.f_pc_q - 31'd1))
-                $fatal(1, "Retirement mismatch at PC %h", golden.x_pc_q);
-            if (dut.rf_we && {golden.rf_waddr, golden.rf_wdata} !== {dut.rf_waddr, dut.rf_wdata})
-                $fatal(1, "Write mismatch at PC %h", golden.x_pc_q);
-            if (previous_write !== dut.w_valid ||
-                (previous_write && previous_data !== {dut.w_addr, dut.w_data}))
-                $fatal(1, "Delayed write mismatch at PC %h", golden.x_pc_q);
+        if (rst) begin
+            outstanding <= 0;
+            pending <= 0;
+            delayed <= 0;
+        end else begin
+            if (!outstanding || mem_ack)
+                outstanding <= accept && (outstanding || !mem_ack);
+            if (w_valid !== pending || live_load !== delayed)
+                $fatal(1, "Incorrect pending writeback tags");
+            if (new_load && (!commit_valid || !rf_we))
+                $fatal(1, "Accepted load did not enter writeback");
+            if (delayed && !mem_ack) begin
+                if (w_drain || rf_we || commit_valid || d_issue)
+                    $fatal(1, "Pipeline advanced before load ACK");
+            end else begin
+                if (w_drain !== pending || (pending &&
+                    {w_addr, write_data} !== {dst, load ? result : data}))
+                    $fatal(1, "Incorrect physical writeback to register %h", dst);
+                pending <= rf_we;
+                delayed <= new_load && (outstanding || !mem_ack);
+                dst <= rf_waddr;
+                load <= new_load;
+                sext <= op_signed;
+                lanes <= mem_wmask;
+                data <= new_load ? mem_rdata : rf_wdata;
+            end
         end
     end
 
@@ -49,19 +81,19 @@ module riscc_fast_a3_tb (
     reg [63:0] operands;
     reg sampled, last_capture;
     always @(posedge clk) begin
-        last_capture <= dut.low_mac.ena[0] || dut.high_mac.ena[0];
-        if (!rst && {dut.low_mac.ena[0], dut.high_mac.ena[0]} !== {2{dut.again}})
+        last_capture <= |mac_enable;
+        if (!rst && mac_enable !== {2{again}})
             $fatal(1, "DSP input enables disagree with multiply stage");
-        mul_age <= {mul_age[0], !rst && dut.valid && dut.op_mul && !dut.take_irq && !dut.rf_we};
-        if (rst || dut.d_issue) sampled <= 0;
-        else if (dut.valid && dut.op_mul && !dut.take_irq && dut.again) begin
-            operands <= {dut.ra, dut.rb};
+        mul_age <= {mul_age[0], !rst && valid && op_mul && !take_irq && !rf_we};
+        if (rst || d_issue) sampled <= 0;
+        else if (valid && op_mul && !take_irq && again) begin
+            operands <= {ra, rb};
             sampled <= 1;
         end
-        if (!rst && dut.rf_we && dut.op_mul && !dut.take_irq &&
-            (!sampled || mul_age != 2'b11 || operands !== {dut.ra, dut.rb} ||
-             dut.low_mac.ena[0] || dut.high_mac.ena[0] || last_capture))
-            $fatal(1, "Multiply capture interval violated at PC %h", golden.x_pc_q);
+        if (!rst && rf_we && op_mul && !take_irq &&
+            (!sampled || mul_age != 2'b11 || operands !== {ra, rb} ||
+             |mac_enable || last_capture))
+            $fatal(1, "Multiply capture interval violated at PC %h", f_pc_q - 31'd1);
     end
 endmodule
 

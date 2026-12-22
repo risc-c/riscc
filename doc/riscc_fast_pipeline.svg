@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1060" height="440" viewBox="0 0 1060 440" role="img" aria-labelledby="title desc">
   <title id="title">RISC-C Fast compact pipeline</title>
-  <desc id="desc">Fetch, Decode and register-file read, and Execute overlap. RC32 fetches pairs of instructions and can issue a buffered successor when a store is accepted. Execute shares the native-width memory port. One Wishbone request can be outstanding.</desc>
+  <desc id="desc">Fetch, Decode and register-file read, and Execute overlap. RC32 fetches pairs of instructions and can issue a buffered successor when a store is accepted. On Agilex 3, RC32 Fast DSP and Fast A3 can also issue an independent successor when a load is accepted. One Wishbone request can be outstanding.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker>
     <style>
@@ -35,7 +35,7 @@
   <text x="705" y="264" text-anchor="middle" class="small">Writeback and forwarding</text>
   <path d="M890 118V94H175V118" class="control"/>
   <path d="M1025 193H1040V315H175V233" class="flow"/>
-  <text x="530" y="344" text-anchor="middle" class="small">Data has priority over refill. An accepted RC32 store can issue its successor; ACK gates further progress.</text>
+  <text x="530" y="344" text-anchor="middle" class="small">RC32 can issue a buffered instruction with a store. Agilex 3 Fast DSP and Fast A3 can also do so with a load if independent.</text>
   <text x="35" y="382" class="small">Taken control transfers discard younger instructions and add one bubble.</text>
-  <text x="35" y="414">One-clock SRAM: ALU chains 1 IPC · loads +1 clock · RC16 stores +1 clock · RC32 stores +0–1 clocks</text>
+  <text x="35" y="414">One-clock SRAM: ALU chains 1 IPC · RC16 data access +1 clock · RC32 data access +0–1 clocks</text>
 </svg>

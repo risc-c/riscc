@@ -555,8 +555,7 @@ $(foreach xlen,16 32,$(foreach memory,$(FAST_MEMORIES),$(foreach multiplier,$(MU
 test-fast: build/test/$(call fast_family,$(XLEN))/$(MEMORY)/$(MULTIPLIER).ok
 
 # Separate from the portable matrix: the testbench models only the A3 atoms used here.
-build/test/fast-a3/tb: rtl/riscc_fast_a3_native.v rtl/riscc_fast.v rtl/riscc_pipeline_shared.v \
-    test/riscc_fast_a3_tb.v $(TB_SRC) $(RTL_RULES)
+build/test/fast-a3/tb: rtl/riscc_fast_a3.v test/riscc_fast_a3_tb.v $(TB_SRC) $(RTL_RULES)
 	@mkdir -p $(@D)
 	+$(VERILATOR) -cc --exe --build $(VERILATOR_MAKEFLAGS_ARG) -Wno-PINMISSING \
 	  --top-module riscc_fast_a3_tb --prefix Vriscc -Mdir $(@D) \
@@ -621,7 +620,8 @@ build/bin/bench-rc32.bin: test/test_rc32_bench.asm test/flat.ld | llvm-riscc
 	$(call ASSEMBLE_IMAGE,$<,full,--mattr=+rc32,,test/flat.ld)
 
 .PHONY: bench-fast32
-bench-fast32: build/bin/bench-rc32.bin $(RISCC_SIM) build/test/fast32/agilex/dsp/tb \
+bench-fast32: build/bin/bench-rc32.bin $(RISCC_SIM) build/test/fast-a3/tb \
+	build/test/fast32/agilex/dsp/tb \
 	$(foreach multiplier,$(MULTIPLIERS),build/test/fast32/ecp5-block/$(multiplier)/tb)
 	$(RISCC_SIM) $< --rc32-full --max-insns 100000
 	@for multiplier in $(MULTIPLIERS); do \
@@ -630,6 +630,8 @@ bench-fast32: build/bin/bench-rc32.bin $(RISCC_SIM) build/test/fast32/agilex/dsp
 	done
 	@printf 'fast32/agilex/dsp '
 	@build/test/fast32/agilex/dsp/tb $< --max-cycles 100000
+	@printf 'fast32/a3 '
+	@build/test/fast-a3/tb $< --max-cycles 100000
 
 bench-rc32: bench-fast32 $(foreach width,$(WIDTHS),build/test/rc32/full/$(width)/tb) \
 	build/test/wide/32/full/0/native/tb

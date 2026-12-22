@@ -27,11 +27,11 @@ MAX_PLACEMENT = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 # Selected for highest measured MHz/ALM subject to the 200 MHz requirement.
 # The fitter constraint is a recipe parameter, not the acceptance threshold.
 FAST_RECIPES = {
-    "fast_dsp": (PERFORMANCE_OPTIMIZATION, 3.40),
-    "fast_soft": (PERFORMANCE_OPTIMIZATION, 3.50),
-    "fast32_dsp": (MAX_PLACEMENT, 3.40),
-    "fast32_a3_native": (MAX_PLACEMENT, 3.25),
-    "fast32_soft": (MAX_PLACEMENT, 3.65),
+    "fast_dsp": (MAX_PLACEMENT, 3.60),
+    "fast_soft": (MAX_PLACEMENT, 3.60),
+    "fast32_dsp": (PERFORMANCE_OPTIMIZATION, 3.40),
+    "fast32_a3": (MAX_PLACEMENT, 3.25),
+    "fast32_soft": (PERFORMANCE_OPTIMIZATION, 3.40),
 }
 CACHED_RECIPES = {
     "cached_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
@@ -64,8 +64,8 @@ SERIAL_PERIODS = {
 def project_specs(root: Path, family: str):
     top = root / "rtl/test/riscc_fmax_top.v"
     if family == "fast-a3":
-        return [("fast32_a3_native", "fast32_a3_native", 32, root / "rtl/riscc_fast_a3_native.v",
-                 ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3_NATIVE"], top)]
+        return [("fast32_a3", "fast32_a3", 32, root / "rtl/riscc_fast_a3.v",
+                 ["RISCC_FMAX_FAST32", "RISCC_FMAX_FAST_A3"], top)]
     specs = []
     if family in ("rc16", "all"):
         rtl = root / "rtl/riscc_serial.v"
@@ -198,7 +198,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         f'set_global_assignment -name OPTIMIZATION_MODE "{optimization}"',
         'set_global_assignment -name LAST_QUARTUS_VERSION "26.1.0 Pro Edition"',
     ]
-    if name.startswith(("fast", "cached")) and profile != "fast32_a3_native":
+    if name.startswith(("fast", "cached")) and profile != "fast32_a3":
         # Include the common RF and shifter definitions for pipeline builds.
         qsf.append(f"set_global_assignment -name VERILOG_FILE {root / 'rtl/riscc_pipeline_shared.v'}")
     qsf.extend(f"set_global_assignment -name VERILOG_MACRO {macro}"
@@ -209,7 +209,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
     if profile == "fast32_dsp":
         # Packing both ends of the multiplier can limit restricted Fmax to 196.81 MHz.
         qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"')
-    if profile == "fast32_a3_native":
+    if profile == "fast32_a3":
         qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 0 -to "cpu|*"')
     if profile == "cached32_dsp_mulh-vsh-adds":
         # Preserve the shared mux structure but optimize the variable shifter for speed.
@@ -219,7 +219,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         ))
     (directory / f"{name}.qsf").write_text("\n".join(qsf) + "\n")
     sdc = f"create_clock -name clk -period {period_ns:.3f} [get_ports {{clk}}]\n"
-    if profile == "fast32_a3_native":
+    if profile == "fast32_a3":
         sdc += rtl.with_suffix(".sdc").read_text()
     (directory / f"{name}.sdc").write_text(sdc)
 

@@ -27,6 +27,7 @@ OTHER_ROWS = (
     ("fast DSP (default)", "fast_dsp", 16),
     ("fast soft", "fast_soft", 16),
     ("fast32 DSP", "fast32_dsp", 32),
+    ("fast32 A3", "fast32_a3", 32),
     ("fast32 soft", "fast32_soft", 32),
     ("cached DSP", "cached_dsp", 16),
     ("cached32 DSP", "cached32_dsp", 32),
@@ -71,6 +72,9 @@ def print_table(results, metric):
             f"{value(results, profile, width, metric):>7}" for width in WIDTHS)
         print(f"{label:<32} {values}")
     for label, profile, width in OTHER_ROWS:
+        # Fast A3 is characterized separately from the default family sweep.
+        if profile == "fast32_a3" and (profile, width) not in results:
+            continue
         print(f"{label:<32} {value(results, profile, width, metric):>7}")
 
 

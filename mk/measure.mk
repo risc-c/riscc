@@ -80,13 +80,14 @@ serial_options = $(AREA_RECIPE_OPTIONS_$(call serial_recipe,$(1),$(2),$(3),$(4))
 rc16_area_options = $(call serial_options,$(1),16,$(2),$(3))
 rc32_area_options = $(call serial_options,$(1),32,$(2),$(3))
 PIPELINE_TARGET_MHZ := 67
-# Fast: measure both RF areas, but use LUTRAM for the 67 MHz datapath.
-# Columns: block RF, LUTRAM RF, timed LUTRAM, heap timing weight, optional alpha.
+# Fast: measure both RF areas and route the LUTRAM mapping. Drive timing
+# rip-up above the acceptance floor; check the final routed clock below.
+# Columns: block RF, LUTRAM RF, timed LUTRAM, heap weight, alpha, route MHz.
 # flow* selects ABC9 with an optional cut limit; other names use AREA_RECIPE_OPTIONS.
-FAST_RECIPE_fast_dsp    := abc2    flow    flow2-4 100
-FAST_RECIPE_fast_soft   := flow2-6 flow2-4 flow2   220 0.4
-FAST_RECIPE_fast32_dsp  := abc2    flow-4  flow-4  100 0.12
-FAST_RECIPE_fast32_soft := abc2    abc2    flow2-4 100 0.12
+FAST_RECIPE_fast_dsp    := flow2-12 flow-4   flow2-5  100 0.4  122
+FAST_RECIPE_fast_soft   := flow-4   flow2-4  flow2-4  220 0.12 120
+FAST_RECIPE_fast32_dsp  := abc2     flow-4   flow-4   140 0.2  102
+FAST_RECIPE_fast32_soft := abc2     default  flow2-12 100 0.12 100
 FAST_COLUMN_block := 1
 FAST_COLUMN_lutram := 2
 FAST_COLUMN_timed := 3
@@ -343,12 +344,18 @@ wide_fmax_defines = -DRISCC_FMAX_WIDE -DRISCC_FMAX_WIDE_XLEN=$(1) \
 rc16_fmax_defines = $(if $(filter 16,$(2)), \
     $(call wide_fmax_defines,16,$(1),0), \
     $(call serial_fmax_defines,16,$(1),$(2)))
-FMAX_AWK = '/Max frequency for clock/ { \
+FMAX_AWK = '/Routing complete/ { value = "" } /Max frequency for clock/ { \
 	for (i = 1; i < NF; i++) if ($$(i + 1) == "MHz") value = $$i \
-	} END { print value }'
+	} END { \
+		if (value == "") { print FILENAME ": missing clock report" > "/dev/stderr"; exit 1 } \
+		if (value + 0 < minimum + 0) { \
+			print FILENAME ": routed clock " value " MHz below " minimum " MHz" > "/dev/stderr"; exit 1 \
+		} \
+		print value \
+	}'
 
-# ECP5_FMAX(output, definitions_and_source, synthesis_options, target_mhz,
-#           nextpnr_options, parameter_setup)
+# ECP5_FMAX(output, definitions_and_source, synthesis_options, minimum_mhz,
+#           nextpnr_options, parameter_setup, optional_route_mhz)
 define ECP5_FMAX
 $(1): $$(FMAX_RTL)
 	@mkdir -p $$(@D)
@@ -360,10 +367,10 @@ else
 	  -json $$(@:.mhz=.json)"
 endif
 	@$$(NEXTPNR_ECP5) --25k --package CABGA256 --speed 6 \
-	  --lpf-allow-unconstrained --freq $(4) --seed $$(PNR_SEED) \
-	  $(5) \
+	  --lpf-allow-unconstrained --freq $(strip $(or $(7),$(4))) --seed $$(PNR_SEED) \
+	  $(5) $(if $(7),--timing-allow-fail) \
 	  --json $$(@:.mhz=.json) --textcfg $$(@:.mhz=.config) >$$(@:.mhz=.log) 2>&1
-	@awk $$(FMAX_AWK) $$(@:.mhz=.log) > $$@
+	@awk -v minimum=$(4) $$(FMAX_AWK) $$(@:.mhz=.log) > $$@.tmp && mv $$@.tmp $$@
 endef
 
 $(foreach profile,$(RC16_PROFILES),$(foreach width,$(WIDTHS), \
@@ -412,9 +419,10 @@ $(foreach pipeline,$(PIPELINES),$(foreach multiplier,$(MULTIPLIERS), \
     $(FAST_DEFINES_$(multiplier)) rtl/riscc_fast.v rtl/riscc_pipeline_shared.v, \
     $(SYNTH_OPTIONS_ecp5_$(multiplier)) $(call fast_options,$(call fast_recipe,$(pipeline),$(multiplier),timed)),$(PIPELINE_TARGET_MHZ),\
     --placer-heap-timingweight $(word 4,$(FAST_RECIPE_$(pipeline)_$(multiplier))) \
-    $(foreach alpha,$(word 5,$(FAST_RECIPE_$(pipeline)_$(multiplier))),--placer-heap-alpha $(alpha)) --tmg-ripup, \
+    --placer-heap-alpha $(word 5,$(FAST_RECIPE_$(pipeline)_$(multiplier))) --tmg-ripup, \
     $(if $(filter fast32,$(pipeline)),chparam -set XLEN 32 riscc_fast;) \
-      $(call fast_setup,$(call fast_recipe,$(pipeline),$(multiplier),timed))))))
+      $(call fast_setup,$(call fast_recipe,$(pipeline),$(multiplier),timed)),\
+    $(word 6,$(FAST_RECIPE_$(pipeline)_$(multiplier)))))))
 
 $(foreach pipeline,$(CACHED_PIPELINES),$(foreach multiplier,$(CACHED_MULTIPLIERS), \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/$(multiplier).mhz, \

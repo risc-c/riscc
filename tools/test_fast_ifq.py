@@ -74,6 +74,27 @@ def main():
     for seed in (0, 777):
         run('upper-lanes', [imm(4, 0, 0), imm(4, 2, -2), reg(1, 4, 11, 2)], seed)
 
+    # Make the old r0 flags disagree with the branch after a load. Check
+    # both instruction alignments and signed/unsigned subword extension.
+    for pad in (0, 1):
+        body = []
+        for value in (0, 1, 128, -1):
+            body.extend([imm(1, 0, 0), imm(1, 2 if value < 0 else 0, value), write])
+            for kind, bits, signed in ((None, 32, True), (0, 8, False), (1, 8, True),
+                                       (2, 16, False), (3, 16, True)):
+                load = 0x4200 if kind is None else reg(0, 2, 10, kind)
+                negative = signed and (value & (1 << (bits - 1)))
+                for cc in (int(value != 0), 2 if negative else 3):
+                    for gap in (0, 1, 2):
+                        stale = (1, 0, 0, -1)[cc]
+                        body.extend([imm(0, 0, 0), imm(0, 2, stale)])
+                        if len(body) % 2 != pad:
+                            body.append(imm(4, 0, 9))
+                        body.extend([load] + [imm(4, 0, 2)] * gap + [imm(cc, 7, 2), fail])
+        for seed in (0, 777, 123456):
+            run('load-branch', body, seed)
+    print('Fast word branches: flags after loads PASS')
+
     def constant(rd, value):
         words = [imm(rd, 0, value >> 24)]
         for bit in (16, 8, 0):

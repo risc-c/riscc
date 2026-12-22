@@ -232,10 +232,12 @@ for the default.
 For **Fast with DSP multiplication** only, `-mllvm -riscc-fast-dsp-shifts`
 lets LLVM replace long constant left shifts with a power of two and a low
 product. The pass assumes one bit per clock and a two-clock multiply.
-Fast shifts in fabric by 1 or 2 bits per clock on ECP5 and by 1, 2 or 4
-on Agilex 3. Agilex DSP multiplication takes three clocks. Leave the option off unless
-measurements on the target show a benefit. The pass reuses the result register
-after allocation. At `-Os` and `-Oz` it requires multiple shift instructions
+Fast uses 1- or 2-bit steps for left shifts on ECP5 and 1-, 2- or 4-bit
+steps on Agilex 3. The extra [Fast A3 shift distances](HARDWARE.md#ideal-cycles-per-instruction)
+apply only to right shifts. Agilex DSP multiplication takes three clocks.
+Leave the option off unless measurements on the target show a benefit.
+The pass reuses the result register after allocation. At `-Os` and `-Oz`
+it requires multiple shift instructions
 and no literal pool. Speed builds can grow. It is not enabled by `-mcpu=full`.
 
 #### Code layout and literal pools
