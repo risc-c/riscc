@@ -325,16 +325,27 @@ module riscc_fast #(
 `ifdef RISCC_FAST_SOFT_MUL
     localparam integer COUNT_BITS = $clog2(XLEN/2);
     reg [COUNT_BITS-1:0] side_count_q;
-    // MUL visits XLEN/2 radix-4 Booth digits, from high to low. Each step
-    // doubles the accumulator twice and adds 0, +/-ra, or +/-2*ra. Only
-    // the low XLEN bits matter. X selects the first digit; each multiply
-    // cycle selects the next, keeping that decode off the carry path.
+    wire [XLEN-1:0] multiplier = WIDE ? rf_a : rf_b;
+    wire [XLEN-1:0] multiplicand = WIDE ? rf_b : rf_a;
+    // X always decodes the top radix-4 Booth digit. On RC32, skip runs
+    // of zero digits after it: repeated sign bits encode 000 or 111 and
+    // leave the overlap bit unchanged. Only the counter needs the width
+    // test, not the first digit selector or the shared adder.
+    wire [COUNT_BITS-1:0] initial_count;
+    generate if (WIDE) begin : gen_mul_count
+        wire fits_6 = (~|multiplier[31:5]) || (&multiplier[31:5]);
+        wire fits_10 = (~|multiplier[31:9]) || (&multiplier[31:9]);
+        wire fits_16 = (~|multiplier[31:15]) || (&multiplier[31:15]);
+        assign initial_count = fits_6 ? 4'd3 : fits_10 ? 4'd5 : fits_16 ? 4'd8 : 4'd15;
+    end else begin : gen_fixed_count
+        assign initial_count = {COUNT_BITS{1'b1}};
+    end endgenerate
     wire [COUNT_BITS-1:0] next_mul_digit = in_mul ? side_count_q - 1'b1 : {COUNT_BITS{1'b1}};
     // Adjacent radix-4 digits overlap by one bit. Carry that bit
     // forward instead of selecting it from the register file again.
-    wire [XLEN-1:0] multiplier_bits = {rf_b[XLEN-2:0], 1'b0};
+    wire [XLEN-1:0] multiplier_bits = {multiplier[XLEN-2:0], 1'b0};
     reg booth_overlap_q;
-    wire [2:0] next_booth = {in_mul ? booth_overlap_q : rf_b[XLEN-1],
+    wire [2:0] next_booth = {in_mul ? booth_overlap_q : multiplier[XLEN-1],
         multiplier_bits[{next_mul_digit, 1'b0} +: 2]};
     wire mul_finish = in_mul && !(|side_count_q);
     // Clear the digit on exit so the shared adder needs no MUL gate.
@@ -349,8 +360,8 @@ module riscc_fast #(
             booth_negative_q <= next_booth_valid && next_booth[2];
         end
     wire [XLEN-1:0] mul_addend =
-        (rf_a & {XLEN{booth_one_q}}) |
-        ({rf_a[XLEN-2:0], 1'b0} & {XLEN{booth_two_q}});
+        (multiplicand & {XLEN{booth_one_q}}) |
+        ({multiplicand[XLEN-2:0], 1'b0} & {XLEN{booth_two_q}});
     wire [XLEN-1:0] mul_step = alu_result;
 `else
     // The pipelined DSP takes registered operands. ECP5 uses a direct product.
@@ -837,7 +848,7 @@ module riscc_fast #(
                 state_q <= ST_MUL;
 `ifdef RISCC_FAST_SOFT_MUL
                 side_data_q <= 0;
-                side_count_q <= {COUNT_BITS{1'b1}};
+                side_count_q <= initial_count;
             end else if (in_mul & ~mul_finish) begin
                 side_data_q <= mul_step;
                 side_count_q <= side_count_q - 1'b1;

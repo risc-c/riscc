@@ -55,6 +55,10 @@ module riscc_fast_pipeline_tb #(
     endfunction
 
     integer expected_gap [0:MEM_WORDS-1];
+`ifdef RISCC_FAST_SOFT_MUL
+    localparam integer FACTOR_HALF = (DONE_BYTE + 4) >> 1;
+    reg [31:0] expected_product [0:63];
+`endif
     reg [LANES-1:0] expected_mask [0:MEM_WORDS-1];
     reg response_pending_q;
     reg [XLEN-1:0] response_data_q;
@@ -275,6 +279,9 @@ module riscc_fast_pipeline_tb #(
     // DONE_BYTE so the test can stop without depending on a non-ISA halt.
     task automatic init_program;
         integer pc, count;
+`ifdef RISCC_FAST_SOFT_MUL
+        integer factor, limit;
+`endif
         begin
             // Distinct bytes expose swapped lanes and truncated native loads.
             mem[DATA_HALF] = 16'h80a5;
@@ -385,13 +392,32 @@ module riscc_fast_pipeline_tb #(
                 for (count = 1; count <= 8; count = count + 1) begin
                     put_r(pc, 3'd4, 3'd1, 5'h0f, count-1); pc = pc + 1;
                 end
-                put_r(pc, 3'd3, 3'd4, 5'h07, 3'd1); pc = pc + 1; // MUL
+                put_r(pc, 3'd3, 3'd4, 5'h07, 3'd1); // MUL 0x4100 by 0x41
+`ifdef RISCC_FAST_SOFT_MUL
+                if (XLEN == 32) expected_gap[pc] = 10;
+`endif
+                pc = pc + 1;
                 put_mem(pc, 1'b1, 3'd3, 3'd7,
                         RESULT_BYTE-DATA_BYTE); pc = pc + 1;
                 for (count = 1; count <= 8; count = count + 1) begin
                     put_r(pc, 3'd2, 3'd4, 5'h0c, count-1); pc = pc + 1;
                     put_r(pc, 3'd2, 3'd4, 5'h0d, count-1); pc = pc + 1;
                 end
+`ifdef RISCC_FAST_SOFT_MUL
+                // Both sides of each signed-width boundary, with rd = ra.
+                if (XLEN == 32) for (count = 0; count < 12; count = count + 1) begin
+                    limit = count < 4 ? 32 : count < 8 ? 512 : 32768;
+                    factor = (count[1] ? -limit : limit) - count[0];
+                    {mem[FACTOR_HALF+2*count+1], mem[FACTOR_HALF+2*count]} = factor;
+                    put_mem(pc, 0, 4, 7, 2*FACTOR_HALF-DATA_BYTE+4*count); pc = pc + 1;
+                    put_r(pc, 4, 4, 5'h07, 1);
+                    expected_product[pc] = factor * 65;
+                    expected_gap[pc] = factor >= -32 && factor < 32 ? 5 :
+                        factor >= -512 && factor < 512 ? 7 :
+                        factor >= -32768 && factor < 32768 ? 10 : 17;
+                    pc = pc + 1;
+                end
+`endif
                 put_i(pc, 3'd6, 3'd0, DONE_VALUE[7:0]); pc = pc + 1;
                 put_mem(pc, 1'b1, 3'd6, 3'd7,
                         DONE_BYTE-DATA_BYTE);
@@ -798,6 +824,11 @@ module riscc_fast_pipeline_tb #(
                      dut.rf_wdata !== (32'h41 << (expected_pc-1)) ||
                      dut.in_shift != (expected_gap[expected_pc] > 1)))
                     fail("incorrect shift result or continuation state");
+`ifdef RISCC_FAST_SOFT_MUL
+                if (test_case == 6 && XLEN == 32 && dut.in_mul && expected_pc != 10 &&
+                    (!dut.rf_we || dut.rf_waddr != 4 || dut.rf_wdata !== expected_product[expected_pc]))
+                    fail("incorrect signed-width boundary product");
+`endif
                 if (test_case == 4 && have_last_commit && last_commit_pc == 3) begin
                     if (execute_pc == 2) loop_taken <= loop_taken + 1;
                     else if (execute_pc == 4) loop_exits <= loop_exits + 1;

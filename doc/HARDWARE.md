@@ -504,8 +504,10 @@ Portable Fast defaults to `XLEN=16` and Cached to `XLEN=32`. Both use
 standalone [Fast A3](#fixed-agilex-3-fast). Define `RISCC_ECP5` for Fast on
 ECP5. DSP multiplication takes two
 Execute clocks on ECP5 and three otherwise, with registered DSP inputs.
-`RISCC_FAST_SOFT_MUL` instead uses a fabric multiplier taking `XLEN/2 + 1`
-clocks. Both multiplier variants shift in fabric, using 1- or 2-bit steps
+`RISCC_FAST_SOFT_MUL` uses a radix-4 fabric multiplier. RC16 takes nine
+clocks. RC32 skips redundant leading Booth digits: `MUL rd, ra, rb` takes
+5, 7 or 10 clocks when `ra` fits in 6, 10 or 16 signed bits, respectively,
+and 17 otherwise. Both variants shift in fabric, using 1- or 2-bit steps
 on ECP5 and 1-, 2- or 4-bit steps on Agilex 3.
 On Cached, `MULH=1` enables `MULHU`.
 See [Cached options](#experimental-cached-extensions) for ADDS and VSH.
@@ -555,7 +557,7 @@ Cached uses local SRAM or cache hits, with room for write-through stores.
 | Immediate shift by `n` bits, Full | — | `(n + 1)S + P + 2` | `2n + 1` | `ceil(n/2)` ECP5, 1–3 Agilex | 1 |
 | `FSR1` | — | `3S + P + 2` | 3 | 1 | 1 |
 | `FSL1` | — | `3S + P + 2` | 4; 3 with MulDiv | 1 | 1 |
-| Fabric `MUL` | — | `(L + 2)S + P + 2` | `L + 3` | `L/2 + 1` | — |
+| Fabric `MUL` | — | `(L + 2)S + P + 2` | `L + 3` | 9 RC16; 5/7/10/17 RC32 | — |
 | DSP `MUL` | — | — | — | 2 ECP5, 3 Agilex | 3 |
 | `MULHU`, MulH/MulDiv | — | — | `L + 4` | — | 4 with `MULH=1` |
 | `DIVU`, MulDiv | — | — | `3L + 3` | — | — |
@@ -608,7 +610,7 @@ for the synthesis and placement settings.
 
 **Agilex 3.** [Quartus Pro 26.1](../tools/agilex_core_characterize.py) reports
 ALMs needed after estimated dense packing and restricted Fmax after fitting.
-RC32 Fast DSP, Fast A3 and Cached use medians over seeds 1–9. Other results
+RC32 Fast (DSP, soft and A3) and Cached use medians over seeds 1–9. Other results
 use seed 1 unless noted. One ALM counts as 2.95 LEs.
 
 Efficiency pairs throughput with area from the same route before taking the median.
@@ -663,7 +665,7 @@ Efficiency pairs throughput with area from the same route before taking the medi
 | RC16 Fast soft | 505 | 547 | 547 | 225.8 |
 | RC32 Fast DSP | 781 | 811 | 811 | 397.0 |
 | RC32 Fast A3 | — | — | — | 397.6 |
-| RC32 Fast soft | 835 | 857 | 878 | 373.4 |
+| RC32 Fast soft | 825 | 870 | 880 | 370.8 |
 | RC16 Cached DSP | — | 1365 | 1365 | 550.3 |
 | RC32 Cached DSP | — | 2088 | 2088 | 820.6 |
 
@@ -729,18 +731,19 @@ arithmetic configurations, including MULHU.
 | RC16 Fast soft | 120.085 | 260.55 |
 | RC32 Fast DSP | 102.71 | 229.46 |
 | RC32 Fast A3 | — | 258.80 |
-| RC32 Fast soft | 100.33 | 222.97 |
+| RC32 Fast soft | 100.355 | 218.53 |
 | RC16 Cached DSP | 70.72 | 210.66 |
 | RC32 Cached DSP | 68.26 | 201.53 |
 
 #### RC32 Fast on Agilex 3
 
-Both cores run the assembly benchmark in 4,068 clocks with one-clock SRAM.
+Fast DSP and Fast A3 run the assembly benchmark in 4,068 clocks with one-clock SRAM.
 At their respective routed frequencies, Fast A3 delivers 12.8% more MIPS
 and 12.9% more MIPS/kLE than portable Fast DSP.
 
 | Core | Median ALMs | Min / median / max restricted MHz |
 |---|---:|---:|
+| RC32 Fast soft | 370.8 | 211.10 / 218.53 / 227.12 |
 | RC32 Fast DSP | 397.0 | 209.42 / 229.46 / 233.59 |
 | RC32 Fast A3 | 397.6 | 251.76 / 258.80 / 264.62 |
 
@@ -758,7 +761,7 @@ misses; serial/wide benchmarks use the ready-memory fixture.
 
 Throughput combines the clock rates above with Verilator cycle counts.
 For RC16 / RC32, Fast DSP takes 4,329 / 4,234 cycles on ECP5 and
-4,393 / 4,068 on Agilex. Fast soft takes 4,777 / 5,194 on both.
+4,393 / 4,068 on Agilex. Fast soft takes 4,777 / 4,426 on both.
 ECP5 uses LUTRAM for Fast and Cached and the block RF for the other cores.
 The two Cached BTB sizes can give different cycle counts. MIPS for Cached
 counts the original instruction stream, including folded transfers, so it
@@ -796,7 +799,7 @@ instruction-count differences. Memory fixtures match those described above.
 | RC32 Full /8 | 0.11426 | 5.54 | 17.25 | 19.8 | 35.0 |
 | RC32 Full /16 | 0.18965 | 9.23 | 26.47 | 24.2 | 40.3 |
 | RC32 Full /32 | 0.43084 | 20.83 | 61.25 | 44.9 | 91.7 |
-| RC32 Fast soft | 1.10513 | 60.33 | 134.07 | 68.7 | 121.7 |
+| RC32 Fast soft | 1.13149 | 70.81 | 154.20 | 80.5 | 141.6 |
 | RC32 Fast DSP | 1.13828 / 1.24267 | 75.76 | 176.16 | 93.4 | 150.1 |
 | RC32 Fast A3 | 1.24267 | — | 198.68 | — | 169.4 |
 | RC32 Cached DSP | — | 58.56 | 173.10 | 28.0 | 71.9 |
@@ -818,8 +821,8 @@ These are Verilator results, not board measurements.
 | DSP, ECP5 | 2.9248 | 0.7617 |
 | DSP, Agilex 3 | 3.2431 | 0.8915 |
 | Fast A3, Agilex 3 | 3.2824 | 0.9172 |
-| Soft, ECP5 | 2.0662 | 0.6034 |
-| Soft, Agilex 3 | 2.0895 | 0.6329 |
+| Soft, ECP5 | 2.5979 | 0.6695 |
+| Soft, Agilex 3 | 2.6349 | 0.7053 |
 
 For Cached and other architectures, see the [cross-core comparison](#benchmark-performance-per-mhz).
 
@@ -1049,13 +1052,13 @@ make -j16 tables-lattice
 make -j16 QUARTUS_SH=/path/to/quartus/bin/quartus_sh tables
 ```
 
-For the [RC32 Fast comparison](#rc32-fast-on-agilex-3), run both cores over
+For the [RC32 Fast comparison](#rc32-fast-on-agilex-3), run all three variants over
 seeds 1–9 with Quartus on `PATH`. The medians go to `build/fast-a3/results.tsv`.
 
 ```sh
 python3 tools/agilex_core_characterize.py --family fast-a3 --jobs 3 --seeds 9 \
   --out build/fast-a3 --quartus quartus_sh
-python3 tools/agilex_core_characterize.py --family other --only fast32_dsp \
+python3 tools/agilex_core_characterize.py --family other --only fast32_dsp --only fast32_soft \
   --jobs 3 --seeds 9 --out build/fast-a3 --quartus quartus_sh
 ```
 
