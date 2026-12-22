@@ -2,7 +2,7 @@
 
 #include "../builtins/widen_mul.inc"
 
-#if defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__) && \
+#if defined(__RISCC_FULL__) && !defined(__RISCC_MULLHU__) && \
     defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
         .section .text.__muldi3,"ax",@progbits
         .p2align 1
@@ -48,7 +48,7 @@ __muldi3:
 .Lmuldi_target:
         .long   __riscc_muldi3_large
         .size __muldi3, . - __muldi3
-#elif !defined(__RISCC_MULHU__)
+#elif !defined(__RISCC_MULLHU__)
         .section .text.__muldi3,"ax",@progbits
         .p2align 1
         .global __muldi3

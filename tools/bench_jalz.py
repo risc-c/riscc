@@ -17,14 +17,14 @@ import run_embench
 
 TOOLS = Path('build/llvm-riscc/bin')
 BENCH = Path('test/compiler/bench')
-FEATURES = 'mulhu-adds-vsh'
+FEATURES = 'mullhu-adds-vsh'
 LOCAL = 'int32 softfloat libm32 matrix structures memory_copy memory_update memory_chase'.split()
 TUNING = ['-inline-threshold=500', '-enable-loop-flatten', '-greedy-reverse-local-assignment',
           '-tail-dup-size=8', '-join-globalcopies=false']
 
 
 def flags(width, opt, base_isa=False):
-    features = [] if base_isa else ['-mmulhu', '-madds', '-mvsh']
+    features = [] if base_isa else ['-mmullhu', '-madds', '-mvsh']
     return ['-mcpu=full', *(['-mrc32'] if width == 32 else []), *features, '-' + opt, '-fno-pic', '-fno-pie', '-fno-unwind-tables',
             '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
             '-std=c11', '-Ifirmware/include', '-Ifirmware/bsp/demo/include']
@@ -68,7 +68,7 @@ def build_fixtures(root, opts, jobs, runtime_lto=False, agilex=False, fast_dsp=F
             fw = root / f'fw{width}{suffix}'
             fw.mkdir(exist_ok=True)
             cmd = ['make', f'-j{jobs}', 'RISCC_TOOLCHAIN_READY=1', 'PROFILE=full',
-                   f'RISCC_XLEN={width}', 'RISCC_TARGET_FEATURES=' + ('' if agilex else 'mulhu adds vsh'),
+                   f'RISCC_XLEN={width}', 'RISCC_TARGET_FEATURES=' + ('' if agilex else 'mullhu adds vsh'),
                    f'RISCC_LIB_OPT=-{level}', f'RISCC_FIRMWARE_BUILD={fw}',
                    f'LLVM_BUILD={tools.parent}', 'firmware']
             if runtime_lto or fast_dsp:
@@ -90,7 +90,7 @@ def prepare(root, manifest, opts, runtime_lto=False, agilex=False, *, suites=Non
     def runtime_flags(width):
         if not runtime_lto:
             return []
-        features = [] if agilex else ['+mulhu', '+adds', '+vsh']
+        features = [] if agilex else ['+mullhu', '+adds', '+vsh']
         if width == 32:
             features.append('+rc32')
         args = ['-Wl,-plugin-opt=mcpu=full']
@@ -158,7 +158,7 @@ def simulate(image, width, suite, name, memory, agilex=False, iterations=100):
             tb = agilex_tb(width, memory)
         result, output = bench_compiler.run_core(memory if fast else 'cached-' + memory,
                                                 tb, image, memh, 30000000, 300, native=not fast,
-                                                mulhu=not agilex, adds=not agilex, vsh=not agilex,
+                                                mullhu=not agilex, adds=not agilex, vsh=not agilex,
                                                 xlen=width)
         log.write_text(output)
         if result['status'] != 'PASS':
@@ -175,10 +175,10 @@ def simulate(image, width, suite, name, memory, agilex=False, iterations=100):
     run.check_returncode()
     if suite == 'coremark':
         result = run_coremark.parse_rtl_output(run.stdout, name, iterations, 100000000, cached,
-                                               mulhu=True, adds=True, vsh=True)
+                                               mullhu=True, adds=True, vsh=True)
     else:
         result = run_embench.parse_rtl_output(run.stdout, name, 1, 1, cached,
-                                              mulhu=True, adds=True, vsh=True)
+                                              mullhu=True, adds=True, vsh=True)
     return result['timed_cycles']
 
 

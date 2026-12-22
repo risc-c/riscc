@@ -250,7 +250,7 @@ struct Opts
     bool board_rc32 = false;
     bool full = false;
     bool mdu = false;
-    bool mulhu = false;
+    bool mullhu = false;
     bool adds = false;
     bool vsh = false;
     bool iflush = false;
@@ -309,9 +309,9 @@ struct Opts
         return full && mdu && !nano;
     }
 
-    bool has_mulhu() const
+    bool has_mullhu() const
     {
-        return full && (mdu || mulhu) && !nano;
+        return full && (mdu || mullhu) && !nano;
     }
 
     bool has_vsh() const
@@ -893,10 +893,10 @@ struct Sim
             {
                 if (func == 0x14)
                 {
-                    if (!opts.has_mulhu())
-                        throw std::runtime_error("MULHU instruction without the mulhu extension");
+                    if (!opts.has_mullhu())
+                        throw std::runtime_error("MULLHU instruction without the mullhu extension");
                     if (rd == ra)
-                        throw std::runtime_error("MULHU requires distinct low/high registers");
+                        throw std::runtime_error("MULLHU requires distinct low/high registers");
                     uint32_t product = static_cast<uint32_t>(r[ra]) * r[rb];
                     r[rd] = static_cast<uint16_t>(product);
                     r[ra] = static_cast<uint16_t>(product >> 16);
@@ -905,14 +905,14 @@ struct Sim
                 else
                 {
                     if (!opts.has_mdu())
-                        throw std::runtime_error("DIVU instruction without the mdu extension");
+                        throw std::runtime_error("DIVREMU instruction without the mdu extension");
                     if (rd == ra || rd == rb || ra == rb)
-                        throw std::runtime_error("DIVU requires distinct registers");
+                        throw std::runtime_error("DIVREMU requires distinct registers");
                     uint16_t remainder = r[rd];
                     uint16_t quotient = r[ra];
                     uint16_t divisor = r[rb];
                     if (divisor == 0 || remainder >= divisor)
-                        throw std::runtime_error("DIVU operand precondition failed");
+                        throw std::runtime_error("DIVREMU operand precondition failed");
                     uint32_t dividend = (static_cast<uint32_t>(remainder) << 16) | quotient;
                     r[ra] = static_cast<uint16_t>(dividend / divisor);
                     r[rd] = static_cast<uint16_t>(dividend % divisor);
@@ -1502,10 +1502,10 @@ struct RC32Sim
             {
                 if (func == 0x14)
                 {
-                    if (!opts.has_mulhu())
-                        throw std::runtime_error("MULHU instruction without the mulhu extension");
+                    if (!opts.has_mullhu())
+                        throw std::runtime_error("MULLHU instruction without the mullhu extension");
                     if (rd == ra)
-                        throw std::runtime_error("MULHU requires distinct low/high registers");
+                        throw std::runtime_error("MULLHU requires distinct low/high registers");
                     uint64_t product = static_cast<uint64_t>(r[ra]) * r[rb];
                     r[rd] = static_cast<uint32_t>(product);
                     r[ra] = static_cast<uint32_t>(product >> 32);
@@ -1513,14 +1513,14 @@ struct RC32Sim
                 else
                 {
                     if (!opts.mdu)
-                        throw std::runtime_error("DIVU instruction without the mdu extension");
+                        throw std::runtime_error("DIVREMU instruction without the mdu extension");
                     if (rd == ra || rd == rb || ra == rb)
-                        throw std::runtime_error("DIVU requires distinct registers");
+                        throw std::runtime_error("DIVREMU requires distinct registers");
                     uint32_t remainder = r[rd];
                     uint32_t quotient = r[ra];
                     uint32_t divisor = r[rb];
                     if (divisor == 0 || remainder >= divisor)
-                        throw std::runtime_error("DIVU operand precondition failed");
+                        throw std::runtime_error("DIVREMU operand precondition failed");
                     uint64_t dividend =
                         (static_cast<uint64_t>(remainder) << 32) | quotient;
                     r[ra] = static_cast<uint32_t>(dividend / divisor);
@@ -1859,7 +1859,7 @@ void print_usage(const char *prog)
     std::cerr
         << "RISC-C simulator " << RISCC_VERSION << "\n"
         << "usage: " << prog << " image.bin [options]\n"
-        << "  --min --full [--mulhu] [--mdu] [--adds] [--vsh] [--iflush]\n"
+        << "  --min --full [--mullhu] [--mdu] [--adds] [--vsh] [--iflush]\n"
         << "  --rc32                     RC32 Min architectural model\n"
         << "  --rc32-sys                 RC32 Sys architectural model\n"
         << "  --rc32-full                RC32 Full architectural model\n"
@@ -1868,7 +1868,7 @@ void print_usage(const char *prog)
         << "  --fast [--fast-soft]      approximate Fast timing; DSP by default (full ISA)\n"
         << "  --width W --max-insns N --mhz N --trace --state --require-result\n"
         << "  --profile-json FILE       write retirement and stack statistics\n"
-        << "  --arch TARGET             RC32 Full SRAM timing (repeatable, enables MULHU/ADDS/VSH):\n"
+        << "  --arch TARGET             RC32 Full SRAM timing (repeatable, enables MULLHU/ADDS/VSH):\n"
         << "                            prefold, cached, successor, split:PREDICTOR\n"
         << "  --cached-model NAME       timing observer with explicit ISA flags: prefold, base, biaspc,\n"
         << "                            bimodal:N, last:N, agree:N, gshare:N:H, gselect:N:H\n"
@@ -1949,9 +1949,9 @@ Opts parse_args(int argc, char **argv)
         {
             opts.mdu = true;
         }
-        else if (opt == "--mulhu")
+        else if (opt == "--mullhu")
         {
-            opts.mulhu = true;
+            opts.mullhu = true;
         }
         else if (opt == "--adds")
         {
@@ -1995,7 +1995,7 @@ Opts parse_args(int argc, char **argv)
                 model = target.substr(6);
             else throw std::runtime_error("unknown timing architecture: " + target);
             opts.rc32 = opts.rc32_sys = opts.full = true;
-            opts.mulhu = opts.adds = opts.vsh = true;
+            opts.mullhu = opts.adds = opts.vsh = true;
             opts.cached_models.push_back(model);
         }
         else if (opt == "--cached-model")
@@ -2096,8 +2096,8 @@ Opts parse_args(int argc, char **argv)
     if (opts.cached_trace_limit && opts.cached_trace.empty())
         throw std::runtime_error("--cached-trace-limit requires --cached-trace");
     if (!opts.cached_models.empty() && (!opts.rc32_sys || !opts.full || opts.board_rc32 ||
-        opts.mdu || !opts.mulhu || !opts.adds || !opts.vsh))
-        throw std::runtime_error("Cached models require --rc32-full --mulhu --adds --vsh (direct SRAM)");
+        opts.mdu || !opts.mullhu || !opts.adds || !opts.vsh))
+        throw std::runtime_error("Cached models require --rc32-full --mullhu --adds --vsh (direct SRAM)");
     if (opts.cached_btb < 2 || (opts.cached_btb & (opts.cached_btb - 1)))
         throw std::runtime_error("--cached-btb must be a power of two >= 2");
     if (!opts.cached_trace.empty() && opts.cached_models.size() != 1)
@@ -2114,8 +2114,8 @@ Opts parse_args(int argc, char **argv)
         throw std::runtime_error("--nano cannot be combined with an RC16 profile");
     if (opts.mdu && !opts.full)
         throw std::runtime_error("--mdu requires --full");
-    if (opts.mulhu && !opts.full)
-        throw std::runtime_error("--mulhu requires --full");
+    if (opts.mullhu && !opts.full)
+        throw std::runtime_error("--mullhu requires --full");
     if (opts.adds && opts.nano)
         throw std::runtime_error("--adds is unavailable in the nano profile");
     if (opts.vsh && !opts.has_full())

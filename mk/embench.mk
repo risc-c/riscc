@@ -22,14 +22,14 @@ $(error EMBENCH_OPT must be -O0, -O1, -O2, -O3, -Os or -Oz)
 endif
 EMBENCH_FULL32_BUILD ?= build/embench/full32/$(patsubst -%,%,$(EMBENCH_OPT))/scale$(EMBENCH_SCALE)-warm$(EMBENCH_WARMUP)
 EMBENCH_FEATURES := $(strip $(RISCC_TARGET_FEATURES))
-EMBENCH_FEATURE_ARGS := $(if $(filter mulhu mdu,$(EMBENCH_FEATURES)),--mulhu,) \
+EMBENCH_FEATURE_ARGS := $(if $(filter mullhu mdu,$(EMBENCH_FEATURES)),--mullhu,) \
 	$(if $(filter adds,$(EMBENCH_FEATURES)),--adds,) \
 	$(if $(filter vsh,$(EMBENCH_FEATURES)),--vsh,)
-EMBENCH_RTL_MULH := $(if $(filter mulhu mdu,$(EMBENCH_FEATURES)),1,0)
+EMBENCH_RTL_MULLHU := $(if $(filter mullhu mdu,$(EMBENCH_FEATURES)),1,0)
 EMBENCH_RTL_ADDS := $(if $(filter adds,$(EMBENCH_FEATURES)),1,0)
 EMBENCH_RTL_VSH := $(if $(filter vsh,$(EMBENCH_FEATURES)),1,0)
 EMBENCH_RTL_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(strip \
-	$(if $(filter 1,$(EMBENCH_RTL_MULH)),mulhu) \
+	$(if $(filter 1,$(EMBENCH_RTL_MULLHU)),mullhu) \
 	$(if $(filter 1,$(EMBENCH_RTL_ADDS)),adds) \
 	$(if $(filter 1,$(EMBENCH_RTL_VSH)),vsh)))
 EMBENCH_BUILD := build/embench/rc32/$(patsubst -%,%,$(EMBENCH_OPT))$(if $(filter 1,$(EMBENCH_RTL_VSH)),/$(EMBENCH_RTL_FEATURE_TAG))/scale$(EMBENCH_SCALE)-warm$(EMBENCH_WARMUP)
@@ -56,7 +56,7 @@ EMBENCH_RUN_ARGS := --build-dir $(EMBENCH_BUILD) --benchmarks $(EMBENCH_SELECTED
 EMBENCH_BENCHMARK_GOALS := embench-build32 embench-iss32 embench-rtl32
 ifneq ($(filter $(EMBENCH_BENCHMARK_GOALS),$(MAKECMDGOALS)),)
 ifneq ($(filter mdu,$(RISCC_TARGET_FEATURES)),)
-$(error Embench benchmark targets do not accept mdu; select RISCC_TARGET_FEATURES=mulhu)
+$(error Embench benchmark targets do not accept mdu; select RISCC_TARGET_FEATURES=mullhu)
 endif
 endif
 

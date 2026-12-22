@@ -37,7 +37,7 @@ def profile(image, width, name, board=False):
         command += ['--board-rc32', '--fb-icepi', '--uart', '--stack-top', '0x4000',
                     '--max-insns', '3000000']
     else:
-        command += ['--mulhu', '--adds', '--vsh', '--require-result', '--max-insns', '2000000000']
+        command += ['--mullhu', '--adds', '--vsh', '--require-result', '--max-insns', '2000000000']
     trace = name.startswith('micro_')
     normal = subprocess.run([*command, *(['--trace'] if trace else [])], input=b'12+' if board else b'',
                             capture_output=True, timeout=900)

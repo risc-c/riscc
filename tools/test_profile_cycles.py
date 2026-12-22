@@ -28,7 +28,7 @@ def check(tb, iss, image):
     counts, _, _ = profile.read_events(raw, record['ticks'] or terminal)
     # The ISS counts the redirect half of each failed fold in both statistics.
     expected = dict(load_stalls=counts['load_use'],
-                    mul_stalls=counts['mul'] + counts['mulhu'] + counts['vsh'],
+                    mul_stalls=counts['mul'] + counts['mullhu'] + counts['vsh'],
                     folds=counts['taken_fold'] + counts['fall_fold'] + counts['chain_fold'],
                     wrong=counts['recovery'] // 2,
                     redirects=counts['redirect'] + counts['recovery'] // 2)

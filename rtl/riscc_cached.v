@@ -12,7 +12,7 @@ module riscc_cached #(
     // Quartus uses the companion SRAM_HEX + ".mif" file.
     parameter SRAM_HEX = "",
     parameter [XLEN-1:0] RESET_PC = 0,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0
 ) (
@@ -74,7 +74,7 @@ module riscc_cached #(
 
     riscc_cached_pipe #(
         .XLEN(XLEN),
-        .MULH(MULH),
+        .MULLHU(MULLHU),
         .VSH(VSH),
         .ADDS(ADDS),
         .RESET_PC(RESET_PC),
@@ -412,7 +412,7 @@ module riscc_cached_pipe #(
     parameter integer XLEN = 32,
     parameter integer LOCAL_ADDR_BITS = 0,
     parameter [XLEN-1:0] RESET_PC = 0,  // halfword address
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0
 ) (
@@ -446,13 +446,13 @@ module riscc_cached_pipe #(
 
     // Pipeline state
 
-    localparam HAS_MULH = MULH != 0;
+    localparam HAS_MULLHU = MULLHU != 0;
     localparam HAS_VSH = VSH != 0;
-    localparam FULL_PRODUCT = HAS_MULH || HAS_VSH;
+    localparam FULL_PRODUCT = HAS_MULLHU || HAS_VSH;
 `ifdef RISCC_ECP5
     localparam AGILEX_RC32_FULL = 0;
 `else
-    localparam AGILEX_RC32_FULL = XLEN == 32 && HAS_MULH && HAS_VSH && (ADDS != 0);
+    localparam AGILEX_RC32_FULL = XLEN == 32 && HAS_MULLHU && HAS_VSH && (ADDS != 0);
 `endif
 
     initial begin
@@ -530,7 +530,7 @@ module riscc_cached_pipe #(
     reg x_branch_q;
     reg x_imm_alu_q;
     reg x_multiply_q;
-    reg x_mulh_q, x_vshift_q, x_shift_high_q;
+    reg x_mullhu_q, x_vshift_q, x_shift_high_q;
     reg x_bitop_q;
     reg [2:0] x_shift_offset_q;
     reg x_shift_left_q;
@@ -611,14 +611,14 @@ module riscc_cached_pipe #(
     // 0101S wwE: S selects a store, ww the width and E sign extension.
     wire d_typed = d_reg_mem & ~d_f5[2] & d_f5[1];
     wire d_reg_store = d_typed & d_f5[0];
-    wire d_mulh = HAS_MULH && d_register && d_f5[4] && !d_f5[3] &&
+    wire d_mullhu = HAS_MULLHU && d_register && d_f5[4] && !d_f5[3] &&
         d_f5[2] && !d_f5[0];
-    wire d_multiply = (d_reg_alu_group & (&d_f5[2:0])) | d_mulh | d_vshift;
+    wire d_multiply = (d_reg_alu_group & (&d_f5[2:0])) | d_mullhu | d_vshift;
     wire d_reg_alu = d_reg_alu_group & ~d_multiply;
     // FSL1/FSR1 use f5=10_001 with ooo[0] selecting right versus left.
     // Reserved functions in the group-10 plane may alias the same paths.
     wire d_funnel_group = d_f5[4] & ~d_f5[3] &
-        (!HAS_MULH || d_f5[0]);
+        (!HAS_MULLHU || d_f5[0]);
     wire d_funnel = d_register & d_funnel_group;
     wire d_vshift = HAS_VSH && d_funnel && d_bbb[1];
     wire d_shift_right = d_reg_mem & d_f5[2] & ~d_f5[1];
@@ -663,7 +663,7 @@ module riscc_cached_pipe #(
     // B is used by register ALU/LDX (bbb), stores (ddd), and funnels
     // (aaa). Other instructions ignore this port.
     wire d_src_b_is_ddd = ~d_class[1] | (d_f5[3] & d_f5[0]);
-    wire d_src_b_is_aaa = d_f5[4] & (!HAS_MULH || d_f5[0]) & !d_adds;
+    wire d_src_b_is_aaa = d_f5[4] & (!HAS_MULLHU || d_f5[0]) & !d_adds;
     wire [3:0] d_src_b = {1'b0,
         d_src_b_is_ddd ? d_ddd :
         d_src_b_is_aaa ? d_aaa : d_bbb};
@@ -701,7 +701,7 @@ module riscc_cached_pipe #(
         (!d_class[1] || !d_f5[4] || !d_f5[3] || d_bbb[0]);
     wire d_reads_ddd = d_store || d_funnel ||
         (d_imm_alu && (d_aaa[2] || d_aaa[1]));
-    wire d_reads_bbb = d_reg_alu_group || d_native_load || d_mulh;
+    wire d_reads_bbb = d_reg_alu_group || d_native_load || d_mullhu;
     wire match_aaa = d_aaa == x_dst_q[2:0];
     wire match_ddd = d_ddd == x_dst_q[2:0];
     wire match_bbb = d_bbb == x_dst_q[2:0];
@@ -737,7 +737,7 @@ module riscc_cached_pipe #(
             x_branch_q <= d_branch;
             x_imm_alu_q <= d_imm_alu;
             x_multiply_q <= d_multiply;
-            x_mulh_q <= d_mulh;
+            x_mullhu_q <= d_mullhu;
             x_vshift_q <= d_vshift;
             x_shift_high_q <= d_vshift && !d_shift_direction;
             x_bitop_q <= d_shift | d_funnel;
@@ -838,7 +838,7 @@ module riscc_cached_pipe #(
     );
 
     // Three Execute clocks capture operands, multiply and write a result.
-    // MULHU writes both halves; RC32's high word needs one more clock.
+    // MULLHU writes both halves; RC32's high word needs one more clock.
     reg [XLEN-1:0] mul_a_q, mul_b_q;
     reg mul_signed_q;
     // Zero-count variable shifts complete directly, so a multiplier shift
@@ -985,9 +985,9 @@ module riscc_cached_pipe #(
         x_ddd[2] | ((x_ddd[1] ? r0_negative_q : r0_zero_q) ^ x_ddd[0]);
 
     assign x_mul_start = normal_x & x_multiply_q & !variable_fast;
-    wire mul_low_commit = HAS_MULH && core_advance && in_mul && x_mulh_q;
+    wire mul_low_commit = HAS_MULLHU && core_advance && in_mul && x_mullhu_q;
     wire mul_high_cycle = FULL_PRODUCT && in_mul &&
-        (x_mulh_q || (XLEN == 32 && x_shift_high_q));
+        (x_mullhu_q || (XLEN == 32 && x_shift_high_q));
     wire iflush_start = normal_x && x_iflush_q;
     wire iflush_done = in_iflush && iflush_ack && !btb_clearing &&
         !i_pending_q && !data_pending_q;
@@ -1466,7 +1466,7 @@ module riscc_cached_pipe #(
                     prev_strong_q <= x_strong_q;
                     prev_trust_q <= x_trust_q;
                     prev_disagree_q <= x_disagree_q;
-                    prev_preserves_q <= !flags_from_execute && !(x_mulh_q && !(|x_instr_q[13:11]));
+                    prev_preserves_q <= !flags_from_execute && !(x_mullhu_q && !(|x_instr_q[13:11]));
                     verify_index_q <= x_index_q;
                 end
             end

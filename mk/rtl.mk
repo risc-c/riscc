@@ -82,7 +82,7 @@ CACHED_LOCAL_CASES := int32 softfloat libm32 matrix structures memory_copy memor
 .PHONY: cached-model-images
 cached-model-images:
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full \
-	  RISCC_TARGET_FEATURES='mulhu adds vsh' RISCC_TUNE=branch-fold RISCC_LIB_OPT=-O2 \
+	  RISCC_TARGET_FEATURES='mullhu adds vsh' RISCC_TUNE=branch-fold RISCC_LIB_OPT=-O2 \
 	  COMPILER_BUILD=$(CACHED_LOCAL_BUILD) BENCH_OPT_LEVELS=o2 \
 	  $(addprefix $(CACHED_LOCAL_BUILD)/benchmarks/o2/,$(addsuffix .bin,$(CACHED_LOCAL_CASES)))
 
@@ -110,10 +110,10 @@ endef
 build/bin/%.bin: test/test_riscc.asm test/flat.ld
 	$(call ASSEMBLE_IMAGE,test/test_riscc.asm,$*,,$(ASM_DEFINES_$*),test/flat.ld)
 
-EXTENSION_FLAGS_mulh := --mattr=+mulhu
+EXTENSION_FLAGS_mullhu := --mattr=+mullhu
 EXTENSION_FLAGS_muldiv := --mattr=+mdu
-EXTENSION_ASM_DEFINES_mulh := RISCC_MULHU
-EXTENSION_ASM_DEFINES_muldiv := RISCC_MDU RISCC_MULHU RISCC_DIVU
+EXTENSION_ASM_DEFINES_mullhu := RISCC_MULLHU
+EXTENSION_ASM_DEFINES_muldiv := RISCC_MDU RISCC_MULLHU RISCC_DIVREMU
 
 build/bin/full-%.bin: test/test_mdu.asm test/flat.ld
 	$(call ASSEMBLE_IMAGE,test/test_mdu.asm,full,$(EXTENSION_FLAGS_$*), \
@@ -199,7 +199,7 @@ fuzz: $(RISCC_SIM)
 	    --config $$profile \
 	    --cores $(FUZZ_CORE_ARG) --outdir build/fuzz/rc16 || exit; \
 	done
-	@for extension in mulh muldiv; do \
+	@for extension in mullhu muldiv; do \
 	  RISCC_SIM=$(abspath $(RISCC_SIM)) $(PYTHON) tools/riscc_fuzz.py \
 	    --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) \
 	    --jobs $(FUZZ_JOBS) \
@@ -212,7 +212,7 @@ fuzz: $(RISCC_SIM)
 
 fuzz-all: fuzz fuzz-rc32 fuzz-fast fuzz-fast32 fuzz-hf fuzz-cached fuzz-cached32
 
-HF_ATTRS := --mattr=+rc32,+mulhu,+adds,+vsh,+iflush
+HF_ATTRS := --mattr=+rc32,+mullhu,+adds,+vsh,+iflush
 build/hf-directed/hf.bin: test/test_hf.asm test/flat.ld | llvm-riscc
 	$(call ASSEMBLE_IMAGE,$<,full,$(HF_ATTRS),,test/flat.ld)
 
@@ -233,7 +233,7 @@ test-hf: $(RC32_FULL_ISA_IRQ_BIN) build/hf-directed/hf.bin test/riscc_hf_tb.v \
 
 fuzz-hf: $(RISCC_SIM) llvm-riscc
 	RISCC_SIM=$(abspath $(RISCC_SIM)) RISCC_LLVM_BIN=$(abspath $(LLVM_BIN)) \
-	  $(PYTHON) tools/riscc_fuzz.py --family rc32 --config full-mulh-vsh-adds-iflush \
+	  $(PYTHON) tools/riscc_fuzz.py --family rc32 --config full-mullhu-vsh-adds-iflush \
 	  --cores hf32 --campaign $(FUZZ_SEEDS) $(FUZZ_SEED_ARGS) --jobs $(FUZZ_JOBS) \
 	  --outdir build/fuzz/hf
 
@@ -275,7 +275,7 @@ test-rc32: $(RISCC_SIM) llvm-riscc \
 test-applications: test-rc16-application test-nano-application \
 		test-rc32-application build/test/rc16/native/full/16/tb
 	+$(MAKE) --no-print-directory RISCC_XLEN=16 PROFILE=full firmware
-	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mulhu firmware
+	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mullhu firmware
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_LIB_OPT=-O2 firmware
 	+$(MAKE) --no-print-directory RISCC_XLEN=32 PROFILE=full RISCC_TUNE=branch-fold firmware
 	MAKEFLAGS= $(PYTHON) test/application/check_build.py $(RISCC_SIM)
@@ -762,7 +762,7 @@ fuzz-cached32: $(RISCC_SIM) llvm-riscc
 
 .PHONY: fuzz-cached-extensions
 fuzz-cached-extensions: $(RISCC_SIM) llvm-riscc
-	@for config in full-mulh full-vsh full-mulh-vsh full-adds full-mulh-adds full-vsh-adds full-mulh-vsh-adds; do \
+	@for config in full-mullhu full-vsh full-mullhu-vsh full-adds full-mullhu-adds full-vsh-adds full-mullhu-vsh-adds; do \
 	  for family in fast rc32; do \
 	    case $$family in fast) cores=cached-dsp,cached-agilex-dsp;; \
 	      rc32) cores=cached32-dsp,cached32-agilex-dsp;; esac; \

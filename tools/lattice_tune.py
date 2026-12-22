@@ -50,10 +50,10 @@ def core_recipes(target, core):
 
 
 WIDE_CORES = tuple(f"wide{xlen}-{profile}" for xlen in (16, 32)
-                   for profile in ("min", "sys", "full", "mulh", "muldiv"))
+                   for profile in ("min", "sys", "full", "mullhu", "muldiv"))
 CORES = (
     "min", "sys", "full", "rc32-min", "rc32-sys", "rc32-full", "nano",
-    "mulh", "muldiv",
+    "mullhu", "muldiv",
     "fast-soft", "fast-dsp", "fast32-soft", "fast32-dsp",
     "cached-dsp",
     "cached32-dsp",
@@ -62,7 +62,7 @@ CORES = (
 ) + WIDE_CORES
 WIDTHS = (1, 2, 4, 8, 16)
 MATRIX_CORES = ("min", "sys", "full", "rc32-min", "rc32-sys", "rc32-full")
-OTHER_CORES = ("nano", "mulh", "muldiv",
+OTHER_CORES = ("nano", "mullhu", "muldiv",
                "fast-soft", "fast-dsp", "fast32-soft", "fast32-dsp",
                "cached-dsp",
                "cached32-dsp")
@@ -113,7 +113,7 @@ def core_spec(root: Path, target: str, core: str, width: int) -> CoreSpec:
         core = f"wide16-{core}"
     elif core in ("rc32-min", "rc32-sys", "rc32-full"):
         core = "serial32-" + core.removeprefix("rc32-")
-    elif core in ("mulh", "muldiv"):
+    elif core in ("mullhu", "muldiv"):
         if width != 16:
             raise ValueError(f"{core} supports only the native RC16 width 16")
         core = f"wide16-{core}"
@@ -130,7 +130,7 @@ def core_spec(root: Path, target: str, core: str, width: int) -> CoreSpec:
         xlen = int(core[4:6])
         profile_name = core[7:]
         profile = {"min": 0, "sys": 1}.get(profile_name, 2)
-        mdu = {"mulh": 1, "muldiv": 2}.get(profile_name, 0)
+        mdu = {"mullhu": 1, "muldiv": 2}.get(profile_name, 0)
         source = rtl / "riscc_wide.v"
         top = "riscc_wide"
         defines.extend(("RISCC_FMAX_WIDE", f"RISCC_FMAX_WIDE_XLEN={xlen}",

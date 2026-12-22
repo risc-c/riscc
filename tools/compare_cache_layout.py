@@ -227,7 +227,7 @@ fewer misses need not mean fewer cycles.
 ''', formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--iss', required=True, help='C++ riscc_sim executable')
     parser.add_argument('--xlen', type=int, required=True, choices=(16, 32))
-    parser.add_argument('--feature', action='append', choices=('mulhu', 'adds', 'vsh'), default=[])
+    parser.add_argument('--feature', action='append', choices=('mullhu', 'adds', 'vsh'), default=[])
     parser.add_argument('--max-insns', type=int, default=1000000, help='per image (default: 1000000)')
     region = parser.add_mutually_exclusive_group()
     region.add_argument('--window-load', type=lambda s: int(s, 0), help='load address delimiting measurement')

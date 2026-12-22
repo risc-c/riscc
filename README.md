@@ -44,7 +44,7 @@ overlaps loads with independent instructions and reaches **258.80 MHz** in
 uses branch folding and no caches. On Agilex 3, it reaches a median
 **300.39 MHz** in **708.2 ALMs** plus two DSPs.
 
-The four-stage RC32 Cached core with MULHU, ADDS and VSH uses **904.6 ALMs**
+The four-stage RC32 Cached core with MULLHU, ADDS and VSH uses **904.6 ALMs**
 and reaches **207.86 MHz** on Agilex 3 (medians over nine seeds). With
 adaptive branch folding and direct SRAM it delivers **4.1959 CoreMark/MHz**,
 ahead of both Arm Cortex-M4 (3.54) and
@@ -60,8 +60,8 @@ ahead of both Arm Cortex-M4 (3.54) and
 | [RISC-C RC32 Fast DSP](doc/HARDWARE.md#pipelined-core) | ECP5 | 811 LUT4 sites + 3 DSPs | 102.71 |
 | [RISC-C RC32 Fast A3](doc/HARDWARE.md#fixed-agilex-3-fast) | Agilex 3 | 397.6 ALMs + 2 DSPs | 258.80 |
 | [RISC-C RC32 HF](doc/HARDWARE.md#rc32-hf) | Agilex 3 | 708.2 ALMs + 2 DSPs | 300.39 |
-| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
-| [RISC-C RC32 Cached + MULHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
+| [RISC-C RC32 Cached + MULLHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | ECP5 | 2,286 LUT4 sites | 67.27 |
+| [RISC-C RC32 Cached + MULLHU + ADDS + VSH](doc/HARDWARE.md#cached-option-measurements) | Agilex 3 | 904.6 ALMs | 207.86 |
 | VexRiscv full (RV32IM) | Cyclone V | 1,166 ALMs | 141 |
 | VexRiscv full (RV32IM) | Artix-7 | 1,840 LUT6 sites | 199 |
 | PicoRV32 large (RV32IMC) | Kintex-7 | 2,019 LUT6 sites | — |
@@ -95,7 +95,7 @@ Its 100-iteration CoreMark run is not an official score.
 
 RC32 Fast and Cached use one-clock SRAM in RTL simulation. Fast runs the
 same base Full binaries on both FPGAs; load, multiply and shift timing differs.
-Cached uses a 32-entry BTB, MULHU + ADDS + VSH and `-mtune=branch-fold` for
+Cached uses a 32-entry BTB, MULLHU + ADDS + VSH and `-mtune=branch-fold` for
 speed builds. Both use Dhrystone `-O2`, tuned CoreMark `-O3` (5,000 iterations)
 and Embench `-O3`. Sizes compare Clang 23.1.7 images. The published Arm and
 VexRiscv full max perf scores use different memory systems, not a common SoC test.

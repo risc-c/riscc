@@ -4,7 +4,7 @@
 `default_nettype none
 module riscc_coremark_tb #(
     parameter integer CACHED = 0,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer ADDS = 0,
     parameter integer VSH = 0
 );
@@ -29,7 +29,7 @@ module riscc_coremark_tb #(
     reg [15:0] i_rdata = 0;
 
     generate if (CACHED != 0) begin : cached
-        riscc_cached #(.XLEN(32), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
+        riscc_cached #(.XLEN(32), .MULLHU(MULLHU), .ADDS(ADDS), .VSH(VSH)) dut (
             .clk(clk), .rst(rst), .irq(1'b0),
             .mem_cacheable(), .mem_addr(addr), .mem_wdata(wdata),
             .mem_wmask(sel), .mem_we(we), .mem_rdata(rdata),
@@ -45,7 +45,7 @@ module riscc_coremark_tb #(
         assign i_cyc = 0;
         assign i_stb = 0;
     end else begin : direct
-        riscc_cached_pipe #(.XLEN(32), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
+        riscc_cached_pipe #(.XLEN(32), .MULLHU(MULLHU), .ADDS(ADDS), .VSH(VSH)) dut (
             .clk(clk), .rst(rst), .irq(1'b0),
             .iflush_req(), .iflush_ack(1'b1), .imem_local(),
             .imem_addr(i_addr), .imem_rdata(i_rdata),
@@ -66,7 +66,7 @@ module riscc_coremark_tb #(
     end endgenerate
 
     initial begin
-        $display("COREMARK_FEATURES mulhu=%0d adds=%0d vsh=%0d", MULH, ADDS, VSH);
+        $display("COREMARK_FEATURES mullhu=%0d adds=%0d vsh=%0d", MULLHU, ADDS, VSH);
         for (n = 0; n < 32768; n = n + 1) memory[n] = 0;
         if (!$value$plusargs("IMAGE=%s", image_path)) $fatal(1, "missing +IMAGE");
         if (!$value$plusargs("MAX_CYCLES=%d", max_cycles)) max_cycles = 200000000;

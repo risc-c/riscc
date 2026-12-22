@@ -9,7 +9,7 @@
 // from the testbench while retaining the real TCM/cache routing logic.
 module riscc_cached_pipe #(
     parameter integer XLEN = 32,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0,
     parameter integer LOCAL_ADDR_BITS = 0,

@@ -4,7 +4,7 @@
 start:
         LDPC    r1, left
         LDPC    r2, right
-        MULHU   r3, r1, r2
+        MULLHU  r3, r1, r2
         LDPC    r4, product_low
         SUB     r0, r3, r4
         BNEZ    fail
@@ -14,7 +14,7 @@ start:
 
         ; rb may alias the high destination (ra).
         LDPC    r1, all_ones
-        MULHU   r3, r1, r1
+        MULLHU  r3, r1, r1
         LDI     r4, 1
         SUB     r0, r3, r4
         BNEZ    fail
@@ -25,7 +25,7 @@ start:
         ; rb may alias the low destination (rd); its old value is the source.
         LDPC    r1, left
         LDPC    r3, right
-        MULHU   r3, r1, r3
+        MULLHU  r3, r1, r3
         LDPC    r4, product_low
         SUB     r0, r3, r4
         BNEZ    fail
@@ -36,7 +36,7 @@ start:
         ; A high R0 result must survive the subsequent low-result write.
         LDI     r0, 1
         LDI     r2, 1
-        MULHU   r3, r0, r2
+        MULLHU  r3, r0, r2
         BNEZ    fail
         SUB     r0, r3, r2
         BNEZ    fail
@@ -44,7 +44,7 @@ start:
         ; A low R0 result must update the branch flags last.
         LDPC    r1, sign_bit
         LDI     r2, 2
-        MULHU   r0, r1, r2
+        MULLHU  r0, r1, r2
         BNEZ    fail
         LDI     r4, 1
         SUB     r0, r1, r4

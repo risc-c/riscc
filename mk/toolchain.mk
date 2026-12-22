@@ -53,7 +53,7 @@ LLVM_TESTS := \
 	external/llvm-project/clang/test/Driver/riscc-toolchain.c \
 	external/llvm-project/clang/test/Preprocessor/init-riscc.c \
 	external/llvm-project/clang/test/Modules/riscc-target-features.m \
-	external/llvm-project/clang/test/Modules/riscc-mulhu-feature.m \
+	external/llvm-project/clang/test/Modules/riscc-mullhu-feature.m \
 	$(wildcard external/llvm-project/lld/test/ELF/riscc-*)
 RISCC_CLANG := $(LLVM_BIN)/clang
 RISCC_AR := $(LLVM_BIN)/llvm-ar

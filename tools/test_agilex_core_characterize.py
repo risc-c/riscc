@@ -25,7 +25,7 @@ class ProjectConstraintsTests(unittest.TestCase):
             self.assertNotIn("set_multicycle_path", (directory / f"{profile}.sdc").read_text())
             if profile == "hf32":
                 self.assertIn("riscc_pipeline_shared.v", qsf)
-            compact = profile == "cached32_dsp_mulh-vsh-adds"
+            compact = profile == "cached32_dsp_mullhu-vsh-adds"
             self.assertEqual("MUX_RESTRUCTURE OFF" in qsf, compact)
             self.assertEqual('OPTIMIZATION_TECHNIQUE SPEED -to "cpu|cpu|shifter"' in qsf,
                              compact)
@@ -36,9 +36,9 @@ class ProjectConstraintsTests(unittest.TestCase):
 
     def test_cached_uses_selected_efficiency_recipe(self):
         periods = {
-            "": (3.75, 3.75), "_mulh": (3.75, 4.1), "_vsh": (3.65, 4.0),
-            "_mulh-vsh": (3.5, 3.65), "_adds": (4.0, 3.75),
-            "_mulh-adds": (3.8, 3.65), "_mulh-vsh-adds": (4.0, 3.75),
+            "": (3.75, 3.75), "_mullhu": (3.75, 4.1), "_vsh": (3.65, 4.0),
+            "_mullhu-vsh": (3.5, 3.65), "_adds": (4.0, 3.75),
+            "_mullhu-adds": (3.8, 3.65), "_mullhu-vsh-adds": (4.0, 3.75),
         }
         expected = {base + suffix: period
                     for suffix, pair in periods.items()
@@ -49,9 +49,9 @@ class ProjectConstraintsTests(unittest.TestCase):
         for _, profile, _, _, macros, _ in specs:
             with self.subTest(profile=profile):
                 mode = "HIGH PERFORMANCE EFFORT"
-                if profile in ("cached_dsp_mulh", "cached_dsp_vsh", "cached_dsp_mulh-vsh",
-                               "cached_dsp_mulh-vsh-adds", "cached32_dsp_vsh",
-                               "cached32_dsp_mulh-vsh", "cached32_dsp_mulh-adds"):
+                if profile in ("cached_dsp_mullhu", "cached_dsp_vsh", "cached_dsp_mullhu-vsh",
+                               "cached_dsp_mullhu-vsh-adds", "cached32_dsp_vsh",
+                               "cached32_dsp_mullhu-vsh", "cached32_dsp_mullhu-adds"):
                     mode += " WITH MAXIMUM PLACEMENT EFFORT"
                 self.check_project(profile, f"{expected[profile]:.3f}", mode, macros)
 
@@ -111,7 +111,7 @@ class ProjectConstraintsTests(unittest.TestCase):
             self.assertEqual(len(specs), 10)
             for name, profile, width, _, macros, _ in specs:
                 with self.subTest(family=family, name=name):
-                    area = width == 32 or profile in ("min", "sys", "mulh")
+                    area = width == 32 or profile in ("min", "sys", "mullhu")
                     self.check_project(profile, "4.000", "HIGH PERFORMANCE EFFORT", macros, area)
 
     def test_job_budget_does_not_start_concurrent_fitters(self):
@@ -210,7 +210,7 @@ class ProjectConstraintsTests(unittest.TestCase):
             with patch("agilex_core_characterize.subprocess.run"), \
                     patch("agilex_core_characterize.parse_results",
                           return_value=(500, 199.99)):
-                for profile in ("cached_dsp", "cached32_dsp_mulh", "fast_soft", "fast32_dsp"):
+                for profile in ("cached_dsp", "cached32_dsp_mullhu", "fast_soft", "fast32_dsp"):
                     spec = (profile, profile, 16, root / "core.v", (), root / "top.v")
                     with self.subTest(profile=profile), self.assertRaisesRegex(
                             RuntimeError, "misses the 200 MHz"):

@@ -1,4 +1,4 @@
-// Four-stage RC32 Full: MULHU, VSH, ADDS and IFLUSH.
+// Four-stage RC32 Full: MULLHU, VSH, ADDS and IFLUSH.
 // Separate synchronous instruction and single-outstanding data ports; no caches.
 `default_nettype none
 module riscc_hf (
@@ -222,7 +222,7 @@ module riscc_hf (
 
     // Capture both operands before either destination changes. Register the
     // two diagonal products and the DSP cross sum separately, then split the
-    // final addition at the word boundary. Only MULHU needs the high slot.
+    // final addition at the word boundary. Only MULLHU needs the high slot.
     reg x_mul, x_pair;
     reg [2:0] x_high_dst;
 `ifdef RISCC_FMAX_HF
@@ -265,7 +265,7 @@ module riscc_hf (
     always @(posedge clk)
         immediate_data <= dmem_rdata;
     wire [31:0] reply = m_load ? (pending ? dmem_rdata : immediate_data) : wb_data;
-    // Register the lane even for MULHU's low result, which does not step X.
+    // Register the lane even for MULLHU's low result, which does not step X.
     reg [1:0] lane;
     always @(posedge clk) if (capture)
         lane <= {a[1] && (x_byte || x_half), a[0] && x_byte};
@@ -288,7 +288,7 @@ module riscc_hf (
     wire [3:0] nonzero = {|reply[31:24], |reply[23:16], |reply[15:8], |reply[7:0]};
     wire commit_z = !(|(nonzero & m_mask));
 
-    // MULHU uses the ordinary adder in its final slot. Only the low
+    // MULLHU uses the ordinary adder in its final slot. Only the low
     // product needs a separate input to the writeback mux.
     wire [31:0] side = x_mul ? low_word : x_link ? {x_relative, 1'b0} : shifted;
     wire use_side = x_mul || x_shift || x_link;

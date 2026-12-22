@@ -91,16 +91,16 @@ cover_jmp8:
         FSL1    r4, r3
         FSR1    r4, r3
 
-.ifdef RISCC_MULHU
+.ifdef RISCC_MULLHU
         LDI16   r3, 0x1234
         LDI16   r4, 0x4321
-        MULHU   r5, r3, r4
+        MULLHU  r5, r3, r4
 .endif
-.ifdef RISCC_DIVU
+.ifdef RISCC_DIVREMU
         LDI     r5, 1
         LDI16   r4, 0x2345
         LDI16   r3, 0x0123
-        DIVU    r5, r4, r3
+        DIVREMU r5, r4, r3
 .endif
 
         ; S-bank moves, register calls/jumps, and long calls/jumps.  S1-S3 are

@@ -62,8 +62,8 @@ R_FUNC = {
     "OR": 0x05,
     "XOR": 0x06,
     "MUL": 0x07,
-    "DIVU": 0x10,
-    "MULHU": 0x14,
+    "DIVREMU": 0x10,
+    "MULLHU": 0x14,
     # The S operand is encoded in aaa so the RTL can reuse its existing
     # S-capable A read port and ordinary ALU adder.
     "ADDS": 0x18,
@@ -576,7 +576,7 @@ def encode_insn(op: str, operands: List[str], labels: Dict[str, int], pc: int,
 
     if op in (
         "ADD", "SUB", "AND", "OR", "XOR", "SLT", "SLTU", "MUL",
-        "DIVU", "MULHU",
+        "DIVREMU", "MULLHU",
     ):
         n_ops(3, f"{op} rd, ra, rb")
         return encode_word(enc_r(reg(operands[0]), reg(operands[1]), R_FUNC[op], reg(operands[2])))
@@ -769,7 +769,7 @@ def main() -> int:
         if args.profile == "full":
             defines.add("RISCC_SYS")
         if args.mdu:
-            defines.update(("RISCC_MDU", "RISCC_MULHU", "RISCC_DIVU"))
+            defines.update(("RISCC_MDU", "RISCC_MULLHU", "RISCC_DIVREMU"))
         if args.iflush:
             defines.add("RISCC_IFLUSH")
         if args.adds:

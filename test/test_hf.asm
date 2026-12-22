@@ -2,10 +2,10 @@
 .text
 .global start
 start:
-        ; test_rc32_mulh: rb aliases the low destination; consume both results.
+        ; test_rc32_mullhu: rb aliases the low destination; consume both results.
         LDPC    r1, left
         LDPC    r3, right
-        MULHU   r3, r1, r3
+        MULLHU  r3, r1, r3
         LDPC    r4, product_low
         SUB     r0, r3, r4
         BNEZ    fail

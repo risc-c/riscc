@@ -26,7 +26,7 @@ WIDE32_PROFILES := $(RC32_PROFILES) $(EXTENSIONS)
 WIDE32_RECIPE_min := compact-dch
 WIDE32_RECIPE_sys := compact-dc2
 WIDE32_RECIPE_full := compact-balanced
-WIDE32_RECIPE_mulh := compact-dc2x2
+WIDE32_RECIPE_mullhu := compact-dc2x2
 WIDE32_RECIPE_muldiv := compact-dch
 wide32_profile = $(if $(filter $(EXTENSIONS),$(1)),full,$(1))
 wide32_mdu = $(or $(EXTENSION_MDU_$(1)),0)
@@ -101,24 +101,24 @@ fast_setup = $(if $(filter flow%,$(1)),$(call fast_abc9,$(subst -, ,$(1))))
 # minimum-area recipe, timed recipe, heap timing weight, placement/router options.
 CACHED_MULTIPLIERS := dsp
 CACHED_MEASURE_RTL := $(abspath rtl/riscc_cached.v rtl/riscc_pipeline_shared.v)
-CACHED_EXTENSIONS := mulh vsh mulh-vsh adds mulh-adds mulh-vsh-adds
+CACHED_EXTENSIONS := mullhu vsh mullhu-vsh adds mullhu-adds mullhu-vsh-adds
 CACHED_RECIPE_cached_dsp              := abc2-dff abc2-dff 220 --tmg-ripup
-CACHED_RECIPE_cached_mulh             := abc2-dff dff      130
+CACHED_RECIPE_cached_mullhu           := abc2-dff dff      130
 CACHED_RECIPE_cached_vsh              := dff      dff       60 --placer-heap-alpha 0.4
-CACHED_RECIPE_cached_mulh-vsh         := dff      dff      220 --placer-heap-alpha 0.4
+CACHED_RECIPE_cached_mullhu-vsh       := dff      dff      220 --placer-heap-alpha 0.4
 CACHED_RECIPE_cached_adds             := default  abc2-dff  75 --tmg-ripup
-CACHED_RECIPE_cached_mulh-adds        := abc2-dff abc2     120
-CACHED_RECIPE_cached_mulh-vsh-adds    := default  default   60 --tmg-ripup
+CACHED_RECIPE_cached_mullhu-adds      := abc2-dff abc2     120
+CACHED_RECIPE_cached_mullhu-vsh-adds  := default  default   60 --tmg-ripup
 CACHED_RECIPE_cached32_dsp            := default  default   75 --tmg-ripup
-CACHED_RECIPE_cached32_mulh           := default  abc2-dff  80
+CACHED_RECIPE_cached32_mullhu         := default  abc2-dff  80
 CACHED_RECIPE_cached32_vsh            := default  abc2     220
-CACHED_RECIPE_cached32_mulh-vsh       := dff      abc2-dff  95
+CACHED_RECIPE_cached32_mullhu-vsh     := dff      abc2-dff  95
 CACHED_RECIPE_cached32_adds           := dff      abc2     300 --placer-heap-alpha 0.5
-CACHED_RECIPE_cached32_mulh-adds      := default  abc2     200
-CACHED_RECIPE_cached32_mulh-vsh-adds  := default  default  100 --tmg-ripup
+CACHED_RECIPE_cached32_mullhu-adds    := default  abc2     200
+CACHED_RECIPE_cached32_mullhu-vsh-adds := default  default  100 --tmg-ripup
 cached_options = $(AREA_RECIPE_OPTIONS_$(word $(if $(filter timed,$(3)),2,1),$(CACHED_RECIPE_$(1)_$(2))))
 cached_placement = --placer-heap-timingweight $(wordlist 3,5,$(CACHED_RECIPE_$(1)_$(2)))
-cached_mulh = $(if $(findstring mulh,$(1)),1,0)
+cached_mullhu = $(if $(findstring mullhu,$(1)),1,0)
 cached_vsh = $(if $(findstring vsh,$(1)),1,0)
 cached_adds = $(if $(findstring adds,$(1)),1,0)
 
@@ -444,11 +444,11 @@ $(foreach pipeline,$(CACHED_PIPELINES),$(foreach extension,$(CACHED_EXTENSIONS),
       -DRISCC_ECP5 $(CACHED_MEASURE_RTL), \
       $(call cached_options,$(pipeline),$(extension),$(memory)),riscc_cached, \
       chparam -set XLEN $(if $(filter cached32,$(pipeline)),32,16) \
-        -set MULH $(call cached_mulh,$(extension)) -set VSH $(call cached_vsh,$(extension)) \
+        -set MULLHU $(call cached_mullhu,$(extension)) -set VSH $(call cached_vsh,$(extension)) \
         -set ADDS $(call cached_adds,$(extension)) riscc_cached;))) \
   $(eval $(call ECP5_FMAX,build/fmax/ecp5/$(pipeline)/dsp-$(extension).mhz, \
     -DRISCC_ECP5 -DRISCC_FMAX_$(if $(filter cached32,$(pipeline)),CACHED32,CACHED) \
-    -DRISCC_FMAX_CACHED_MULH=$(call cached_mulh,$(extension)) \
+    -DRISCC_FMAX_CACHED_MULLHU=$(call cached_mullhu,$(extension)) \
     -DRISCC_FMAX_CACHED_VSH=$(call cached_vsh,$(extension)) \
     -DRISCC_FMAX_CACHED_ADDS=$(call cached_adds,$(extension)) $(CACHED_MEASURE_RTL), \
     $(call cached_options,$(pipeline),$(extension),timed),$(PIPELINE_TARGET_MHZ), \

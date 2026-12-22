@@ -63,11 +63,11 @@ FAILBASE = 0x0B00         # fail codes 0x0B01.. per checked item
 NANO_CONFIGS = ("nano",)
 RC32_CONFIGS = ("min", "sys", "full")
 RC32_WIDTHS = (1, 2, 4, 8, 16)
-RC16_CONFIGS = ("min", "sys", "full", "full-mulh", "full-muldiv")
-CACHED_CONFIGS = ("full", "full-mulh", "full-vsh", "full-mulh-vsh",
-                  "full-adds", "full-mulh-adds", "full-vsh-adds",
-                  "full-mulh-vsh-adds")
-HF_CONFIG = "full-mulh-vsh-adds-iflush"
+RC16_CONFIGS = ("min", "sys", "full", "full-mullhu", "full-muldiv")
+CACHED_CONFIGS = ("full", "full-mullhu", "full-vsh", "full-mullhu-vsh",
+                  "full-adds", "full-mullhu-adds", "full-vsh-adds",
+                  "full-mullhu-vsh-adds")
+HF_CONFIG = "full-mullhu-vsh-adds-iflush"
 HF_CORE = "hf32"
 SERIAL16_WIDTHS = (1, 2, 4, 8)
 
@@ -115,9 +115,9 @@ def parse_config(config):
         "shifts": profile == "full",
         "long_calls": profile in ("sys", "full"),
         "full": profile == "full",
-        "mulhu": bool(extensions & {"mulh", "muldiv"}),
-        "divu": "muldiv" in extensions,
-        "mdu": bool(extensions & {"mulh", "muldiv"}),
+        "mullhu": bool(extensions & {"mullhu", "muldiv"}),
+        "divremu": "muldiv" in extensions,
+        "mdu": bool(extensions & {"mullhu", "muldiv"}),
         "vsh": "vsh" in extensions,
         "adds": "adds" in extensions,
     }
@@ -133,8 +133,8 @@ class Gen:
         self.shifts = cfg["shifts"]
         self.long_calls = cfg["long_calls"]
         self.full = cfg["full"]
-        self.mulhu = cfg["mulhu"]
-        self.divu = cfg["divu"]
+        self.mullhu = cfg["mullhu"]
+        self.divremu = cfg["divremu"]
         self.vsh = cfg["vsh"]
         self.adds = cfg["adds"]
         self.label = 0
@@ -186,7 +186,7 @@ class Gen:
         return ["    ADDS  r%d, S%d, r%d" % (rd, sreg, rb)]
 
     def op_mdu(self):
-        if self.divu and self.rng.random() < 0.5:
+        if self.divremu and self.rng.random() < 0.5:
             rr, rq, rb = self.rng.sample(range(1, 7), 3)
             divisor = self.rng.randint(1, 0xffff)
             remainder = self.rng.randrange(divisor)
@@ -195,7 +195,7 @@ class Gen:
                 "    LDI16 r%d, 0x%04X" % (rr, remainder),
                 "    LDI16 r%d, 0x%04X" % (rq, quotient),
                 "    LDI16 r%d, 0x%04X" % (rb, divisor),
-                "    DIVU  r%d, r%d, r%d" % (rr, rq, rb),
+                "    DIVREMU  r%d, r%d, r%d" % (rr, rq, rb),
             ]
         low, high = self.rng.sample(range(1, 7), 2)
         source = self.rng.randint(1, 6)
@@ -204,7 +204,7 @@ class Gen:
         lines = ["    LDI16 r%d, 0x%04X" % (high, high_value)]
         if source != high:
             lines.append("    LDI16 r%d, 0x%04X" % (source, source_value))
-        lines.append("    MULHU r%d, r%d, r%d" % (low, high, source))
+        lines.append("    MULLHU r%d, r%d, r%d" % (low, high, source))
         return lines
 
     def op_mem(self):
@@ -345,11 +345,11 @@ class Gen:
                 "    SRAI  r4, r2, 4",
                 "    MUL   r4, r1, r2",
             ]
-        if self.mulhu:
+        if self.mullhu:
             lines += [
                 "    LDI16 r3, 0x1234",
                 "    LDI16 r4, 0x4321",
-                "    MULHU r5, r3, r4",
+                "    MULLHU r5, r3, r4",
             ]
         if self.vsh:
             # Directed count coverage for the compact two-operand form.
@@ -366,12 +366,12 @@ class Gen:
                 "    LDI16 r4, 3",
                 vshift_asm(4, 4, 7, "word"),
             ]
-        if self.divu:
+        if self.divremu:
             lines += [
                 "    LDI   r3, 1",
                 "    LDI16 r4, 0x2345",
                 "    LDI16 r5, 0x0123",
-                "    DIVU  r3, r4, r5",
+                "    DIVREMU  r3, r4, r5",
             ]
         if self.sys:
             long_sub = self.new_label("cover_long_sub")
@@ -406,7 +406,7 @@ class Gen:
             elif k < 0.90 and self.adds:
                 lines = self.op_adds()
             elif k < 0.90 and self.full:
-                lines = self.op_mdu() if self.mulhu and self.rng.random() < 0.5 \
+                lines = self.op_mdu() if self.mullhu and self.rng.random() < 0.5 \
                     else self.op_mul()
             else:
                 lines = self.op_sreg()
@@ -810,8 +810,8 @@ class RC32Gen:
         self.config = config
         self.sys = cfg["sys"]
         self.full = cfg["full"]
-        self.mulhu = cfg["mulhu"]
-        self.divu = cfg["divu"]
+        self.mullhu = cfg["mullhu"]
+        self.divremu = cfg["divremu"]
         self.vsh = cfg["vsh"]
         self.adds = cfg["adds"]
         self.label = 0
@@ -900,20 +900,20 @@ class RC32Gen:
         return lines
 
     def op_mdu(self):
-        if self.divu and self.rng.random() < 0.5:
+        if self.divremu and self.rng.random() < 0.5:
             remainder, quotient, source = self.rng.sample(range(7), 3)
             divisor = self.rng.randint(1, 0xffffffff)
             lines = self.literal_value("r%d" % remainder, self.rng.randrange(divisor))
             lines += self.literal_value("r%d" % quotient, self.rng.getrandbits(32))
             lines += self.literal_value("r%d" % source, divisor)
-            lines.append("    divu  r%d, r%d, r%d" % (remainder, quotient, source))
+            lines.append("    divremu  r%d, r%d, r%d" % (remainder, quotient, source))
             return lines
         low, high = self.rng.sample(range(7), 2)
         source = self.rng.randrange(7)
         lines = self.literal_value("r%d" % high, self.rng.getrandbits(32))
         if source != high:
             lines += self.literal_value("r%d" % source, self.rng.getrandbits(32))
-        lines.append("    mulhu r%d, r%d, r%d" % (low, high, source))
+        lines.append("    mullhu r%d, r%d, r%d" % (low, high, source))
         return lines
 
     def op_ie_window(self):
@@ -924,7 +924,7 @@ class RC32Gen:
         while True:
             chance = self.rng.random()
             if chance < 0.40:
-                lines = (self.op_mdu() if self.mulhu and self.rng.random() < 0.5
+                lines = (self.op_mdu() if self.mullhu and self.rng.random() < 0.5
                          else self.op_alu())
             elif chance < 0.70:
                 lines = self.op_imm()
@@ -1074,18 +1074,18 @@ class RC32Gen:
                 *self.literal_value("r4", 3),
                 vshift_asm(4, 4, 7, "short"),
             ]
-        if self.mulhu:
+        if self.mullhu:
             lines += self.literal_value("r1", 0xffffffff)
-            lines += ["    mulhu r3, r1, r1"]  # rb == ra
+            lines += ["    mullhu r3, r1, r1"]  # rb == ra
             lines += self.literal_value("r1", 0x80000000)
-            lines += ["    ldi   r3, 2", "    mulhu r3, r1, r3"]  # rb == rd
-            lines += ["    ldi   r0, 1", "    mulhu r3, r0, r0",
-                      "    mulhu r0, r1, r3"]
-        if self.divu:
+            lines += ["    ldi   r3, 2", "    mullhu r3, r1, r3"]  # rb == rd
+            lines += ["    ldi   r0, 1", "    mullhu r3, r0, r0",
+                      "    mullhu r0, r1, r3"]
+        if self.divremu:
             lines += self.literal_value("r3", 0x12345678)
             lines += self.literal_value("r1", 0x9abcdef0)
             lines += self.literal_value("r2", 0x80000001)
-            lines += ["    divu  r3, r1, r2"]
+            lines += ["    divremu  r3, r1, r2"]
         return lines
 
     def body(self):
@@ -1222,8 +1222,8 @@ def llvm_rc32_tools():
 def assemble_rc32(asm_path, bin_path, config):
     mc, lld, objcopy = llvm_rc32_tools()
     cfg = parse_config(config)
-    features = "+rc32" + (",+mdu" if cfg["divu"] else
-                          ",+mulhu" if cfg["mulhu"] else "")
+    features = "+rc32" + (",+mdu" if cfg["divremu"] else
+                          ",+mullhu" if cfg["mullhu"] else "")
     if cfg["adds"]:
         features += ",+adds"
     if config == HF_CONFIG:
@@ -1413,7 +1413,7 @@ def trace_supported(family, core):
     return (family == "nano" and core in ("nano", "nano-ecp5", "nano-ecp5-ram")) or (
         family == "rc16" and core in (
             "rc16-1", "rc16-2", "rc16-4", "rc16-8", "rc16-16",
-            "rc16-mulh", "rc16-muldiv") or
+            "rc16-mullhu", "rc16-muldiv") or
         family == "rc16" and core in
         tuple("serial16-%d" % width for width in SERIAL16_WIDTHS)) or (
         family == "rc32" and core in
@@ -1439,8 +1439,8 @@ def sim_base_args(family, config, image, fast_iss):
                      "--rc32-full")
         args = [fast_iss, image, rc32_flag]
         cfg = parse_config(config)
-        if cfg["mulhu"]:
-            args.append("--mdu" if cfg["divu"] else "--mulhu")
+        if cfg["mullhu"]:
+            args.append("--mdu" if cfg["divremu"] else "--mullhu")
         if cfg["vsh"]:
             args.append("--vsh")
         if cfg["adds"]:
@@ -1457,8 +1457,8 @@ def sim_base_args(family, config, image, fast_iss):
         args.append("--min")
     if cfg["full"]:
         args.append("--full")
-    if cfg["mulhu"]:
-        args.append("--mdu" if cfg["divu"] else "--mulhu")
+    if cfg["mullhu"]:
+        args.append("--mdu" if cfg["divremu"] else "--mullhu")
     if cfg["vsh"]:
         args.append("--vsh")
     if cfg["adds"]:
@@ -1754,9 +1754,9 @@ def build_tb(core, family, config, outdir):
     generic_rc32 = family == "rc32" and (
         core.startswith("serial32-") or
         core in tuple("rc32-%d" % width for width in RC32_WIDTHS))
-    if core in ("wide16", "wide32", "rc16-16", "rc16-mulh", "rc16-muldiv"):
+    if core in ("wide16", "wide32", "rc16-16", "rc16-mullhu", "rc16-muldiv"):
         cfg = parse_config(config)
-        if core in ("rc16-mulh", "rc16-muldiv"):
+        if core in ("rc16-mullhu", "rc16-muldiv"):
             required = "full-" + core.removeprefix("rc16-")
             if config != required:
                 raise ValueError("%s requires --config %s" % (core, required))
@@ -1767,7 +1767,7 @@ def build_tb(core, family, config, outdir):
         rtl = os.path.join(RTL, "riscc_wide.v")
         defs = ["-GXLEN=%d" % (16 if family == "rc16" else 32),
                 "-GPROFILE=%d" % ("min", "sys", "full").index(cfg["profile"]),
-                "-GMDU=%d" % (2 if cfg["divu"] else int(cfg["mulhu"]))]
+                "-GMDU=%d" % (2 if cfg["divremu"] else int(cfg["mullhu"]))]
     elif generic_rc16 or generic_rc32:
         width = int(core.rsplit("-", 1)[1])
         widths = SERIAL16_WIDTHS if family == "rc16" else RC32_WIDTHS
@@ -1800,7 +1800,7 @@ def build_tb(core, family, config, outdir):
         defs = ([] if "agilex" in core else
                 ["-DRISCC_ECP5", "-DRISCC_FAST_BLOCK_RF"])
         defs.append("-GXLEN=%d" % (32 if core.startswith("cached32-") else 16))
-        defs += ["-GMULH=%d" % int(cfg["mulhu"]),
+        defs += ["-GMULLHU=%d" % int(cfg["mullhu"]),
                  "-GVSH=%d" % int(cfg["vsh"]),
                  "-GADDS=%d" % int(cfg["adds"])]
     elif core == HF_CORE:
@@ -1934,7 +1934,7 @@ def main():
     if args.config is not None and args.config not in valid_configs:
         ap.error("--config must be one of: %s" % ", ".join(valid_configs))
     requested_cores = args.cores.split(",") if args.cores else None
-    if (args.config in ("full-vsh", "full-mulh-vsh") and requested_cores and
+    if (args.config in ("full-vsh", "full-mullhu-vsh") and requested_cores and
             not all(core.startswith(("cached-", "cached32-"))
                     for core in requested_cores)):
         ap.error("VSH configurations require cached cores")
@@ -1948,7 +1948,7 @@ def main():
     if (args.family == "rc32" and args.config not in (None, HF_CONFIG, *RC32_CONFIGS)
             and not (requested_cores and
                      ((requested_cores == ["wide32"] and
-                       args.config in ("full-mulh", "full-muldiv")) or
+                       args.config in ("full-mullhu", "full-muldiv")) or
                       all(c.startswith("cached32-") for c in requested_cores)))):
         ap.error("RC32 extension configurations require cached32 cores or wide32 MDU")
     if args.random_seed and args.base_seed is not None:
@@ -1984,7 +1984,7 @@ def main():
             elif args.family == "rc32":
                 if config == HF_CONFIG:
                     cores = [HF_CORE]
-                elif config in ("full-mulh", "full-muldiv"):
+                elif config in ("full-mullhu", "full-muldiv"):
                     cores = ["wide32"]
                 elif config in RC32_CONFIGS:
                     cores = ["rc32-%d" % width for width in RC32_WIDTHS]
@@ -1995,11 +1995,11 @@ def main():
                     cores = ["fast-soft", "fast-dsp", "fast-agilex-soft", "fast-agilex-dsp"]
                 else:
                     cores = ["cached-dsp", "cached-agilex-dsp"]
-            elif config in ("full-mulh", "full-vsh", "full-mulh-vsh",
-                            "full-adds", "full-mulh-adds", "full-vsh-adds",
-                            "full-mulh-vsh-adds"):
-                if config == "full-mulh":
-                    cores = ["rc16-mulh"]
+            elif config in ("full-mullhu", "full-vsh", "full-mullhu-vsh",
+                            "full-adds", "full-mullhu-adds", "full-vsh-adds",
+                            "full-mullhu-vsh-adds"):
+                if config == "full-mullhu":
+                    cores = ["rc16-mullhu"]
                 else:
                     cores = ["cached-dsp", "cached-agilex-dsp"]
             elif config == "full-muldiv":

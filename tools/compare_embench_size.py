@@ -146,27 +146,27 @@ def feature_metadata(config: Path) -> tuple[list[str], list[str], dict[str, bool
     """Read target flags/features from the required make-emitted config."""
     lines = config.read_text().splitlines()
     flags = shlex.split(lines[0]) if lines else []
-    states = {"mulhu": False, "mdu": False, "adds": False, "vsh": False}
+    states = {"mullhu": False, "mdu": False, "adds": False, "vsh": False}
     families = {"-mmdu": "mdu", "-mno-mdu": "mdu",
-                "-mmulhu": "mulhu", "-mno-mulhu": "mulhu",
+                "-mmullhu": "mullhu", "-mno-mullhu": "mullhu",
                 "-madds": "adds", "-mno-adds": "adds",
                 "-mvsh": "vsh", "-mno-vsh": "vsh"}
     last = {families[flag]: i for i, flag in enumerate(flags) if flag in families}
-    # Resolve the last MDU/MULHU settings in Clang's order. ADDS and VSH are
+    # Resolve the last `mdu`/`mullhu` feature settings in Clang's order. ADDS and VSH are
     # independent, so only the last setting of each matters.
     for i, flag in enumerate(flags):
         if flag not in families or i != last[families[flag]]:
             continue
         if flag == "-mmdu":
             states["mdu"] = True
-            states["mulhu"] = True
-        elif flag == "-mmulhu":
-            states["mulhu"] = True
+            states["mullhu"] = True
+        elif flag == "-mmullhu":
+            states["mullhu"] = True
         elif flag == "-mno-mdu":
             states["mdu"] = False
-        elif flag == "-mno-mulhu":
+        elif flag == "-mno-mullhu":
             states["mdu"] = False
-            states["mulhu"] = False
+            states["mullhu"] = False
         elif flag == "-madds":
             states["adds"] = True
         elif flag == "-mno-adds":
@@ -329,7 +329,7 @@ def row_for_image(bench: str, target: Target, opt: str, elf: Path, flat: Path,
         "target_flags": list(target.flags),
         "target_features": [],
         "target_feature_states": {
-            "mulhu": False, "mdu": False, "adds": False, "vsh": False,
+            "mullhu": False, "mdu": False, "adds": False, "vsh": False,
         },
         "commands": [" ".join(command), f"{OBJCOPY} -O binary {elf} {flat}"],
         "log": str(log.relative_to(ROOT)),
@@ -390,8 +390,8 @@ def validate_rc32_row(row: dict, simulator: Path) -> None:
     log = ROOT / row["log"]
     command = [str(simulator), str(image), "--rc32-full", "--max-insns",
                "500000000", "--require-result"]
-    if any(feature in row.get("target_features", []) for feature in ("mulhu", "mdu")):
-        command.append("--mulhu")
+    if any(feature in row.get("target_features", []) for feature in ("mullhu", "mdu")):
+        command.append("--mullhu")
     if "adds" in row.get("target_features", []):
         command.append("--adds")
     if "vsh" in row.get("target_features", []):

@@ -44,7 +44,7 @@ def native_memh(image: Path) -> Path:
 
 def run_core(core_name: str, testbench: Path, image: Path, memh: Path | None,
              max_cycles: int, timeout: float, native: bool,
-             mulhu: bool = False, adds: bool = False,
+             mullhu: bool = False, adds: bool = False,
              vsh: bool = False, xlen: int = 16) -> tuple[dict, str]:
     if not testbench.is_file() or not testbench.stat().st_mode & 0o111:
         raise FileNotFoundError(f"missing or non-executable RTL testbench: {testbench}")
@@ -79,7 +79,7 @@ def run_core(core_name: str, testbench: Path, image: Path, memh: Path | None,
                 if line.startswith("BENCHMARK_FEATURES")
             ]
             expected = (
-                f"BENCHMARK_FEATURES mulhu={int(mulhu)} adds={int(adds)} vsh={int(vsh)}"
+                f"BENCHMARK_FEATURES mullhu={int(mullhu)} adds={int(adds)} vsh={int(vsh)}"
             )
             if feature_lines != [expected]:
                 result["status"] = "FAIL"
@@ -147,7 +147,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, required=True)
     parser.add_argument("--xlen", type=int, required=True)
     parser.add_argument("--profile", required=True)
-    parser.add_argument("--mulhu", action="store_true",
+    parser.add_argument("--mullhu", action="store_true",
                         help="record paired multiply-high/low in this comparison")
     parser.add_argument("--adds", action="store_true",
                         help="record ADD with an S-register source in this comparison")
@@ -181,7 +181,7 @@ def main() -> int:
                     try:
                         result, output = run_core(
                             core_name, testbench, image, memh, args.max_cycles,
-                            args.timeout, native, args.mulhu, args.adds, args.vsh, args.xlen,
+                            args.timeout, native, args.mullhu, args.adds, args.vsh, args.xlen,
                         )
                     except FileNotFoundError as exc:
                         print(exc, file=sys.stderr)
@@ -201,7 +201,7 @@ def main() -> int:
     document = {
         "xlen": args.xlen,
         "profile": args.profile,
-        "target_features": (["mulhu"] if args.mulhu else []) +
+        "target_features": (["mullhu"] if args.mullhu else []) +
                            (["adds"] if args.adds else []) +
                            (["vsh"] if args.vsh else []),
         "max_cycles": args.max_cycles,

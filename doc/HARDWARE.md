@@ -177,14 +177,14 @@ path has [two clocks to settle](../rtl/riscc_fast_a3.sdc).
 
 ### RC32 HF
 
-[HF](../rtl/riscc_hf.v) implements RC32 Full with `MULHU`, `VSH`, `ADDS`
-and `IFLUSH`, but no `DIVU`. It has separate instruction and data ports
+[HF](../rtl/riscc_hf.v) implements RC32 Full with `MULLHU`, `VSH`, `ADDS`
+and `IFLUSH`, but no `DIVREMU`. It has separate instruction and data ports
 and no caches.
 
 The four stages are Fetch, Decode, Execute and Memory/Writeback. Forwarding
 lets dependent additions run at one per clock. With a one-clock data response,
 an independent instruction can execute immediately after a load. A dependent
-instruction waits one clock. `MUL` takes four Execute clocks and `MULHU`
+instruction waits one clock. `MUL` takes four Execute clocks and `MULLHU`
 takes five.
 
 Fetch looks up a 32-entry branch target buffer in parallel with instruction
@@ -491,8 +491,8 @@ Wide Full supports three [multiply/divide configurations](RISC-C-ISA.md#appendix
 | Variant | Parameter | Multiply/divide instructions |
 |---|---|---|
 | Full | `MDU=0` | MUL |
-| Full + MulH | `MDU=1` | MUL, MULHU |
-| Full + MulDiv | `MDU=2` | MUL, MULHU, DIVU |
+| Full + MULLHU | `MDU=1` | MUL, MULLHU |
+| Full + MulDiv | `MDU=2` | MUL, MULLHU, DIVREMU |
 
 ```sh
 make test-core PROFILE=sys WIDTH=16
@@ -509,7 +509,7 @@ clocks. RC32 skips redundant leading Booth digits: `MUL rd, ra, rb` takes
 5, 7 or 10 clocks when `ra` fits in 6, 10 or 16 signed bits, respectively,
 and 17 otherwise. Both variants shift in fabric, using 1- or 2-bit steps
 on ECP5 and 1-, 2- or 4-bit steps on Agilex 3.
-On Cached, `MULH=1` enables `MULHU`.
+On Cached, `MULLHU=1` enables `MULLHU`.
 See [Cached options](#experimental-cached-extensions) for ADDS and VSH.
 
 The reference targets are ECP5 and Agilex 3. `make help` lists build
@@ -559,8 +559,8 @@ Cached uses local SRAM or cache hits, with room for write-through stores.
 | `FSL1` | — | `3S + P + 2` | 4; 3 with MulDiv | 1 | 1 |
 | Fabric `MUL` | — | `(L + 2)S + P + 2` | `L + 3` | 9 RC16; 5/7/10/17 RC32 | — |
 | DSP `MUL` | — | — | — | 2 ECP5, 3 Agilex | 3 |
-| `MULHU`, MulH/MulDiv | — | — | `L + 4` | — | 4 with `MULH=1` |
-| `DIVU`, MulDiv | — | — | `3L + 3` | — | — |
+| `MULLHU` | — | — | `L + 4` with `MDU=1` or `2` | — | 4 with `MULLHU=1` |
+| `DIVREMU` | — | — | `3L + 3` with `MDU=2` | — | — |
 
 `L = XLEN`, `W` = serial datapath width, `S = L/W`, `H = L/16`.
 `n = 1–8` for immediate shifts.
@@ -595,7 +595,7 @@ excludes program and data memory, peripherals and board logic. Cached uses
 `SRAM_ADDR_BITS=0` for core measurements. See the [board builds](#5-board-builds-and-demos)
 for the cost of a complete system with local SRAM.
 
-RC16 `/16` and RC32 `/32` are Wide; narrower datapaths are Serial. MulH and
+RC16 `/16` and RC32 `/32` are Wide; narrower datapaths are Serial. MULLHU and
 MulDiv are full-width Full-profile options. A dash marks an unsupported
 configuration.
 
@@ -622,12 +622,12 @@ Efficiency pairs throughput with area from the same route before taking the medi
 | RC16 Min | 120 | 138 | 167 | 183 | 226 | — |
 | RC16 Sys | 137 | 155 | 186 | 213 | 243 | — |
 | RC16 Full | 161 | 183 | 219 | 281 | 302 | — |
-| RC16 Full + MulH | — | — | — | — | 312 | — |
+| RC16 Full + MULLHU | — | — | — | — | 312 | — |
 | RC16 Full + MulDiv | — | — | — | — | 344 | — |
 | RC32 Min | 141 | 154 | 184 | 199 | 278 | 345 |
 | RC32 Sys | 165 | 177 | 208 | 229 | 313 | 368 |
 | RC32 Full | 190 | 212 | 247 | 279 | 381 | 464 |
-| RC32 Full + MulH | — | — | — | — | — | 471 |
+| RC32 Full + MULLHU | — | — | — | — | — | 471 |
 | RC32 Full + MulDiv | — | — | — | — | — | 521 |
 
 | ECP5 LUT4 sites (LUTRAM RF included) | /1 | /2 | /4 | /8 | /16 | /32 |
@@ -635,12 +635,12 @@ Efficiency pairs throughput with area from the same route before taking the medi
 | RC16 Min | 163 | 180 | 204 | 216 | 250 | — |
 | RC16 Sys | 179 | 195 | 223 | 247 | 267 | — |
 | RC16 Full | 201 | 224 | 256 | 315 | 326 | — |
-| RC16 Full + MulH | — | — | — | — | 336 | — |
+| RC16 Full + MULLHU | — | — | — | — | 336 | — |
 | RC16 Full + MulDiv | — | — | — | — | 368 | — |
 | RC32 Min | 220 | 234 | 261 | 266 | 343 | 393 |
 | RC32 Sys | 245 | 261 | 289 | 297 | 379 | 416 |
 | RC32 Full | 271 | 293 | 327 | 348 | 447 | 512 |
-| RC32 Full + MulH | — | — | — | — | — | 519 |
+| RC32 Full + MULLHU | — | — | — | — | — | 519 |
 | RC32 Full + MulDiv | — | — | — | — | — | 569 |
 
 | Agilex 3 ALMs (MLAB RF included) | /1 | /2 | /4 | /8 | /16 | /32 |
@@ -648,12 +648,12 @@ Efficiency pairs throughput with area from the same route before taking the medi
 | RC16 Min | 84.9 | 90.9 | 99.4 | 110.4 | 110.8 | — |
 | RC16 Sys | 97.1 | 103.1 | 107.3 | 121.6 | 112.2 | — |
 | RC16 Full | 107.1 | 117.7 | 118.7 | 147.4 | 147.9 | — |
-| RC16 Full + MulH | — | — | — | — | 143.1 | — |
+| RC16 Full + MULLHU | — | — | — | — | 143.1 | — |
 | RC16 Full + MulDiv | — | — | — | — | 187.6 | — |
 | RC32 Min | 106.4 | 111.6 | 120.4 | 132.7 | 176.9 | 176.4 |
 | RC32 Sys | 120.9 | 126.1 | 132.3 | 144.0 | 193.9 | 186.5 |
 | RC32 Full | 129.7 | 138.5 | 150.6 | 167.0 | 222.6 | 226.5 |
-| RC32 Full + MulH | — | — | — | — | — | 231.5 |
+| RC32 Full + MULLHU | — | — | — | — | — | 231.5 |
 | RC32 Full + MulDiv | — | — | — | — | — | 264.2 |
 
 | Nano, Fast, and Cached area | ECP5 block-RF LUT4 sites | ECP5 LUTRAM-RF sites | ECP5 timed sites | Agilex 3 ALMs needed, RF included |
@@ -692,7 +692,7 @@ Default Cached uses one / three DSPs on ECP5 and one / two on Agilex. Area
 includes both 2 KiB caches, their tags, and the RF. Cache data uses two memory
 blocks; tags, valid bits and the RF use LUTRAM on ECP5 and MLABs on Agilex.
 See [Cached option measurements](#cached-option-measurements) for optional
-arithmetic configurations, including MULHU.
+arithmetic configurations, including MULLHU.
 
 ### Clock rate
 
@@ -701,12 +701,12 @@ arithmetic configurations, including MULHU.
 | RC16 Min | 90.47 | 89.26 | 76.53 | 82.41 | 82.86 | — |
 | RC16 Sys | 89.68 | 86.20 | 76.68 | 82.76 | 84.44 | — |
 | RC16 Full | 86.66 | 84.53 | 75.53 | 77.94 | 82.75 | — |
-| RC16 Full + MulH | — | — | — | — | 81.22 | — |
+| RC16 Full + MULLHU | — | — | — | — | 81.22 | — |
 | RC16 Full + MulDiv | — | — | — | — | 78.59 | — |
 | RC32 Min | 92.18 | 84.02 | 76.46 | 79.50 | 75.31 | 68.52 |
 | RC32 Sys | 88.93 | 85.22 | 76.81 | 82.68 | 79.16 | 74.87 |
 | RC32 Full | 85.24 | 85.83 | 76.82 | 79.73 | 77.36 | 74.65 |
-| RC32 Full + MulH | — | — | — | — | — | 72.68 |
+| RC32 Full + MULLHU | — | — | — | — | — | 72.68 |
 | RC32 Full + MulDiv | — | — | — | — | — | 67.97 |
 
 | Agilex 3 Fmax (MHz, MLAB RF) | /1 | /2 | /4 | /8 | /16 | /32 |
@@ -714,12 +714,12 @@ arithmetic configurations, including MULHU.
 | RC16 Min | 275.41 | 266.24 | 302.48 | 234.19 | 253.74 | — |
 | RC16 Sys | 298.78 | 301.48 | 312.30 | 262.74 | 257.67 | — |
 | RC16 Full | 284.09 | 296.47 | 273.37 | 257.86 | 250.06 | — |
-| RC16 Full + MulH | — | — | — | — | 252.46 | — |
+| RC16 Full + MULLHU | — | — | — | — | 252.46 | — |
 | RC16 Full + MulDiv | — | — | — | — | 244.56 | — |
 | RC32 Min | 310.85 | 304.88 | 269.47 | 239.46 | 234.30 | 217.16 |
 | RC32 Sys | 315.66 | 289.60 | 290.87 | 248.82 | 228.78 | 233.37 |
 | RC32 Full | 271.89 | 270.64 | 273.22 | 248.32 | 221.88 | 219.44 |
-| RC32 Full + MulH | — | — | — | — | — | 227.63 |
+| RC32 Full + MULLHU | — | — | — | — | — | 227.63 |
 | RC32 Full + MulDiv | — | — | — | — | — | 228.26 |
 
 | Other implementation Fmax (MHz) | ECP5, timed RF | Agilex 3, MLAB RF |
@@ -754,7 +754,7 @@ division, bubble sort, and FIR, with matching inputs and loop counts.
 `test_riscc_bench` retires 3238 instructions. Nano runs a software-multiply
 version with 8491 instructions. MIPS uses each version's instruction count;
 compare elapsed time when judging the same workload across those versions.
-The benchmark uses MUL but does not exercise MULHU or DIVU.
+The benchmark uses MUL but does not exercise MULLHU or DIVREMU.
 Fast benchmarks use registered one-clock SRAM responses in Verilator; Cached
 uses one-clock native 32-bit SRAM and includes cold-cache initialization and
 misses; serial/wide benchmarks use the ready-memory fixture.
@@ -774,7 +774,7 @@ measures equivalent work rather than Execute-stage issues.
 | RC16 Full /4 | 7.40 | 26.79 | 33.8 | 76.5 |
 | RC16 Full /8 | 12.60 | 41.69 | 44.8 | 95.9 |
 | RC16 Full /16 | 27.49 | 83.08 | 91.0 | 190.4 |
-| RC16 Full + MulH /16 | 26.98 | 83.88 | 86.5 | 198.7 |
+| RC16 Full + MULLHU /16 | 26.98 | 83.88 | 86.5 | 198.7 |
 | RC16 Full + MulDiv /16 | 26.11 | 81.25 | 75.9 | 146.8 |
 | Nano | 2.92 | 9.46 | 37.5 | 44.3 |
 | Nano ECP5 | 4.49 | — | 78.8 | — |
@@ -806,7 +806,7 @@ instruction-count differences. Memory fixtures match those described above.
 
 ¹ Dhrystone uses 1,000 iterations and ready SRAM; only the benchmark loop
 is timed. Fast uses a 2,001-byte image; the other measured cores use a
-2,009-byte image. Both use software division and no MULHU or DIVU. Fast DSP
+2,009-byte image. Both use software division and no MULLHU or DIVREMU. Fast DSP
 scores are **ECP5 / Agilex**. See the [Cached results](#current-folding-rtl)
 for RC32 with extensions. MIPS and efficiency use the
 eight-kernel assembly benchmark, not Dhrystone.
@@ -841,12 +841,12 @@ startup, constants and required libraries, but exclude `.bss`.
 
 Single-precision multiplication computes the exact 48-bit significand product
 before rounding. Base RC16 accumulates byte products, while base RC32 uses
-shift-and-add multiplication. With `MULHU`, RC32 obtains both halves of the
+shift-and-add multiplication. With `MULLHU`, RC32 obtains both halves of the
 product in one instruction.
 
 ### Benchmark memory configuration
 
-The RC32 Cached benchmark fixture uses MULHU, a 32-entry BTB, a block-RAM
+The RC32 Cached benchmark fixture uses MULLHU, a 32-entry BTB, a block-RAM
 register file, and 64 KiB of simulated memory.
 The two paths measure the same pipeline:
 
@@ -870,7 +870,7 @@ returns the high half. The fixture UART uses the board addresses
 #### Benchmark performance per MHz
 
 RC32 Cached uses [adaptive branch folding](#branch-prediction-and-instruction-invalidation),
-MULHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
+MULLHU + ADDS + VSH, a 32-entry BTB, block RF and [direct SRAM](#benchmark-memory-configuration).
 Its speed builds use `-mtune=branch-fold`. [RC32 Fast](#rc32-benchmark-throughput)
 uses the base Full ISA, generic scheduling and one shared 32-bit SRAM port.
 Portable Fast DSP and [Fast A3](#fixed-agilex-3-fast) run the same binaries.
@@ -1002,8 +1002,8 @@ count represents the additional embedded RAM and DSP blocks used by a core.
 | RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, LUTRAM RF, 3 DSPs | ECP5 | 811 LUT4 sites | 102.71 | [32-route median](#clock-rate) |
 | RISC-C RC32 Fast DSP (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 397.0 ALMs | 229.46 | [9-route median](#rc32-fast-on-agilex-3) |
 | RISC-C RC32 Fast A3 (with RF) | Shared 32-bit SRAM port, MLAB RF, 2 DSPs | Agilex 3 | 397.6 ALMs | 258.80 | [9-route median](#rc32-fast-on-agilex-3) |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
-| RISC-C RC32 Cached + MULHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
+| RISC-C RC32 Cached + MULLHU + ADDS + VSH (with RF) | Adaptive folding, 16-entry BTB, 2 KiB I-cache + 2 KiB D-cache | ECP5 | 2,286 LUT4 sites | 67.27 | [9/9 routes pass](#current-folding-rtl) |
+| RISC-C RC32 Cached + MULLHU + ADDS + VSH (with RF) | Adaptive folding, 32-entry BTB, 2 KiB I-cache + 2 KiB D-cache | Agilex 3 | 904.6 ALMs | 207.86 | [9/9 routes pass](#current-folding-rtl) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | iCE40 | 198 LUT4s | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V SERV minimal | Minimum-area bit-serial configuration, excluding RF | Artix-7 | 125 LUT6 sites | — | [SERV datasheet, Area](https://serv.readthedocs.io/en/stable/datasheet.html#area) |
 | RISC-V VexRiscv full (RV32IM) | 4 KiB I-cache + 4 KiB D-cache, static prediction | Cyclone V | 1,166 ALMs | 141 | [VexRiscv area and Fmax](https://github.com/SpinalHDL/VexRiscv#area-usage-and-maximal-frequency) |
@@ -1071,7 +1071,7 @@ and forcing a rebuild for each route, e.g.
 `make -B PNR_SEED=1 build/fmax/ecp5/rc32/sys/32.mhz`.
 
 To reproduce the Cached ECP5 DSP-only recipes at seed 1 (replace `dsp`
-with `dsp-mulh-vsh-adds` for Full):
+with `dsp-mullhu-vsh-adds` for Full):
 
 ```sh
 make -j6 PNR_SEED=1 \
@@ -1245,7 +1245,7 @@ Test images are `build/icepi_zero_test/test.bit` and
 `build/de23_lite_test/test.sof`.
 The Julia demo builds remain separate.
 
-Measured on DE23-Lite with a 200 MHz CPU (`MULH=0`), 125 MHz SDRAM,
+Measured on DE23-Lite with a 200 MHz CPU (`MULLHU=0`), 125 MHz SDRAM,
 and video active (2026-11-03):
 
 | Access | KiB/s |
@@ -1407,7 +1407,7 @@ Persistent QSPI programming is outside the normal flow; see Terasic's
 The [DE23-Lite demo](../boards/de23_lite) targets RC32 Cached at 200 MHz with
 64 MiB SDRAM at 125 MHz. The ADV7513 outputs 1280×720p60 video from the
 640×360 framebuffer at 2× scaling. It shares the SoC and firmware with Atum A3 Nano.
-The standard board images use `MULH=0`.
+The standard board images use `MULLHU=0`.
 Pin assignments are in [de23_lite.qsf](../boards/de23_lite/de23_lite.qsf).
 
 Build with Quartus Pro:
@@ -1429,13 +1429,13 @@ CPU clock. All 35 timing checks pass (minimum reported slack +0.010 ns).
 
 VSH and ADDS are experimental, disabled by default and not part of any
 mainline profile. Set `VSH=1` or `ADDS=1` on `riscc_cached` or
-`riscc_cached_pipe`. Both are independent of `MULH`. See the
+`riscc_cached_pipe`. Both are independent of `MULLHU`. See the
 [toolchain options](PROGRAMMING.md#experimental-cached-options).
 
 **ADDS** lets an addition read one operand directly from an S-register.
 This frees a general-purpose register and avoids a move when a loop keeps
 an addend in the secondary register bank. It takes one Execute clock and
-needs no additional DSPs. ADDS remains an extension proposal: with MULHU
+needs no additional DSPs. ADDS remains an extension proposal: with MULLHU
 and VSH enabled, it improved RC32 Cached throughput by 0.91% with caches
 and 1.21% on direct SRAM (geometric mean across the three suites below).
 
@@ -1443,7 +1443,7 @@ and 1.21% on direct SRAM (geometric mean across the three suites below).
 uses the existing shifter for small variable shifts and the multiplier for
 larger ones. This avoids a separate full-width barrel shifter. Large shifts
 therefore take several clocks, and RC32 needs the full multiplier product
-even when `MULH` is off. On Agilex RC32 Full, the upper three exponent bits
+even when `MULLHU` is off. On Agilex RC32 Full, the upper three exponent bits
 select one of eight groups and the lower two select a bit within that group.
 This produces the multiplier's power-of-two operand without adding a cycle.
 
@@ -1460,7 +1460,7 @@ unchanged.
 
 #### Current folding RTL
 
-The 32-row RC32 fixture uses MULHU + ADDS + VSH and the same binaries on
+The 32-row RC32 fixture uses MULLHU + ADDS + VSH and the same binaries on
 both memory paths. Both CoreMark seeds pass validation and the ten-second
 minimum at 100 MHz with 5,000 iterations. The 100-iteration runs are for
 predictor comparisons only, not qualified scores.
@@ -1470,7 +1470,7 @@ predictor comparisons only, not qualified scores.
 | Direct SRAM | 1.4555 | 4.1959 | 4.1958 | 1.1709 |
 | Caches | 1.0470 | 4.0194 | 4.0191 | 0.8529 |
 
-Standalone timing with both caches. Full enables MULHU, ADDS and VSH;
+Standalone timing with both caches. Full enables MULLHU, ADDS and VSH;
 DSP uses none of the three. Area is for the timed mapping, including the
 RF. The gates are 67 MHz on ECP5 and 200 MHz restricted on Agilex 3.
 
@@ -1530,7 +1530,7 @@ Both tables below predate folding. The historical 4,000-iteration comparison
 used 1.4192 DMIPS/MHz, 3.6708 CoreMark/MHz and 1.0726 Embench/MHz for the
 pre-folding core and 1.4371, 3.9749 and 1.1105 for taken-only chaining.
 Neither is the current cross-core comparison. The extension sweep below
-uses LLVM 23.1.7 and MULHU throughout:
+uses LLVM 23.1.7 and MULLHU throughout:
 Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations) and Embench `-O3`.
 
 | Memory | Additional options | DMIPS/MHz | CoreMark/MHz | Embench/MHz (M4 = 1) |
@@ -1542,7 +1542,7 @@ Dhrystone `-O2`, tuned CoreMark `-O3` (100 iterations) and Embench `-O3`.
 | Caches | VSH | 1.0281 | 3.2895 | 0.7769 |
 | Caches | VSH + ADDS | 1.0281 | 3.3438 | 0.7854 |
 
-Compared with MULHU alone, VSH improved five Embench workloads with direct
+Compared with MULLHU alone, VSH improved five Embench workloads with direct
 SRAM. With caches, four improved, led by `md5sum` (+7.94%) and `qrduino`
 (+7.68%), while `picojpeg` slowed by 1.12%. The other 14 were unchanged
 in both memory configurations.
@@ -1557,23 +1557,23 @@ All rows in the FPGA table include both caches and the distributed register file
 
 | Core | Enabled options | ECP5 area sites | ECP5 timed sites | ECP5 MHz | Agilex ALMs | Agilex MHz |
 |---|---|---:|---:|---:|---:|---:|
-| RC16 Cached | MULH | 1254 | 1255 | 73.04 | 504.8 | 217.01 |
+| RC16 Cached | MULLHU | 1254 | 1255 | 73.04 | 504.8 | 217.01 |
 | RC16 Cached | VSH | 1279 | 1279 | 72.97 | 524.8 | 208.51 |
-| RC16 Cached | MULH + VSH | 1287 | 1287 | 73.28 | 512.0 | 210.44 |
+| RC16 Cached | MULLHU + VSH | 1287 | 1287 | 73.28 | 512.0 | 210.44 |
 | RC16 Cached | ADDS | 1225 | 1230 | 72.93 | 490.9 | 209.73 |
-| RC16 Cached | MULH + ADDS | 1259 | 1260 | 73.34 | 512.1 | 214.64 |
-| RC16 Cached | MULH + ADDS + VSH | 1294 | 1294 | 72.60 | 536.0 | 216.92 |
-| RC32 Cached | MULH | 1973 | 1984 | 70.48 | 760.5 | 209.82 |
+| RC16 Cached | MULLHU + ADDS | 1259 | 1260 | 73.34 | 512.1 | 214.64 |
+| RC16 Cached | MULLHU + ADDS + VSH | 1294 | 1294 | 72.60 | 536.0 | 216.92 |
+| RC32 Cached | MULLHU | 1973 | 1984 | 70.48 | 760.5 | 209.82 |
 | RC32 Cached | VSH | 2044 | 2049 | 70.18 | 802.7 | 211.60 |
-| RC32 Cached | MULH + VSH | 2049 | 2061 | 70.16 | 796.0 | 212.13 |
+| RC32 Cached | MULLHU + VSH | 2049 | 2061 | 70.16 | 796.0 | 212.13 |
 | RC32 Cached | ADDS | 1873 | 1886 | 68.88 | 721.1 | 211.19 |
-| RC32 Cached | MULH + ADDS | 1970 | 1999 | 70.15 | 760.0 | 212.63 |
-| RC32 Cached | MULH + ADDS + VSH | 2049 | 2062 | 69.45 | 839.3 | 206.27 |
+| RC32 Cached | MULLHU + ADDS | 1970 | 1999 | 70.15 | 760.0 | 212.63 |
+| RC32 Cached | MULLHU + ADDS + VSH | 2049 | 2062 | 69.45 | 839.3 | 206.27 |
 
 See [`mk/measure.mk`](../mk/measure.mk) for synthesis options and
 heap timing weights, and [`CACHED_RECIPES`](../tools/agilex_core_characterize.py)
 for Quartus settings.
-Enabling MULH or VSH increases RC32's ECP5 DSP count from three to four;
+Enabling MULLHU or VSH increases RC32's ECP5 DSP count from three to four;
 RC16 still uses one. Agilex needs one DSP block for RC16 and two for RC32.
 ADDS does not change these DSP counts.
 

@@ -11,7 +11,7 @@ enum { PAD_SPACE = ' ', PAD_ZERO = '0', NUMBER_SIZE = 11 };
 static inline unsigned int decimal_digit(unsigned long *value)
 {
     unsigned long number = *value;
-#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__)
+#if defined(__RISCC_RC32__) && defined(__RISCC_FULL__) && !defined(__RISCC_MULLHU__)
     /* The shift/add reciprocal underestimates the quotient by at most one. */
     unsigned long q = (number >> 1) + (number >> 2);
     unsigned long r;

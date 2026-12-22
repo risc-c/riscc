@@ -37,17 +37,17 @@ FAST_RECIPES = {
 CACHED_RECIPES = {
     "cached_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
     "cached_dsp_adds": (PERFORMANCE_OPTIMIZATION, 4.0),
-    "cached_dsp_mulh": (MAX_PLACEMENT, 3.75),
-    "cached_dsp_mulh-adds": (PERFORMANCE_OPTIMIZATION, 3.8),
-    "cached_dsp_mulh-vsh": (MAX_PLACEMENT, 3.5),
-    "cached_dsp_mulh-vsh-adds": (MAX_PLACEMENT, 4.0),
+    "cached_dsp_mullhu": (MAX_PLACEMENT, 3.75),
+    "cached_dsp_mullhu-adds": (PERFORMANCE_OPTIMIZATION, 3.8),
+    "cached_dsp_mullhu-vsh": (MAX_PLACEMENT, 3.5),
+    "cached_dsp_mullhu-vsh-adds": (MAX_PLACEMENT, 4.0),
     "cached_dsp_vsh": (MAX_PLACEMENT, 3.65),
     "cached32_dsp": (PERFORMANCE_OPTIMIZATION, 3.75),
     "cached32_dsp_adds": (PERFORMANCE_OPTIMIZATION, 3.75),
-    "cached32_dsp_mulh": (PERFORMANCE_OPTIMIZATION, 4.1),
-    "cached32_dsp_mulh-adds": (MAX_PLACEMENT, 3.65),
-    "cached32_dsp_mulh-vsh": (MAX_PLACEMENT, 3.65),
-    "cached32_dsp_mulh-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.75),
+    "cached32_dsp_mullhu": (PERFORMANCE_OPTIMIZATION, 4.1),
+    "cached32_dsp_mullhu-adds": (MAX_PLACEMENT, 3.65),
+    "cached32_dsp_mullhu-vsh": (MAX_PLACEMENT, 3.65),
+    "cached32_dsp_mullhu-vsh-adds": (PERFORMANCE_OPTIMIZATION, 3.75),
     "cached32_dsp_vsh": (MAX_PLACEMENT, 4.0),
 }
 # Serial uses Aggressive Area. Unlisted periods use TARGET_NS.
@@ -114,7 +114,7 @@ def project_specs(root: Path, family: str):
     if family in ("wide", "rc32", "all"):
         rtl = root / "rtl/riscc_wide.v"
         profiles = (("min", 0, 0), ("sys", 1, 0), ("full", 2, 0),
-                    ("mulh", 2, 1), ("muldiv", 2, 2))
+                    ("mullhu", 2, 1), ("muldiv", 2, 2))
         # The RC16 matrix and arithmetic aliases already include Wide /16.
         widths = (16, 32) if family == "wide" else (32,)
         for xlen in widths:
@@ -130,7 +130,7 @@ def project_specs(root: Path, family: str):
                 ))
     if family in ("other", "all"):
         specs.extend((
-            ("mulh16", "mulh", 16, root / "rtl/riscc_wide.v",
+            ("mullhu16", "mullhu", 16, root / "rtl/riscc_wide.v",
              ["RISCC_FMAX_WIDE", "RISCC_FMAX_WIDE_XLEN=16",
               "RISCC_FMAX_WIDE_PROFILE=2", "RISCC_FMAX_WIDE_MDU=1"], top),
             ("muldiv16", "muldiv", 16,
@@ -156,13 +156,13 @@ def project_specs(root: Path, family: str):
             specs.append((name, name, xlen, root / "rtl/riscc_cached.v",
                           macros, top))
             if family == "cached":
-                for extension, mulh, vsh, adds in (
-                        ("mulh", 1, 0, 0), ("vsh", 0, 1, 0),
-                        ("mulh-vsh", 1, 1, 0), ("adds", 0, 0, 1),
-                        ("mulh-adds", 1, 0, 1), ("mulh-vsh-adds", 1, 1, 1)):
+                for extension, mullhu, vsh, adds in (
+                        ("mullhu", 1, 0, 0), ("vsh", 0, 1, 0),
+                        ("mullhu-vsh", 1, 1, 0), ("adds", 0, 0, 1),
+                        ("mullhu-adds", 1, 0, 1), ("mullhu-vsh-adds", 1, 1, 1)):
                     specs.append((f"{name}_{extension}", name + "_" + extension,
                                   xlen, root / "rtl/riscc_cached.v",
-                                  macros + [f"RISCC_FMAX_CACHED_MULH={mulh}",
+                                  macros + [f"RISCC_FMAX_CACHED_MULLHU={mullhu}",
                                             f"RISCC_FMAX_CACHED_VSH={vsh}",
                                             f"RISCC_FMAX_CACHED_ADDS={adds}"], top))
     return specs
@@ -218,7 +218,7 @@ def write_project(directory: Path, name: str, profile: str, root: Path,
         qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 1 -to "cpu|*"')
     if profile == "fast32_a3":
         qsf.append('set_instance_assignment -name DSP_REGISTER_PACKING_LEVEL 0 -to "cpu|*"')
-    if profile == "cached32_dsp_mulh-vsh-adds":
+    if profile == "cached32_dsp_mullhu-vsh-adds":
         # Preserve the shared mux structure but optimize the variable shifter for speed.
         qsf.extend((
             "set_global_assignment -name MUX_RESTRUCTURE OFF",

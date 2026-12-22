@@ -4,7 +4,7 @@
 #ifdef __RISCC_FULL__
         MFS     r4, s7
         MFS     r5, s4
-#ifndef __RISCC_MULHU__
+#ifndef __RISCC_MULLHU__
         LD      r6, [r7 - 4]
 #endif
 #else
@@ -50,7 +50,7 @@ __mulsf3:
 #ifdef __RISCC_FULL__
         MTS     s7, r4
         MTS     s4, r5
-#ifndef __RISCC_MULHU__
+#ifndef __RISCC_MULLHU__
         ST      r6, [r7 - 4]
 #endif
 #else
@@ -191,12 +191,12 @@ __mulsf3:
         ADD     r3, r3, r4
         ADDI    r3, -127
 
-#ifdef __RISCC_MULHU__
+#ifdef __RISCC_MULLHU__
         /* Left-justify both significands: the exact product occupies bits
          * 63:16. Normalize to bit 62 before extracting 27 bits with sticky. */
         SLLI    r1, r1, 8
         SLLI    r2, r2, 8
-        MULHU   r4, r1, r2
+        MULLHU  r4, r1, r2
         MOV     r0, r1
         BGEZ    .Lmul_extract
         FSR1    r4, r1
@@ -301,7 +301,7 @@ __mulsf3:
         .size __mulsf3, .Lmul_end - __mulsf3
 
         .p2align 2
-#ifndef __RISCC_MULHU__
+#ifndef __RISCC_MULLHU__
 #ifdef __RISCC_FULL__
 .Lmul_limb_mask:
         .long   0x00000fff
@@ -327,7 +327,7 @@ __mulsf3:
         .reloc  .Lmul_quiet_bit, R_RISCC_RELAX_LITERAL, .Lmul_quiet_bit
         .reloc  .Lmul_qnan, R_RISCC_RELAX_LITERAL, .Lmul_qnan
         .reloc  .Lmul_infinity, R_RISCC_RELAX_LITERAL, .Lmul_infinity
-#ifndef __RISCC_MULHU__
+#ifndef __RISCC_MULLHU__
 #ifdef __RISCC_FULL__
         .reloc  .Lmul_limb_mask, R_RISCC_RELAX_LITERAL, .Lmul_limb_mask
         .reloc  .Lmul_bit27, R_RISCC_RELAX_LITERAL, .Lmul_bit27

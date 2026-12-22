@@ -1,6 +1,6 @@
 /* Low 64 bits of a 64-by-64 product for speed-optimized RC32 Full. */
 
-#if defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__) && \
+#if defined(__RISCC_FULL__) && !defined(__RISCC_MULLHU__) && \
     defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
 
 typedef __UINT32_TYPE__ u32;

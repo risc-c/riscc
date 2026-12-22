@@ -22,13 +22,13 @@ def rtl_output(
     warmup=2,
     status=0,
     done_cycles=500,
-    mulhu=0,
+    mullhu=0,
     adds=0,
     vsh=0,
 ):
     return (
         f"COREMARK_CONFIG cached={cached} btb_entries=32\n"
-        f"COREMARK_FEATURES mulhu={mulhu} adds={adds} vsh={vsh}\n"
+        f"COREMARK_FEATURES mullhu={mullhu} adds={adds} vsh={vsh}\n"
         f"COREMARK_DONE cached={cached} cycles={done_cycles}\n"
         f"RISCC_EMBENCH ticks_hi={high} ticks_lo={low} scale={scale} "
         f"warmup={warmup} status={status}\n"
@@ -49,18 +49,18 @@ class EmbenchParserTests(unittest.TestCase):
     def test_feature_metadata_ordered_flags(self):
         cases = (
             ("", []),
-            ("-mmulhu", ["mulhu"]),
+            ("-mmullhu", ["mullhu"]),
             ("-mmdu -mno-mdu", []),
-            ("-mmdu -mmulhu -mno-mdu", ["mulhu"]),
-            ("-mmdu -mno-mulhu -mmulhu", ["mdu", "mulhu"]),
-            ("-mmdu -mno-mulhu", []),
+            ("-mmdu -mmullhu -mno-mdu", ["mullhu"]),
+            ("-mmdu -mno-mullhu -mmullhu", ["mdu", "mullhu"]),
+            ("-mmdu -mno-mullhu", []),
             ("-madds", ["adds"]),
             ("-madds -mno-adds", []),
             ("-mvsh", ["vsh"]),
             ("-mvsh -mno-vsh", []),
             ("-mvsh -mno-vsh -madds -mvsh", ["adds", "vsh"]),
             ("-mmdu -mno-mdu -madds -mvsh", ["adds", "vsh"]),
-            ("-mmulhu -madds -mvsh", ["adds", "mulhu", "vsh"]),
+            ("-mmullhu -madds -mvsh", ["adds", "mullhu", "vsh"]),
         )
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.txt"
@@ -73,7 +73,7 @@ class EmbenchParserTests(unittest.TestCase):
                     self.assertEqual(features, expected)
                     self.assertEqual(states, {
                         name: name in expected
-                        for name in ("mulhu", "mdu", "adds", "vsh")
+                        for name in ("mullhu", "mdu", "adds", "vsh")
                     })
 
     def test_reference_normalization_and_scaling(self):
@@ -126,7 +126,7 @@ class EmbenchParserTests(unittest.TestCase):
 
     def test_full32_feature_mismatch_and_high_counter(self):
         text = (
-            "COREMARK_FEATURES mulhu=1\n" + full32_output(
+            "COREMARK_FEATURES mullhu=1\n" + full32_output(
                 high=1, low=10, done_cycles=2**32 + 500
             )
         )
@@ -141,38 +141,38 @@ class EmbenchParserTests(unittest.TestCase):
         self.assertEqual(result["timed_cycles"], 2**32 + 10)
 
     def test_comparison_feature_metadata(self):
-        for mulhu in (False, True):
+        for mullhu in (False, True):
             result = run_embench.parse_rtl_output(
-                rtl_output(mulhu=int(mulhu)), "crc32", 10, 2, False, mulhu
+                rtl_output(mullhu=int(mullhu)), "crc32", 10, 2, False, mullhu
             )
-            self.assertEqual(result["target_features"], ["mulhu"] if mulhu else [])
+            self.assertEqual(result["target_features"], ["mullhu"] if mullhu else [])
             self.assertEqual(
-                result["rtl_parameters"], {"MULH": int(mulhu), "ADDS": 0, "VSH": 0}
+                result["rtl_parameters"], {"MULLHU": int(mullhu), "ADDS": 0, "VSH": 0}
             )
             for invalid in (
-                rtl_output(mulhu=int(not mulhu)),
-                rtl_output(mulhu=2), rtl_output(mulhu=int(mulhu), vsh=1),
-                rtl_output(mulhu=int(mulhu)).replace(" vsh=0", ""),
+                rtl_output(mullhu=int(not mullhu)),
+                rtl_output(mullhu=2), rtl_output(mullhu=int(mullhu), vsh=1),
+                rtl_output(mullhu=int(mullhu)).replace(" vsh=0", ""),
             ):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                    run_embench.parse_rtl_output(invalid, "crc32", 10, 2, False, mulhu)
+                    run_embench.parse_rtl_output(invalid, "crc32", 10, 2, False, mullhu)
             with self.assertRaises(ValueError):
                 run_embench.parse_rtl_output(
-                    rtl_output(mulhu=int(mulhu)), "crc32", 10, 2, False,
-                    mulhu=mulhu, vsh=True,
+                    rtl_output(mullhu=int(mullhu)), "crc32", 10, 2, False,
+                    mullhu=mullhu, vsh=True,
                 )
         result = run_embench.parse_rtl_output(
             rtl_output(adds=1), "crc32", 10, 2, False, adds=True,
         )
         self.assertEqual(result["target_features"], ["adds"])
-        self.assertEqual(result["rtl_parameters"], {"MULH": 0, "ADDS": 1, "VSH": 0})
+        self.assertEqual(result["rtl_parameters"], {"MULLHU": 0, "ADDS": 1, "VSH": 0})
 
         result = run_embench.parse_rtl_output(
-            rtl_output(mulhu=1, adds=1, vsh=1), "crc32", 10, 2, False,
-            mulhu=True, adds=True, vsh=True,
+            rtl_output(mullhu=1, adds=1, vsh=1), "crc32", 10, 2, False,
+            mullhu=True, adds=True, vsh=True,
         )
-        self.assertEqual(result["target_features"], ["mulhu", "adds", "vsh"])
-        self.assertEqual(result["rtl_parameters"], {"MULH": 1, "ADDS": 1, "VSH": 1})
+        self.assertEqual(result["target_features"], ["mullhu", "adds", "vsh"])
+        self.assertEqual(result["rtl_parameters"], {"MULLHU": 1, "ADDS": 1, "VSH": 1})
 
     def test_bad_status_rejected(self):
         with self.assertRaises(ValueError):
@@ -249,7 +249,7 @@ class EmbenchParserTests(unittest.TestCase):
             row = {
                 "image": "embench.bin",
                 "log": "embench.log",
-                "target_features": ["mulhu", "adds", "vsh"],
+                "target_features": ["mullhu", "adds", "vsh"],
             }
             completed = subprocess.CompletedProcess(
                 ["mock-simulator"], 0, "result=0x600d: PASS\n", ""
@@ -259,7 +259,7 @@ class EmbenchParserTests(unittest.TestCase):
             ) as run:
                 validate_rc32_row(row, Path("mock-simulator"))
             command = run.call_args.args[0]
-            self.assertEqual(command[-3:], ["--mulhu", "--adds", "--vsh"])
+            self.assertEqual(command[-3:], ["--mullhu", "--adds", "--vsh"])
             self.assertTrue(row["validated"])
 
 

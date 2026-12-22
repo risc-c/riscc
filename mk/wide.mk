@@ -4,11 +4,11 @@ MDU ?= 0
 WIDE_MDUS_min := 0
 WIDE_MDUS_sys := 0
 WIDE_MDUS_full := 0 1 2
-WIDE_EXTENSION_1 := mulh
+WIDE_EXTENSION_1 := mullhu
 WIDE_EXTENSION_2 := muldiv
-WIDE_RC32_EXTENSION_1 := build/bin/rc32-mulh.bin
+WIDE_RC32_EXTENSION_1 := build/bin/rc32-mullhu.bin
 WIDE_RC32_EXTENSION_2 := $(RC32_MDU_BIN)
-WIDE_FEATURE_1 := +mulhu
+WIDE_FEATURE_1 := +mullhu
 WIDE_FEATURE_2 := +mdu
 WIDE_STALL_SEED ?= 777
 WIDE_MAX_CYCLES ?= 1000000
@@ -23,9 +23,9 @@ wide_attrs = $(if $(filter 32,$(1)),--mattr=+rc32$(if $(filter-out 0,$(2)),$(com
 wide_tb = build/test/wide/$(1)/$(2)/$(3)/$(4)/tb
 wide_ok = build/test/wide/$(1)/$(2)/$(3)/$(4).ok
 
-build/bin/rc32-mulh.bin: test/test_rc32_mulh.asm test/flat.ld | llvm-riscc
-	$(call ASSEMBLE_IMAGE,test/test_rc32_mulh.asm,full,--mattr=+rc32$(comma)+mulhu, \
-	  $(ASM_DEFINES_full) RISCC_MULHU,test/flat.ld)
+build/bin/rc32-mullhu.bin: test/test_rc32_mullhu.asm test/flat.ld | llvm-riscc
+	$(call ASSEMBLE_IMAGE,test/test_rc32_mullhu.asm,full,--mattr=+rc32$(comma)+mullhu, \
+	  $(ASM_DEFINES_full) RISCC_MULLHU,test/flat.ld)
 
 build/bin/wide16-address-%.bin: test/test_wide_rc16_address.asm test/flat.ld | llvm-riscc
 	$(call ASSEMBLE_IMAGE,test/test_wide_rc16_address.asm,$*,,$(ASM_DEFINES_$*),test/flat.ld)
@@ -81,7 +81,7 @@ endef
 $(foreach xlen,16 32,$(foreach profile,$(RC16_PROFILES),$(foreach mdu,$(WIDE_MDUS_$(profile)), \
   $(foreach mode,$(TEST_MODES),$(eval $(call WIDE_TEST,$(xlen),$(profile),$(mdu),$(mode)))))))
 
-.PHONY: test-wide test-wide-all test-wide-irq test-wide-irq-all test-wide-rc32-mulh
+.PHONY: test-wide test-wide-all test-wide-irq test-wide-irq-all test-wide-rc32-mullhu
 test-rtl: test-wide-all
 test-wide: $(call wide_ok,$(XLEN),$(PROFILE),$(MDU),$(MODE))
 test-wide-all: $(foreach xlen,16 32,$(foreach profile,$(RC16_PROFILES), \
@@ -93,14 +93,14 @@ test-wide-irq-all: $(foreach xlen,16 32,$(foreach profile,sys full, \
   $(foreach mdu,$(WIDE_MDUS_$(profile)),$(foreach mode,$(TEST_MODES), \
     build/test/wide/$(xlen)/$(profile)/$(mdu)/$(mode)-irq.ok))))
 
-test-wide-rc32-mulh: $(call wide_tb,32,full,1,$(MODE)) build/bin/rc32-mulh.bin
-	$< build/bin/rc32-mulh.bin --max-cycles $(WIDE_MAX_CYCLES) --mem-stall-seed $(WIDE_STALL_SEED)
+test-wide-rc32-mullhu: $(call wide_tb,32,full,1,$(MODE)) build/bin/rc32-mullhu.bin
+	$< build/bin/rc32-mullhu.bin --max-cycles $(WIDE_MAX_CYCLES) --mem-stall-seed $(WIDE_STALL_SEED)
 
 .PHONY: fuzz-wide fuzz-wide32
 fuzz-all: fuzz-wide fuzz-wide32
 define WIDE_FUZZ
 fuzz-wide$(if $(filter 32,$(1)),32): $(RISCC_SIM) llvm-riscc
-	@for config in min sys full full-mulh full-muldiv; do \
+	@for config in min sys full full-mullhu full-muldiv; do \
 	  RISCC_SIM=$$(abspath $$(RISCC_SIM)) RISCC_LLVM_BIN=$$(abspath $$(LLVM_BIN)) \
 	    $$(PYTHON) tools/riscc_fuzz.py --family rc$(1) --campaign $$(FUZZ_SEEDS) \
 	    $$(FUZZ_SEED_ARGS) --jobs $$(FUZZ_JOBS) --config $$$$config --cores wide$(1) \

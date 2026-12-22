@@ -2,7 +2,7 @@
 `default_nettype none
 module riscc_cached_bench_tb #(
     parameter integer XLEN = 32,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer ADDS = 0,
     parameter integer VSH = 0,
     parameter integer CACHED = 1
@@ -52,7 +52,7 @@ module riscc_cached_bench_tb #(
     reg i_ack = 0;
     reg [15:0] i_rdata = 0;
     generate if (CACHED != 0) begin : cached
-        riscc_cached #(.XLEN(XLEN), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
+        riscc_cached #(.XLEN(XLEN), .MULLHU(MULLHU), .ADDS(ADDS), .VSH(VSH)) dut (
             .clk(clk), .rst(rst), .irq(irq),
             .mem_cacheable(), .mem_addr(addr), .mem_wdata(wdata), .mem_wmask(sel), .mem_we(we),
             .mem_rdata(rdata), .mem_cyc(cyc), .mem_stb(stb), .mem_stall(1'b0), .mem_ack(ack)
@@ -71,7 +71,7 @@ module riscc_cached_bench_tb #(
         assign d_refill = dut.dcache.refill_accept && dut.dcache.refill_addr_beat == 0;
     end else begin : direct
         // Direct SRAM has the same held, one-clock replies as the board SRAM.
-        riscc_cached_pipe #(.XLEN(XLEN), .MULH(MULH), .ADDS(ADDS), .VSH(VSH)) dut (
+        riscc_cached_pipe #(.XLEN(XLEN), .MULLHU(MULLHU), .ADDS(ADDS), .VSH(VSH)) dut (
         .iflush_req(), .iflush_ack(1'b1),
             .clk(clk), .rst(rst), .irq(irq),
             .imem_local(),
@@ -96,7 +96,7 @@ module riscc_cached_bench_tb #(
             i_rdata <= memory[i_addr & 32767];
     end
     initial begin
-        $display("BENCHMARK_FEATURES mulhu=%0d adds=%0d vsh=%0d", MULH, ADDS, VSH);
+        $display("BENCHMARK_FEATURES mullhu=%0d adds=%0d vsh=%0d", MULLHU, ADDS, VSH);
         for (n=0; n<32768; n=n+1) memory[n] = 0;
         if (!$value$plusargs("IMAGE=%s", image_path)) $fatal(1, "missing +IMAGE");
         if (!$value$plusargs("MAX_CYCLES=%d", max_cycles)) max_cycles = 100000;

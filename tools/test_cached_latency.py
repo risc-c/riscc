@@ -64,13 +64,13 @@ def make_image(path: Path, xlen: int, vsh: int) -> list[tuple[str, int, int]]:
 
 
 def check_case(root: Path, args: argparse.Namespace, xlen: int,
-               mulh: int, vsh: int, frontend: str) -> None:
-    out = root / 'build/test-cached-latency' / f'x{xlen}-mulh{mulh}-vsh{vsh}-{frontend}'
+               mullhu: int, vsh: int, frontend: str) -> None:
+    out = root / 'build/test-cached-latency' / f'x{xlen}-mullhu{mullhu}-vsh{vsh}-{frontend}'
     out.mkdir(parents=True, exist_ok=True)
     image = out / 'shifts.memh'
     cases = make_image(image, xlen, vsh)
     command = [args.verilator, '--binary', '--timing', '--top-module',
-               'riscc_cached_bench_tb', f'-GXLEN={xlen}', f'-GMULH={mulh}',
+               'riscc_cached_bench_tb', f'-GXLEN={xlen}', f'-GMULLHU={mullhu}',
                f'-GVSH={vsh}', '-GCACHED=0', '--Mdir', str(out), '-j', '4',
                '-DRISCC_ECP5' if frontend == 'ecp5' else '-DRISCC_INFERRED_SYNC_RF',
                str(root / 'rtl/riscc_pipeline_shared.v'),
@@ -110,7 +110,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verilator', default='verilator')
     parser.add_argument('--xlen', type=int, choices=(16, 32), action='append')
-    parser.add_argument('--mulh', type=int, choices=(0, 1), action='append')
+    parser.add_argument('--mullhu', type=int, choices=(0, 1), action='append')
     parser.add_argument('--vsh', type=int, choices=(0, 1), action='append')
     parser.add_argument('--frontend', choices=('ecp5', 'agilex', 'all'), default='all')
     parser.add_argument('--timeout', type=int, default=120)
@@ -118,10 +118,10 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     frontends = ('ecp5', 'agilex') if args.frontend == 'all' else (args.frontend,)
     for xlen in args.xlen or (16, 32):
-        for mulh in args.mulh or (0, 1):
+        for mullhu in args.mullhu or (0, 1):
             for vsh in args.vsh or (0, 1):
                 for frontend in frontends:
-                    check_case(root, args, xlen, mulh, vsh, frontend)
+                    check_case(root, args, xlen, mullhu, vsh, frontend)
 
 
 if __name__ == '__main__':

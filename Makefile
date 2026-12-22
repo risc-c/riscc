@@ -5,7 +5,7 @@ RC16_PROFILES := min sys full
 RC32_PROFILES := min sys full
 WIDTHS := 1 2 4 8 16
 TEST_MODES := native ecp5-lutram ecp5-block
-EXTENSIONS := mulh muldiv
+EXTENSIONS := mullhu muldiv
 FAST_MEMORIES := ecp5-block agilex
 MULTIPLIERS := soft dsp
 PIPELINES := fast fast32
@@ -20,7 +20,7 @@ MODE ?= native
 EXTENSION ?= muldiv
 MEMORY ?= ecp5-block
 MULTIPLIER ?= dsp
-RISCC_BENCHMARK_FEATURES ?= mulhu
+RISCC_BENCHMARK_FEATURES ?= mullhu
 # The comparison wrappers target the folding pipeline, even with direct SRAM.
 RISCC_BENCHMARK_TARGET = RISCC_XLEN=32 PROFILE=full RISCC_TUNE=$(or $(RISCC_TUNE),branch-fold) \
 	RISCC_TARGET_FEATURES='$(RISCC_BENCHMARK_FEATURES)'
@@ -100,7 +100,7 @@ join_with_commas = $(subst $(space),$(comma),$(strip $(1)))
 SERIAL_PROFILE_min := 0
 SERIAL_PROFILE_sys := 1
 SERIAL_PROFILE_full := 2
-EXTENSION_MDU_mulh := 1
+EXTENSION_MDU_mullhu := 1
 EXTENSION_MDU_muldiv := 2
 
 wide_verilator_params = -GXLEN=$(1) -GPROFILE=$(SERIAL_PROFILE_$(2)) -GMDU=$(3)
@@ -198,7 +198,7 @@ help:
 	  '  test-cached                  test XLEN and MEMORY with DSP Cached' \
 	  '  test-cached-all              test RC16/RC32 Cached caches and pipeline' \
 	  '  test-cached-models           compare RC32 ISS and Verilator timing traces' \
-	  '  test-cached-extensions       test independent Cached MULH/VSH options' \
+	  '  test-cached-extensions       test independent Cached MULLHU/VSH options' \
 	  '  test-cached-latency          check immediate and variable shift timing' \
 	  '  test-cached-irq-all          sweep IRQ timing across RC16/RC32 Cached' \
 	  '  test-cached-pipeline         run Cached split-memory pipeline checks' \
@@ -224,7 +224,7 @@ help:
 	  '  fuzz-wide / fuzz-wide32      fuzz full-width RC16 / RC32, including MDU' \
 	  '  fuzz-fast / fuzz-fast32     fuzz RC16 / RC32 Fast' \
 	  '  fuzz-cached / fuzz-cached32 fuzz RC16 / RC32 DSP Cached' \
-	  '  fuzz-cached-extensions      fuzz optional Cached MULH/VSH combinations' \
+	  '  fuzz-cached-extensions      fuzz optional Cached MULLHU/VSH combinations' \
 	  '  fuzz-all                    run all fuzz campaigns' \
 	  '  trace                       trace PROFILE and WIDTH' \
 	  '  trace-nano                  trace Nano' \
@@ -255,7 +255,7 @@ help:
 	  '  coremark-full32            CoreMark on the base RC32 Full /32 core' \
 	  '  test-benchmark-fixture     Full /32 SRAM, UART and clock coherence checks' \
 	  '  coremark-iss               CoreMark correctness in the instruction simulator' \
-	  '  dhrystone                  RC32 Full MULHU Dhrystone RTL comparison' \
+	  '  dhrystone                  RC32 Full MULLHU Dhrystone RTL comparison' \
 	  '  embench                    RC32 Embench verification, throughput and binary sizes' \
 	  '  embench-full32             Embench on the base RC32 Full /32 core' \
 	  '  embench-iss                Embench correctness in the instruction simulator' \
@@ -283,7 +283,7 @@ help:
 	  '  fmax-agilex                 Agilex Fmax table' \
 	  '  fmax-all                    all Fmax tables' \
 	  '  test-jalz-cores             test Wide, Fast and Cached zero-page calls' \
-	  '  measure-cached-extensions   ECP5 area/timing for Cached MULH/VSH options' \
+	  '  measure-cached-extensions   ECP5 area/timing for Cached MULLHU/VSH options' \
 	  '  characterize-agilex         characterize AGILEX_FAMILY' \
 	  '  tables-lattice              tuned Lattice area, Fmax, and benchmarks' \
 	  '  tables-serial               ECP5 sweep of parameterized serial cores' \
@@ -317,9 +317,9 @@ help:
 	  'Selections' \
 	  '  PROFILE=nano|min|sys|full   default: full' \
 	  '  WIDTH=1|2|4|8|16           default: 16' \
-	  '  XLEN=16|32 MDU=0|1|2       full-width core: base / MULHU / MULHU+DIVU' \
+	  '  XLEN=16|32 MDU=0|1|2       full-width core: base / MULLHU / MULLHU+DIVREMU' \
 	  '  MODE=native|ecp5-lutram|ecp5-block' \
-	  '  EXTENSION=mulh|muldiv       default: muldiv' \
+	  '  EXTENSION=mullhu|muldiv     default: muldiv' \
 	  '  MEMORY=ecp5-block|agilex' \
 	  '  MULTIPLIER=soft|dsp         default: dsp' \
 	  '  TUNE_SEEDS=N                seeds searched by tables-lattice (default: 1)' \

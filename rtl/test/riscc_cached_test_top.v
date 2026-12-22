@@ -12,7 +12,7 @@
 
 module riscc_cached_test_top #(
     parameter integer XLEN = 32,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0,
     // Keep the upper half of the 64 KiB test window uncached for memory
@@ -44,7 +44,7 @@ module riscc_cached_test_top #(
     wire        back_ack;
 
     riscc_cached #(
-        .XLEN(XLEN), .MULH(MULH), .VSH(VSH), .ADDS(ADDS),
+        .XLEN(XLEN), .MULLHU(MULLHU), .VSH(VSH), .ADDS(ADDS),
         .DCACHE_UNCACHED_BIT(DCACHE_UNCACHED_BIT)
     ) cached (
         .clk(clk),

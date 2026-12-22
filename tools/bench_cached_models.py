@@ -46,7 +46,7 @@ FRONTEND = ('base', 'prefold', 'biaspc+direct', *(
         'xor:8', 'xor:9', 'xor:10', 'noret', 'ras:1', 'ras:2', 'ras:4', 'ras:8',
         'retbits:6', 'retbits:8', 'retbits:10', 'retbits:12', 'retbits:15', 'retbits:31')))
 BTB = 32
-FLAGS = ['--rc32-full', '--mulhu', '--adds', '--vsh', '--require-result',
+FLAGS = ['--rc32-full', '--mullhu', '--adds', '--vsh', '--require-result',
          '--max-insns', '200000000']
 COUNTERS = ('btb', 'cycles', 'ticks', 'folds', 'wrong', 'replays', 'redirects',
             'load_stalls', 'mul_stalls', 'returns', 'return_misses', 'indirect_misses',
@@ -159,7 +159,7 @@ def comparison(rows, model, reference, m4):
 
 def report(rows, models, m4, btb):
     lines = ['# RC32 Full Cached — direct SRAM, ISS estimates', '',
-             f'{btb}-entry BTB, MULHU + ADDS + VSH. Dhrystone: 1,000 iterations. '
+             f'{btb}-entry BTB, MULLHU + ADDS + VSH. Dhrystone: 1,000 iterations. '
              'CoreMark: performance, 100 iterations. Embench: geometric mean of 19 workloads (M4 = 1).',
              'RISC-C: eight-kernel assembly image and eight C benchmarks (whole-program cycles). '
              'Four-suite throughput weights RISC-C, Dhrystone, CoreMark and Embench equally. '

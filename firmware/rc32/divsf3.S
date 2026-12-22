@@ -193,7 +193,7 @@ __divsf3:
         SLLI    r1, r1, 8
         SLLI    r1, r1, 8
         SLLI    r1, r1, 2
-        DIVU    r4, r1, r2
+        DIVREMU r4, r1, r2
         LDI     r0, 0
         SLTU    r0, r0, r4
         OR      r1, r1, r0

@@ -2,19 +2,19 @@
 //
 // The test uses the public backing port only.  Programs write every result to
 // an architectural result area, so the checker does not depend on
-// pipeline state or extension latency.  MULHU is enabled by MULH, compact
+// pipeline state or extension latency.  MULLHU is enabled by MULLHU, compact
 // register-count shifts by VSH, and direct S-register addition by ADDS.
 
 `default_nettype none
 
 module riscc_cached_extensions_tb #(
     parameter integer XLEN = 16,
-    parameter integer MULH = 0,
+    parameter integer MULLHU = 0,
     parameter integer VSH = 0,
     parameter integer ADDS = 0
 );
     localparam integer MEM_WORDS = 1 << 14;
-    // Leave enough low memory for the generated RC32 MULHU+VSH+ADDS image.
+    // Leave enough low memory for the generated RC32 MULLHU+VSH+ADDS image.
     localparam integer RESULT_BASE = 32'h00004000;
     localparam integer DATA_BASE = 32'h00004400;
     localparam integer DONE_BASE = 32'h00004800;
@@ -40,7 +40,7 @@ module riscc_cached_extensions_tb #(
     localparam integer SHIFT_TOTAL = SHIFT_CASES + SHIFT_RANDOM;
     localparam integer MUL_VECTORS = 10;
     localparam integer ADDS_VECTORS = 16;
-    localparam integer ADDS_RESULTS = ADDS_VECTORS + 2 + MULH;
+    localparam integer ADDS_RESULTS = ADDS_VECTORS + 2 + MULLHU;
     localparam integer IMMEDIATE_CASES = 16;
     localparam integer STREAMS = 8;
     localparam integer STREAM_CASES = SHIFT_TOTAL;
@@ -102,7 +102,7 @@ module riscc_cached_extensions_tb #(
 
     riscc_cached #(
         .XLEN(XLEN),
-        .MULH(MULH),
+        .MULLHU(MULLHU),
         .VSH(VSH),
         .ADDS(ADDS),
         .RESET_PC(0)
@@ -432,7 +432,7 @@ module riscc_cached_extensions_tb #(
         end
     endtask
 
-    task automatic emit_mulhu(
+    task automatic emit_mullhu(
         inout [31:0] pc, input [2:0] rl, input [2:0] rh, input [2:0] rb,
         input integer low_slot, input integer high_slot);
         reg [2*XLEN-1:0] product;
@@ -455,7 +455,7 @@ module riscc_cached_extensions_tb #(
         end
     endtask
 
-    task automatic emit_mulhu_vector(
+    task automatic emit_mullhu_vector(
         inout [31:0] pc, input integer index, input [2:0] rl,
         input [2:0] rh, input [2:0] rb);
         reg [XLEN-1:0] va;
@@ -601,8 +601,8 @@ module riscc_cached_extensions_tb #(
             // STI: enable interrupts after architectural setup.
             emit_sti(pc);
 
-            if (MULH != 0) begin
-                emit_mulhu(pc, 3'd3, 3'd4, 3'd2, 0, 1);
+            if (MULLHU != 0) begin
+                emit_mullhu(pc, 3'd3, 3'd4, 3'd2, 0, 1);
                 // Branch flags from each paired output. A failed condition
                 // writes the reserved BAD slot and is reported architecturally.
                 emit_r(pc, 3'd0, 3'd3, 5'h00, 3'd3);
@@ -613,10 +613,10 @@ module riscc_cached_extensions_tb #(
                 emit_store(pc, 3'd4, 1);
 
                 // rb=rl and rb=rh both require source-before-destination.
-                emit_mulhu(pc, 3'd2, 3'd4, 3'd2, 2, 3);
+                emit_mullhu(pc, 3'd2, 3'd4, 3'd2, 2, 3);
                 emit_store(pc, 3'd2, 2);
                 emit_store(pc, 3'd4, 3);
-                emit_mulhu(pc, 3'd1, 3'd2, 3'd2, 4, 5);
+                emit_mullhu(pc, 3'd1, 3'd2, 3'd2, 4, 5);
                 emit_store(pc, 3'd1, 4);
                 emit_store(pc, 3'd2, 5);
 
@@ -624,16 +624,16 @@ module riscc_cached_extensions_tb #(
                 // destination overlaps exercised across the sequence.
                 for (k = 0; k < MUL_VECTORS; k = k + 1) begin
                     case (k % 6)
-                        0: emit_mulhu_vector(pc, k, 3'd3, 3'd4, 3'd2);
-                        1: emit_mulhu_vector(pc, k, 3'd2, 3'd4, 3'd2);
-                        2: emit_mulhu_vector(pc, k, 3'd1, 3'd2, 3'd2);
-                        3: emit_mulhu_vector(pc, k, 3'd4, 3'd2, 3'd4);
-                        4: emit_mulhu_vector(pc, k, 3'd6, 3'd4, 3'd2);
-                        default: emit_mulhu_vector(pc, k, 3'd1, 3'd2, 3'd4);
+                        0: emit_mullhu_vector(pc, k, 3'd3, 3'd4, 3'd2);
+                        1: emit_mullhu_vector(pc, k, 3'd2, 3'd4, 3'd2);
+                        2: emit_mullhu_vector(pc, k, 3'd1, 3'd2, 3'd2);
+                        3: emit_mullhu_vector(pc, k, 3'd4, 3'd2, 3'd4);
+                        4: emit_mullhu_vector(pc, k, 3'd6, 3'd4, 3'd2);
+                        default: emit_mullhu_vector(pc, k, 3'd1, 3'd2, 3'd4);
                     endcase
                 end
 
-                // The second MULHU consumes both halves of the immediately
+                // The second MULLHU consumes both halves of the immediately
                 // preceding product.  Its high half aliases that product's
                 // low register, so both writes must read old source values.
                 emit_const(pc, 3'd4, MUL_A);
@@ -734,8 +734,8 @@ module riscc_cached_extensions_tb #(
                 expect_adds(ADDS_VECTORS + 1, MUL_B + {XLEN{1'b1}});
                 emit_store(pc, 3'd5, 27);
 
-                // A MULHU completion can immediately feed MTS and then ADDS.
-                if (MULH != 0) begin
+                // A MULLHU completion can immediately feed MTS and then ADDS.
+                if (MULLHU != 0) begin
                     emit_const(pc, 3'd4, MUL_A);
                     emit_const(pc, 3'd2, MUL_B);
                     emit_r(pc, 3'd3, 3'd4, 5'h14, 3'd2);
@@ -856,8 +856,8 @@ module riscc_cached_extensions_tb #(
     task automatic fail(input [8*96-1:0] message);
         begin
             failures_q = failures_q + 1;
-            $display("FAIL XLEN=%0d MULH=%0d VSH=%0d ADDS=%0d cycle=%0d: %0s",
-                     XLEN, MULH, VSH, ADDS, cycle_q, message);
+            $display("FAIL XLEN=%0d MULLHU=%0d VSH=%0d ADDS=%0d cycle=%0d: %0s",
+                     XLEN, MULLHU, VSH, ADDS, cycle_q, message);
             $fatal(1, "cached extension test failed");
         end
     endtask
@@ -1036,9 +1036,9 @@ module riscc_cached_extensions_tb #(
                     $display("MISSING_SLOT slot=%0d expected=%08x", i, expected[i]);
                     fail("expected result store missing");
                 end
-            if (MULH != 0) begin
+            if (MULLHU != 0) begin
                 if (stream_seen[3] != MUL_VECTORS || stream_seen[4] != MUL_VECTORS)
-                    fail("MULHU vector store missing");
+                    fail("MULLHU vector store missing");
             end
             if (VSH != 0) begin
                 if (stream_seen[0] != SHIFT_TOTAL || stream_seen[1] != SHIFT_TOTAL ||
@@ -1050,12 +1050,12 @@ module riscc_cached_extensions_tb #(
                 fail("immediate-shift result store missing");
             if (bad_writes_q != 0)
                 fail("wrong-path branch store observed");
-            if ((MULH != 0 || VSH != 0 || ADDS != 0) && irq_cycle_q >= 0 && irq_entries_q == 0)
+            if ((MULLHU != 0 || VSH != 0 || ADDS != 0) && irq_cycle_q >= 0 && irq_entries_q == 0)
                 fail("IRQ did not reach the architectural handler");
             if (ADDS != 0 && adds_seen != ADDS_RESULTS)
                 fail("ADDS result store missing");
-            $display("PASS XLEN=%0d MULH=%0d VSH=%0d ADDS=%0d cycles=%0d results=%0d irq_entries=%0d stalls=%0d",
-                     XLEN, MULH, VSH, ADDS, cycle_q, result_writes_q,
+            $display("PASS XLEN=%0d MULLHU=%0d VSH=%0d ADDS=%0d cycles=%0d results=%0d irq_entries=%0d stalls=%0d",
+                     XLEN, MULLHU, VSH, ADDS, cycle_q, result_writes_q,
                      irq_entries_q, stall_enable_q);
             $finish;
         end

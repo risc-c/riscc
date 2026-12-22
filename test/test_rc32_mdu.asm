@@ -10,7 +10,7 @@ start:
         ; 0x12345678 * 0x87654321 = 0x09a0cd0570b88d78.
         LIT     r1, .Lleft_operand
         LIT     r2, .Lright_operand
-        MULHU   r3, r1, r2
+        MULLHU  r3, r1, r2
         LIT     r4, .Lproduct_low
         SUB     r0, r3, r4
         BNEZ    fail
@@ -23,7 +23,7 @@ start:
         LIT     r3, .Ldividend_high
         LIT     r1, .Ldividend_low
         LIT     r2, .Ldivisor
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         LIT     r4, .Lquotient
         SUB     r0, r1, r4
         BNEZ    fail

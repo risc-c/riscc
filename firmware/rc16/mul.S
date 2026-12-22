@@ -60,7 +60,7 @@
 #endif
         .size __mulhi3, . - __mulhi3
 
-#if defined(__RISCC_FULL__) && !defined(__RISCC_MULHU__)
+#if defined(__RISCC_FULL__) && !defined(__RISCC_MULLHU__)
         FUNCTION __mulsi3
         LD      r0, [r7 + 2]
         LD      r3, [r7 + 0]
@@ -129,14 +129,14 @@
         .size __mulsi3, . - __mulsi3
 #endif
 
-#if defined(__RISCC_MULHU__) || (defined(__RISCC_FULL__) && !defined(__OPTIMIZE_SIZE__))
+#if defined(__RISCC_MULLHU__) || (defined(__RISCC_FULL__) && !defined(__OPTIMIZE_SIZE__))
 /* Columns 0..2 require six full products. Column 3 only needs the four
  * low halves. Keep columns 1..3 in r4:r6; never propagate past column 3. */
         .macro PRODUCT a, b
         LD      r1, [r7 + \a]
         LD      r2, [r7 + \b]
-#ifdef __RISCC_MULHU__
-        MULHU   r1, r2, r1
+#ifdef __RISCC_MULLHU__
+        MULLHU  r1, r2, r1
 #else
         JALL    s7, .Lproduct
 #endif
@@ -193,7 +193,7 @@
         LD      r5, [r7 - 6]
         LD      r6, [r7 - 8]
         RET     S3
-#ifndef __RISCC_MULHU__
+#ifndef __RISCC_MULLHU__
 .Lproduct:
         MTS     s2, r4
         MTS     s4, r5

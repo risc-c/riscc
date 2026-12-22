@@ -60,7 +60,7 @@ for profile, mode16, mode32 in [('min', ['--min'], '--rc32'), ('sys', [], '--rc3
 for app in ('hello', 'application'):
     build(app, 16, 'sys')
     previous = build(app, 32, 'full')
-    for settings in ({'features': 'mulhu'}, {}, {'opt': '-O2'}, {}, {'lib_opt': '-O2'}, {},
+    for settings in ({'features': 'mullhu'}, {}, {'opt': '-O2'}, {}, {'lib_opt': '-O2'}, {},
                      {'tune': 'branch-fold'}, {}):
         current = build(app, 32, 'full', **settings)
         for name in previous:

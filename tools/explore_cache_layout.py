@@ -52,7 +52,7 @@ def link(args):
         elif arg.endswith(('.o', '.a')) and not arg.startswith(('-', '@')):
             if arg.endswith('.o'):
                 objects.append(arg)
-        elif arg not in ('--target=riscc-none-elf', '-mcpu=full', '-mrc32', '-mmulhu', '-madds',
+        elif arg not in ('--target=riscc-none-elf', '-mcpu=full', '-mrc32', '-mmullhu', '-madds',
                          '-mvsh', '-fuse-ld=lld', '-nostdlib') and not re.fullmatch(
                              r'-Wl(?:,--(?:gc-sections|threads=1|no-relax))+', arg):
             raise ValueError(f'unsupported link argument: {arg}')
@@ -86,7 +86,7 @@ def main():
     parser.add_argument('--nm', default=DEFAULT_NM)
     parser.add_argument('--objcopy', default=DEFAULT_NM.with_name('llvm-objcopy'))
     parser.add_argument('--xlen', type=int, required=True, choices=(16, 32))
-    parser.add_argument('--feature', action='append', choices=('mulhu', 'adds', 'vsh'), default=[])
+    parser.add_argument('--feature', action='append', choices=('mullhu', 'adds', 'vsh'), default=[])
     parser.add_argument('--max-insns', type=int, default=1000000)
     parser.add_argument('--train-function', required=True)
     parser.add_argument('command', nargs=argparse.REMAINDER)

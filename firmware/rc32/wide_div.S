@@ -118,9 +118,9 @@ __udivmoddi4:
         LDI     r2, 0
         JMP8    .Ludivdi_low_divide
 .Ludivdi_high_divide:
-        DIVU    r3, r2, r5
+        DIVREMU r3, r2, r5
 .Ludivdi_low_divide:
-        DIVU    r3, r1, r5
+        DIVREMU r3, r1, r5
         JMP8    .Ludivdi_finish
 .Ludivdi_compare:
 #endif

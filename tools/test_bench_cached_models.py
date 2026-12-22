@@ -74,7 +74,7 @@ class CachedModelTests(unittest.TestCase):
         self.assertCountEqual([call.args[0][1].stem for call in run.call_args_list], self.cases)
         for call in run.call_args_list:
             cmd = call.args[0]
-            self.assertEqual(cmd[2:], ['--rc32-full', '--mulhu', '--adds', '--vsh', '--require-result',
+            self.assertEqual(cmd[2:], ['--rc32-full', '--mullhu', '--adds', '--vsh', '--require-result',
                                       '--max-insns', '200000000', '--cached-btb', '32'] +
                              [arg for m in bench.MODELS for arg in ('--cached-model', m)])
         with (self.out / 'results.csv').open() as stream:

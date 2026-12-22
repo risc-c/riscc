@@ -1,5 +1,5 @@
 // Full-width, multicycle RISC-C. PROFILE: 0 = Min, 1 = Sys, 2 = Full.
-// MDU: 0 = base instructions, 1 = MULHU, 2 = MULHU and DIVU (Full only).
+// MDU: 0 = base instructions, 1 = MULLHU, 2 = MULLHU and DIVREMU (Full only).
 // XLEN is 16 or 32. The memory port always transfers 16 bits.
 `default_nettype none
 
@@ -32,7 +32,7 @@ module riscc_wide #(
 );
     localparam HAS_SYSTEM = PROFILE >= 1;
     localparam HAS_FULL = PROFILE == 2;
-    localparam HAS_MULH = MDU >= 1;
+    localparam HAS_MULLHU = MDU >= 1;
     localparam HAS_DIV = MDU == 2;
     localparam integer COUNT_BITS = $clog2(XLEN);
 
@@ -116,12 +116,12 @@ module riscc_wide #(
     wire register_subtract = alu_group && !op[2] && (op[1] || op[0]);
     wire register_logic = alu_group && op[2] && !(&op[1:0]);
     wire multiply = HAS_FULL && alu_group && (&op);
-    wire funnel = extension_group && (!HAS_MULH || op[0]);
+    wire funnel = extension_group && (!HAS_MULLHU || op[0]);
     wire funnel_right = funnel && rb[0];
     wire funnel_left = funnel && !rb[0];
-    wire mulhu = HAS_MULH && extension_group && !op[0] && op[2];
+    wire mullhu = HAS_MULLHU && extension_group && !op[0] && op[2];
     wire divide = HAS_DIV && extension_group && !op[0] && !op[2];
-    wire product = multiply || mulhu;
+    wire product = multiply || mullhu;
 
     wire indexed_load = memory_group && !op[2] && !op[1];
     wire direct_load = memory_group && !op[2] && op[1] && !op[0];
@@ -146,7 +146,7 @@ module riscc_wide #(
     wire has_link = |rd;
     wire branch_taken = branch && (rd[2] ||
         ((rd[1] ? negative_q : zero_q) ^ rd[0]));
-    wire stage_rb = alu_group || indexed_load || mulhu || divide;
+    wire stage_rb = alu_group || indexed_load || mullhu || divide;
     wire needs_operand = stage_rb || funnel || (HAS_FULL && shift);
 
     // MUL adds the multiplicand when data_q[0] is set, then shifts the product.
@@ -155,7 +155,7 @@ module riscc_wide #(
     //   ITERATE:   test (remainder << 1 | saved bit) - divisor.
     //   WRITEBACK: repeat that sum, or just shift if subtraction failed.
     // The decision is registered, so RF write-enable never waits for the adder.
-    // DIVU requires distinct ra, rb and rd, with initial remainder < divisor.
+    // DIVREMU requires distinct ra, rb and rd, with initial remainder < divisor.
     // Shift counts are zero-extended at staging, so all iterations share one test.
     wire count_done = !(|count_q);
     wire product_step = iterating && product;
@@ -164,15 +164,15 @@ module riscc_wide #(
     wire remainder_step = divide && iterating;
     wire divide_shift = quotient_step;
     wire divide_commit = divide && writing;
-    wire mulhu_high = mulhu && writing;
-    wire mulhu_low = mulhu && executing;
+    wire mullhu_high = mullhu && writing;
+    wire mullhu_low = mullhu && executing;
     wire address_ready = executing && memory_op;
     // Division needs a left-shifted ALU input; FSL1 and SLLI reuse it.
     // Otherwise FSL1 uses two sums: rd + endpoint, then rd + that result.
     wire two_pass_funnel = funnel_left && !HAS_DIV;
     wire funnel_first = executing && two_pass_funnel;
     wire execute_done = executing && !memory_op && !compare && !two_pass_funnel;
-    wire writeback_done = writing && !mulhu && !divide;
+    wire writeback_done = writing && !mullhu && !divide;
     wire shift_done = shift_step && count_done;
     wire fetch_request = state_q == FETCH || execute_done || writeback_done ||
                          comparing || shift_done;
@@ -189,13 +189,13 @@ module riscc_wide #(
     wire read_rb = decoding && stage_rb;
     wire [2:0] read_reg = read_rd ? rd : read_rb ? rb : ra;
     wire read_system = decoding && system_group && !rb[0];
-    wire write_aux = quotient_step || mulhu_high;
+    wire write_aux = quotient_step || mullhu_high;
     wire link_write = linking || (decoding && compact_call);
     wire write_system = mts || trapping || link_write;
     wire [2:0] write_reg = write_aux ? ra :
                           (trapping || compare_immediate) ? 3'b0 : rd;
     wire rf_we = execute_done || writeback_done || comparing || trapping ||
-        shift_step || divide_shift || divide_commit || mulhu_high ||
+        shift_step || divide_shift || divide_commit || mullhu_high ||
         (link_write && has_link);
     wire [XLEN-1:0] rf_rdata, result;
     riscc_rf #(.WIDTH(XLEN), .ADDR_WIDTH(4)) regs (
@@ -226,7 +226,7 @@ module riscc_wide #(
     // One adder serves PC, address, ALU and MDU operations. Logic and right
     // shift put their result on B and clear A, so RF writeback has one source.
     wire a_pc = decoding || linking || trapping || (executing && ldpc);
-    wire a_zero = (executing && (ldi || lui || logic_step || right_step || mulhu_low)) ||
+    wire a_zero = (executing && (ldi || lui || logic_step || right_step || mullhu_low)) ||
         (writing && !divide && !two_pass_funnel) || comparing || (jumping && !register_op) ||
         (product_step && !data_q[0]) || (shift_step && !left_shift);
     wire [XLEN-1:0] shifted_a = {rf_rdata[XLEN-2:0],
@@ -246,11 +246,11 @@ module riscc_wide #(
             DECODE: b_immediate = branch_taken;
             JUMP: b_immediate = immediate;
             EXECUTE: begin
-                b_data = alu_group || indexed_load || mulhu;
+                b_data = alu_group || indexed_load || mullhu;
                 b_immediate = native_immediate || (immediate && !lui);
                 b_upper = lui;
             end
-            WRITEBACK: b_data = !memory_op && !mulhu && (!divide || boundary_q);
+            WRITEBACK: b_data = !memory_op && !mullhu && (!divide || boundary_q);
             ITERATE: b_data = divide || (left_shift && !HAS_DIV);
             default: ;
         endcase
@@ -259,9 +259,9 @@ module riscc_wide #(
     // Select scratch lanes alongside the data, one cycle before use. Memory
     // samples are consumed only after a completed load. LINK must still pass
     // PC while stalled. Mask all lanes for the first multiply step instead
-    // of clearing scratch_q. Only MULHU consumes the final high word.
+    // of clearing scratch_q. Only MULLHU consumes the final high word.
     wire use_scratch = accessing || (linking && mem_ready) ||
-        (product_step && (!count_done || mulhu));
+        (product_step && (!count_done || mullhu));
     reg scratch_low_q, scratch_mid_q, scratch_high_q;
     reg byte_fill_q, half_fill_q;
     wire [7:0] b_low = comparing ? {7'b0, saved_bit} :
@@ -363,7 +363,7 @@ module riscc_wide #(
                           store ? FETCH : WRITEBACK;
             MEMORY_HIGH: if (XLEN == 32 && mem_ready) state_d = store ? FETCH : WRITEBACK;
             WRITEBACK: begin
-                if (mulhu) state_d = EXECUTE;
+                if (mullhu) state_d = EXECUTE;
                 else if (divide) state_d = count_done ? EXECUTE : ITER_READ;
                 else if (!mem_ready) state_d = FETCH;
                 else if (HAS_SYSTEM && irq && ie_q) state_d = IRQ_ENTRY;

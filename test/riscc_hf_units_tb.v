@@ -57,14 +57,14 @@ module riscc_hf_units_tb;
         emit(16'hd279); // SLLI r2,r2,2
         emit(16'hd189); // FSR1 r2,r1
         emit(16'hd239); // MUL r2,r2,r1
-        emit(16'hd1a2); // MULHU r2,r1,r2
+        emit(16'hd1a2); // MULLHU r2,r1,r2
         emit(16'hd102); // ADD r2,r1,r2
         emit(16'hd18f); // SRA r2,r1 (zero count)
         // Measure dependent and independent launches without bus stalls.
         emit(16'h9807); // LDI r3,7
         emit(16'he23b); // MUL r4,r2,r3
         emit(16'he93a); // MUL r5,r1,r2
-        emit(16'he3a1); // MULHU r4,r3,r1
+        emit(16'he3a1); // MULLHU r4,r3,r1
         emit(16'he33b); // MUL r4,r3,r3 (high-half consumer)
         check_r2(32'h80000006);
         for (n = 0; n < 8; n = n + 1) begin
@@ -104,32 +104,32 @@ module riscc_hf_units_tb;
                 check_r2(7 * {{16{lane_value[15]}}, lane_value[15:0]});
             end
         end
-        // MULHU writes the low half without advancing X. Neither write
+        // MULLHU writes the low half without advancing X. Neither write
         // may inherit the preceding signed load's top-byte selection.
         emit(16'ha003); emit(16'hcc51); // LDI r4,3; LDBS r1,[r4] = -127
-        emit(16'hd1a1); check_r2(32'h00003f01); // MULHU r2,r1,r1
+        emit(16'hd1a1); check_r2(32'h00003f01); // MULLHU r2,r1,r1
         emit(16'hd107); check_r2(32'hffffff02); // ADD r2,r1,r7
         // Launch a paired multiply behind an unrelated load, then use its low half.
         emit(16'h880b); emit(16'h6700); // LDI r1,11; LD r4,[r7]
-        emit(16'hd1a3); emit(16'hd23b); // MULHU r2,r1,r3; MUL r2,r2,r3
+        emit(16'hd1a3); emit(16'hd23b); // MULLHU r2,r1,r3; MUL r2,r2,r3
         check_r2(11 * 7 * 7);
-        // Both legal MULHU source aliases. The immediately following ADD
+        // Both legal MULLHU source aliases. The immediately following ADD
         // consumes the low RF bypass and high ALU bypass together.
-        emit(16'h4f00); emit(16'hd1a1); // MULHU r2,r1,r1
+        emit(16'h4f00); emit(16'hd1a1); // MULLHU r2,r1,r1
         emit(16'hd201); check_r2(32'hd7785e19 + 32'h41adebb2);
         emit(16'h8800); emit(16'h8aff); emit(16'h5700);
-        emit(16'hd1a2); check_r2(32'h7e54dcfb); // MULHU r2,r1,r2
+        emit(16'hd1a2); check_r2(32'h7e54dcfb); // MULLHU r2,r1,r2
         emit(16'hd139); check_r2(32'h81ab2304 * 32'h81ab2304); // MUL r2,r1,r1
         emit(16'h900b); emit(16'h4f00); emit(16'hd13a); check_r2(32'h925a8137);
         emit(16'h8800); emit(16'h8aff); emit(16'hd1a1); check_r2(1);
         emit(16'hd139); check_r2(4); // 0xfffffffe squared, low word
-        emit(16'h4f00); emit(16'hd1a1); // MULHU r2,r1,r1
+        emit(16'h4f00); emit(16'hd1a1); // MULLHU r2,r1,r1
         emit(16'hd139); check_r2(32'h41adebb2 * 32'h41adebb2); // Use the high half twice.
-        // The second MULHU consumes both halves of the first immediately.
+        // The second MULLHU consumes both halves of the first immediately.
         // Its middle sum carries into the high word; the first's does not.
-        emit(16'h4f00); emit(16'hd1a1); // MULHU r2,r1,r1
+        emit(16'h4f00); emit(16'hd1a1); // MULLHU r2,r1,r1
         pair_pc = size;
-        emit(16'hd1a2); check_r2(32'h3ff76062); // MULHU r2,r1,r2
+        emit(16'hd1a2); check_r2(32'h3ff76062); // MULLHU r2,r1,r2
         emit(16'hd107); check_r2(32'h3747f29d); // ADD r2,r1,r7
         // On loop exit the folded branch must kill the speculative MUL,
         // leaving 1 * 7 rather than 0 * 7 in r2.
@@ -161,9 +161,9 @@ module riscc_hf_units_tb;
             case (dut.x_pc)
                 1, 2, 3, 4, 7: if (cycle - last_finish !== 1) $fatal(1, "unexpected gap at %d", dut.x_pc);
                 5, 10, 13: if (cycle - last_finish !== 4) $fatal(1, "Dependent MUL latency");
-                6, pair_pc: if (cycle - last_finish !== 5) $fatal(1, "Dependent MULHU latency");
+                6, pair_pc: if (cycle - last_finish !== 5) $fatal(1, "Dependent MULLHU latency");
                 11: if (cycle - last_finish !== 4) $fatal(1, "Independent MUL latency");
-                12: if (cycle - last_finish !== 5) $fatal(1, "Independent MULHU latency");
+                12: if (cycle - last_finish !== 5) $fatal(1, "Independent MULLHU latency");
                 8: if (cycle - last_finish !== 2) $fatal(1, "VSH zero latency");
             endcase
         end

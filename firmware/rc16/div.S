@@ -243,7 +243,7 @@
         MOV     r0, r2
         BEQZ    .Ludiv_mdu_zero
         LDI     r3, 0
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         NATIVE_RETURN
 .Ludiv_mdu_zero:
         LDI     r1, 0
@@ -259,7 +259,7 @@
         MOV     r0, r2
         BEQZ    .Lumod_mdu_done
         LDI     r3, 0
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         MOV     r1, r3
 .Lumod_mdu_done:
 #else
@@ -282,7 +282,7 @@
         MOV     r0, r2
         BEQZ    .Ludivmodhi_mdu_zero
         LDI     r3, 0
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         JMP8    .Ludivmodhi_mdu_store
 .Ludivmodhi_mdu_zero:
         MOV     r3, r1
@@ -313,7 +313,7 @@
         MOV     r0, r2
         BEQZ    .Lnative_pair_zero
         LDI     r3, 0
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         MOV     r2, r3
         NATIVE_RETURN
 .Lnative_pair_zero:
@@ -413,9 +413,9 @@ __udivmodsi4:
         LDI     r2, 0
         JMP8    .Ludivsi_low_divide
 .Ludivsi_high_divide:
-        DIVU    r5, r2, r3
+        DIVREMU r5, r2, r3
 .Ludivsi_low_divide:
-        DIVU    r5, r1, r3
+        DIVREMU r5, r1, r3
         JMP8    .Ludivsi_done
 #else
         BEQZ    .Ludivsi_clear
@@ -783,11 +783,11 @@ __udivmoddi4:
 #ifdef __RISCC_MDU__
         BEQZ    .Ludivdi_small_remainder
         ADDI    r0, 1
-        // Each DIVU leaves a remainder strictly below the single-limb d.
-        DIVU    r5, r4, r0
-        DIVU    r5, r3, r0
-        DIVU    r5, r2, r0
-        DIVU    r5, r1, r0
+        // Each DIVREMU leaves a remainder strictly below the single-limb d.
+        DIVREMU r5, r4, r0
+        DIVREMU r5, r3, r0
+        DIVREMU r5, r2, r0
+        DIVREMU r5, r1, r0
         LDI     r0, 0
         JMP8    .Ludivdi_small_remainder
 #else

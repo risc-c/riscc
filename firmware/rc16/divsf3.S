@@ -241,10 +241,10 @@ __divsf3:
 .Lmdu_div_digit:
         SUB     r0, r4, r6
         BEQZ    .Lmdu_full_digit
-        DIVU    r4, r3, r6
+        DIVREMU r4, r3, r6
         MOV     r2, r3
         MOV     r1, r3
-        MULHU   r3, r1, r5
+        MULLHU  r3, r1, r5
         LDI     r0, 0
         SUB     r3, r0, r3
         SLTU    r0, r0, r3
@@ -254,7 +254,7 @@ __divsf3:
         BEQZ    .Lmdu_done
         JMP8    .Lmdu_correct
 .Lmdu_full_digit:
-        /* DIVU requires high < divisor. For equal high limbs, start
+        /* DIVREMU requires high < divisor. For equal high limbs, start
          * with q = 2^16 and a negative remainder (r3 - vlo) << 16. */
         SUB     r4, r3, r5
         LDI     r3, 0

@@ -36,13 +36,13 @@ def run(command: list[str], *, capture: bool = False) -> str:
 def target_flags(xlen: int, combined: bool) -> list[str]:
     features = ["-mvsh"]
     if combined:
-        features += ["-mmulhu", "-madds"]
+        features += ["-mmullhu", "-madds"]
     return ["--target=riscc-none-elf", "-mcpu=full"] + \
         (["-mrc32"] if xlen == 32 else []) + features
 
 
 def feature_name(combined: bool) -> str:
-    return "mulhu-adds-vsh" if combined else "vsh"
+    return "mullhu-adds-vsh" if combined else "vsh"
 
 
 def expected_header(xlen: int, build: Path) -> Path:
@@ -111,7 +111,7 @@ def firmware(xlen: int, combined: bool, build: Path, llvm_bin: Path,
              jobs: int) -> Path:
     name = "rc%d-full-%s" % (xlen, feature_name(combined))
     path = build / "firmware" / name
-    features = "vsh mulhu adds" if combined else "vsh"
+    features = "vsh mullhu adds" if combined else "vsh"
     run([
         "make", "-j%d" % jobs, "RISCC_TOOLCHAIN_READY=1",
         "RISCC_XLEN=%d" % xlen, "PROFILE=full",
@@ -181,7 +181,7 @@ def compile_functional(xlen: int, opt: str, combined: bool, build: Path,
     sim_flags = ["--rc32-full"] if xlen == 32 else ["--full"]
     feature_flags = ["--vsh"]
     if combined:
-        feature_flags += ["--mulhu", "--adds"]
+        feature_flags += ["--mullhu", "--adds"]
     output = run([
         str(sim), str(image), *sim_flags, *feature_flags,
         "--max-insns", "1000000",
@@ -219,7 +219,7 @@ def compile_functional(xlen: int, opt: str, combined: bool, build: Path,
             str(fixture), "+IMAGE=%s" % memh,
             "+MAX_CYCLES=10000000",
         ], capture=True)
-        expected_features = "BENCHMARK_FEATURES mulhu=%d adds=%d vsh=1" % (
+        expected_features = "BENCHMARK_FEATURES mullhu=%d adds=%d vsh=1" % (
             int(combined), int(combined))
         expected_pass = "PASS XLEN=%d CACHED=%d cycles=" % (xlen, int(cached))
         features = [line for line in rtl_output.splitlines()

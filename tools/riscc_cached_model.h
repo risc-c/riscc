@@ -458,7 +458,7 @@ public:
         skip_one = folded && !replay;
         // Decode precedes this Execute edge. A prior load to r0 is also
         // invisible until that edge, unless a stall let it write back first.
-        // MULHU commits its low half one edge before its high half.
+        // MULLHU commits its low half one edge before its high half.
         const uint32_t decode_r0 = ins.mul_low_r0 ? ins.r0 :
             load_mask == 1 && !stalls ? before_load : last_r0;
         before_load = last_r0;

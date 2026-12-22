@@ -311,7 +311,7 @@ def main():
     BUILD.mkdir(parents=True, exist_ok=True)
     probes = [arithmetic(32), arithmetic(64), conversions()]
     failures = total = 0
-    features = [a + b for a in ((), ("mulhu",), ("mdu",)) for b in ((), ("vsh",))]
+    features = [a + b for a in ((), ("mullhu",), ("mdu",)) for b in ((), ("vsh",))]
     for width, feature, opt in itertools.product((16, 32), features, ("O2", "Oz")):
         out = BUILD / f"rc{width}-full-{'-'.join(feature) or 'base'}-{opt}"
         fw = firmware(out, width, feature, opt, jobs)

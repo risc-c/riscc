@@ -189,7 +189,7 @@ module riscc_hf_tb;
         extensions = 1;
         load_image(ext_path);
         run(-1);
-        $display("HF MULHU/ADDS/VSH/IFLUSH PASS");
+        $display("HF MULLHU/ADDS/VSH/IFLUSH PASS");
         $finish;
     end
 endmodule

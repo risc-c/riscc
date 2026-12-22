@@ -78,7 +78,7 @@ selects the matching runtime and linker script.
 |---|---|---|
 | Profile | `PROFILE=full` (default), `sys`, `min`, or `nano` | `-mcpu=<profile>` |
 | Native data width | `RISCC_XLEN=16` (default) or `32` | RC16 by default; `-mrc32` for RC32 |
-| Optional instructions | `RISCC_TARGET_FEATURES=mulhu`, for example | `-mmulhu` |
+| Optional instructions | `RISCC_TARGET_FEATURES=mullhu`, for example | `-mmullhu` |
 | Scheduling | `RISCC_TUNE=generic` (default) or `branch-fold` | `-mtune=generic` or `-mtune=branch-fold` |
 | Runtime optimization | `RISCC_LIB_OPT=-Oz` (default), `-Os`, `-O2`, etc. | Optimization used when building the libraries |
 
@@ -108,33 +108,33 @@ Clang defines `__RISCC_XLEN__` and one of `__RISCC_NANO__`, `__RISCC_MIN__`,
 
 ### Optional instructions
 
-Set `RISCC_TARGET_FEATURES=mulhu` or `mdu` for a Full core with the matching
+Set `RISCC_TARGET_FEATURES=mullhu` or `mdu` for a Full core with the matching
 hardware. Enable `iflush` separately with the Clang flags below. None of these
 features is enabled by default.
 
 | Feature | Clang | LLVM MC | ISS | Purpose |
 |---|---|---|---|---|
-| `mulhu` | `-mmulhu` | `--mattr=+mulhu` | `--mulhu` | Unsigned high product (Full) |
-| `mdu` | `-mmdu` | `--mattr=+mdu` | `--mdu` | MULHU and unsigned division (Full) |
+| `mullhu` | `-mmullhu` | `--mattr=+mullhu` | `--mullhu` | `MULLHU`: unsigned low and high product (Full) |
+| `mdu` | `-mmdu` | `--mattr=+mdu` | `--mdu` | `MULLHU` and `DIVREMU` (Full) |
 | `iflush` | `-Xclang -target-feature -Xclang +iflush` | `--mattr=+iflush` | `--iflush` | Invalidate instruction fetch state (Sys/Full) |
 
-`-mmulhu` defines `__RISCC_MULHU__`. `-mmdu` also defines `__RISCC_MDU__` and
-`__RISCC_DIVU__`. Disabling MULHU disables MDU; `-mno-mdu` leaves explicitly
-enabled MULHU active.
+`-mmullhu` defines `__RISCC_MULLHU__`. `-mmdu` also defines `__RISCC_MDU__` and
+`__RISCC_DIVREMU__`. Disabling MULLHU disables MDU; `-mno-mdu` leaves explicitly
+enabled MULLHU active.
 
 Check which extensions your [Wide](HARDWARE.md#parameterized-full-width-core)
 or [Cached](HARDWARE.md#cached-core-with-internal-caches) core implements.
 See [replacing executable code](#replacing-executable-code) before using IFLUSH.
 [Experimental options](#experimental-cached-options) are listed separately.
 
-For example, build the RC32 Full runtime and test application with MULHU:
+For example, build the RC32 Full runtime and test application with MULLHU:
 
 ```sh
-make -j16 RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mulhu firmware
+make -j16 RISCC_XLEN=32 PROFILE=full RISCC_TARGET_FEATURES=mullhu firmware
 make -C test/application RISCC_ROOT="$PWD" RISCC_XLEN=32 PROFILE=full \
-  RISCC_TARGET_FEATURES=mulhu BUILD="$PWD/build/application-rc32-mulhu"
-build/tools/riscc_sim build/application-rc32-mulhu/application.bin \
-  --rc32-full --mulhu --require-result
+  RISCC_TARGET_FEATURES=mullhu BUILD="$PWD/build/application-rc32-mullhu"
+build/tools/riscc_sim build/application-rc32-mullhu/application.bin \
+  --rc32-full --mullhu --require-result
 ```
 
 ### Optimization settings
@@ -143,11 +143,11 @@ Generic applications default to `-Oz` for Nano/Min and `-Os` for Sys/Full.
 On RC16 or RC32 with hardware branch folding, set `RISCC_TUNE=branch-fold`
 for both the runtime and application. This selects `-mtune=branch-fold` and
 an application default of `-O2`. It does not enable any optional instructions.
-For example, on RC32 Full with MULHU, ADDS and VSH:
+For example, on RC32 Full with MULLHU, ADDS and VSH:
 
 ```sh
-make -j16 RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mulhu adds vsh' firmware
-make -C firmware/hello RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mulhu adds vsh'
+make -j16 RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mullhu adds vsh' firmware
+make -C firmware/hello RISCC_XLEN=32 RISCC_TUNE=branch-fold RISCC_TARGET_FEATURES='mullhu adds vsh'
 ```
 
 Override `RISCC_APP_OPT` with `-O3` for throughput or `-Oz` for size. Libraries
@@ -157,7 +157,7 @@ level. Changing application flags does not rebuild prebuilt libraries.
 
 Use the same `RISCC_LIB_OPT` and target selection when building the runtime and
 including the application fragment. Runtime directories distinguish these
-settings, for example `build/firmware/rc32/full-mulhu-O2`. For custom runtime
+settings, for example `build/firmware/rc32/full-mullhu-O2`. For custom runtime
 flags, set `RISCC_FIRMWARE_BUILD` to a separate directory when building the
 runtime. Set `RISCC_RUNTIME_DIR` to the same absolute path in the application
 before including `firmware/riscc.mk`.
@@ -201,7 +201,7 @@ The supplied flags use one section per function or data item and link with
 ### Optimization and code size
 
 Compare **linked images**, not just compiler output. Variable shifts,
-wide arithmetic and division can pull in runtime helpers. MULHU helps
+wide arithmetic and division can pull in runtime helpers. MULLHU helps
 with widening multiplication and division by constants. Private functions
 may use different calling conventions from the [public ABI](RISC-C-ABI.md).
 When all callers are known, the compiler can pass extra arguments in
@@ -256,7 +256,7 @@ both flat binaries at zero and run:
 python3 tools/compare_cache_layout.py --iss build/tools/riscc_sim --xlen 32 original.bin reordered.bin
 ```
 
-Pass `--feature` once per enabled extension, for example `--feature mulhu`.
+Pass `--feature` once per enabled extension, for example `--feature mullhu`.
 Preserve any fall-through dependencies between sections. The tool checks
 for a successful ISS result and reports estimated misses for separate 2 KiB
 caches. It rejects larger images and unequal measured instruction counts.
@@ -361,7 +361,7 @@ build/llvm-riscc/bin/llvm-objcopy -O binary program.elf program.bin
 
 Use `--mattr=+rc32` for RC32 assembly and add features from the
 [target-options table](#optional-instructions), for example
-`--mattr=+rc32,+mulhu`. The [ISA](RISC-C-ISA.md) defines instructions; the
+`--mattr=+rc32,+mullhu`. The [ISA](RISC-C-ISA.md) defines instructions; the
 [ABI](RISC-C-ABI.md) defines register and stack rules for calls to and from C.
 
 ### C and C++ language support
@@ -429,7 +429,7 @@ and `--fast-soft` estimate RC16 Fast timing with ECP5 DSP and fabric
 multiplication, respectively. Use RTL simulation for exact cycle counts.
 
 Repeat `--arch TARGET` to compare RC32 Full direct-SRAM front ends on one
-execution. This selects MULHU, ADDS and VSH. For example, compare the
+execution. This selects MULLHU, ADDS and VSH. For example, compare the
 taken-only control, the previous packed predictor and the current 32-row RTL:
 
 ```sh
@@ -813,11 +813,11 @@ RC32 Full RTL measurements. The corresponding `embench-iss` and `coremark-iss`
 targets check correctness, not timing. See the [Hardware manual](HARDWARE.md#comparison-with-other-cores)
 for results, memory configurations and cross-platform comparisons.
 
-The comparison targets default to `RISCC_BENCHMARK_FEATURES=mulhu` and
+The comparison targets default to `RISCC_BENCHMARK_FEATURES=mullhu` and
 `RISCC_TUNE=branch-fold` for both SRAM and cached memory. Set
 `RISCC_TUNE=generic` to compare with the untuned compiler. The `*-full32`
 wrappers and `embench-size` retain generic tuning by default. Use
-`RISCC_BENCHMARK_FEATURES='mulhu adds vsh'` for the full-feature Cached
+`RISCC_BENCHMARK_FEATURES='mullhu adds vsh'` for the full-feature Cached
 results. Follow the [published benchmark recipes](HARDWARE.md#reproduce-the-published-benchmarks)
 for the optimization levels and iteration counts. An empty
 feature list selects the base ISA; to measure the Full /32 core rather than
@@ -897,7 +897,7 @@ would last only about 9.53 simulated seconds.
 
 ```sh
 make -j16 COREMARK_OPT=-O3 COREMARK_ITERATIONS=5000 \
-  RISCC_BENCHMARK_FEATURES='mulhu adds vsh' \
+  RISCC_BENCHMARK_FEATURES='mullhu adds vsh' \
   COREMARK_MAX_CYCLES=2000000000 \
   COREMARK_MAX_INSNS=2000000000 COREMARK_TIMEOUT=900 coremark
 ```
@@ -908,15 +908,15 @@ table runner, which also applies the CoreMark-specific optimization flags.
 
 #### Application-only LTO
 
-This MULHU-only example keeps the runtime outside LTO. For the published
-MULHU + ADDS + VSH sizes, use the [size recipe](HARDWARE.md#reproduce-the-published-benchmarks).
+This MULLHU-only example keeps the runtime outside LTO. For the published
+MULLHU + ADDS + VSH sizes, use the [size recipe](HARDWARE.md#reproduce-the-published-benchmarks).
 
 ```sh
 make -j16 COREMARK_OPT=-Os COREMARK_EXTRA_CFLAGS=-flto \
   COREMARK_FLAGS_TEXT='CoreMark-cross-size LLVM23.1' \
   COREMARK_BUILD=build/coremark/rc32/Os-app-lto \
   RISCC_FIRMWARE_BUILD=build/firmware/rc32/full-Os-no-lto \
-  RISCC_LDFLAGS='-Wl,--threads=1,--gc-sections -flto -Xlinker --mllvm=-mattr=+rc32,+mulhu' coremark-iss
+  RISCC_LDFLAGS='-Wl,--threads=1,--gc-sections -flto -Xlinker --mllvm=-mattr=+rc32,+mullhu' coremark-iss
 ```
 
 ## Zero-page calls
@@ -1014,7 +1014,7 @@ RC32 CoreMark and all 19 Embench workloads.
 For a matched Agilex 3 base-ISA comparison, use `--agilex-base`. This runs
 Dhrystone and the eight local kernels at both widths on Fast DSP, Fast fabric
 multiply and Cached with SRAM or caches. All four run the same Full binary
-without MULHU, ADDS or VSH. Results go under `agilex-base/`. Repeat with
+without MULLHU, ADDS or VSH. Results go under `agilex-base/`. Repeat with
 `--fast-dsp-shifts` for a separate native Fast DSP tuning comparison, including
 the C runtime. The other three paths serve as controls, not tuning targets.
 
@@ -1038,5 +1038,5 @@ These instructions are not part of any mainline profile. Use them only with
 | `adds` (S-register addition) | `-madds` | `--mattr=+adds` | `--adds` (non-Nano) | `__RISCC_ADDS__` |
 
 List features in `RISCC_TARGET_FEATURES`, separated by spaces. For benchmark
-comparisons use `RISCC_BENCHMARK_FEATURES='mulhu adds vsh'`. The Python
+comparisons use `RISCC_BENCHMARK_FEATURES='mullhu adds vsh'`. The Python
 assembler accepts `--adds` and defines `RISCC_ADDS` for conditional assembly.

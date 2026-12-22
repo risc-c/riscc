@@ -19,9 +19,9 @@ COMPILER_SHARED_HEADERS := \
 COMPILER_MAX_INSNS ?= 1000000
 # Optional arithmetic instructions are exercised on the matching Wide core;
 # the ordinary profile matrix keeps its established sliced-core fixtures.
-COMPILER_RTL_MDU := $(if $(filter mdu,$(RISCC_TARGET_FEATURES)),2,$(if $(filter mulhu,$(RISCC_TARGET_FEATURES)),1,0))
+COMPILER_RTL_MDU := $(if $(filter mdu,$(RISCC_TARGET_FEATURES)),2,$(if $(filter mullhu,$(RISCC_TARGET_FEATURES)),1,0))
 compiler_native_tb = $(if $(filter-out 0,$(COMPILER_RTL_MDU)),build/test/wide/$(1)/$(PROFILE)/$(COMPILER_RTL_MDU)/native/tb,$(if $(filter 32,$(1)),build/test/rc32/$(PROFILE)/16/tb,build/test/rc16/native/$(PROFILE)/16/tb))
-COMPILER_SIM_FEATURE_FLAGS := $(addprefix --,$(filter mulhu mdu adds vsh,$(RISCC_TARGET_FEATURES)))
+COMPILER_SIM_FEATURE_FLAGS := $(addprefix --,$(filter mullhu mdu adds vsh,$(RISCC_TARGET_FEATURES)))
 # The feature suite exercises software-emulated arithmetic on bit-serial Nano.
 FEATURE_MAX_INSNS ?= 2000000
 FEATURE_RTL_MAX_CYCLES ?= 60000000
@@ -851,16 +851,16 @@ BENCHMARK_RTL_TIMEOUT ?= 300
 # Match the boards' one-clock local SRAM and predicting frontend.
 # Select cache to measure the separate I/D caches and backing SRAM instead.
 BENCHMARK_CACHED_MEMORY ?= sram
-BENCHMARK_RTL_MULHU := $(if $(filter mulhu mdu,$(RISCC_TARGET_FEATURES)),1,0)
+BENCHMARK_RTL_MULLHU := $(if $(filter mullhu mdu,$(RISCC_TARGET_FEATURES)),1,0)
 BENCHMARK_RTL_ADDS := $(if $(filter adds,$(RISCC_TARGET_FEATURES)),1,0)
 BENCHMARK_RTL_VSH := $(if $(filter vsh,$(RISCC_TARGET_FEATURES)),1,0)
 ifneq ($(filter compiler-benchmarks-rtl,$(MAKECMDGOALS)),)
 ifneq ($(filter mdu,$(RISCC_TARGET_FEATURES)),)
-$(error Cached comparisons use software division; select RISCC_TARGET_FEATURES=mulhu)
+$(error Cached comparisons use software division; select RISCC_TARGET_FEATURES=mullhu)
 endif
 endif
 BENCHMARK_CACHED_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(strip \
-	$(if $(filter 1,$(BENCHMARK_RTL_MULHU)),mulhu) \
+	$(if $(filter 1,$(BENCHMARK_RTL_MULLHU)),mullhu) \
 	$(if $(filter 1,$(BENCHMARK_RTL_ADDS)),adds) \
 	$(if $(filter 1,$(BENCHMARK_RTL_VSH)),vsh)))
 ifneq ($(BENCHMARK_CACHED_FEATURE_TAG),)
@@ -876,7 +876,7 @@ BENCHMARK_RTL_FAST_ARGS := \
 	--core fast-dsp="$(abspath build/test/$(call fast_family,$(RISCC_XLEN))/ecp5-block/dsp/tb)"
 endif
 BENCHMARK_CACHED_ARGS := --native-core cached-$(BENCHMARK_CACHED_MEMORY)-dsp="$(abspath $(BENCHMARK_CACHED_DSP))"
-BENCHMARK_RTL_BASE_TB := $(if $(filter 1,$(BENCHMARK_RTL_ADDS) $(BENCHMARK_RTL_VSH)),,$(call wide_tb,$(RISCC_XLEN),full,$(BENCHMARK_RTL_MULHU),native))
+BENCHMARK_RTL_BASE_TB := $(if $(filter 1,$(BENCHMARK_RTL_ADDS) $(BENCHMARK_RTL_VSH)),,$(call wide_tb,$(RISCC_XLEN),full,$(BENCHMARK_RTL_MULLHU),native))
 BENCHMARK_RTL_TBS := $(BENCHMARK_RTL_BASE_TB) \
 	$(BENCHMARK_RTL_FAST_TBS) \
 	$(BENCHMARK_CACHED_DSP)
@@ -890,12 +890,12 @@ build/compiler-rtl/cached/$(1)/$(3)/$(2)/Vriscc_cached_bench_tb: \
 	@mkdir -p $$(@D)
 	+$$(VERILATOR) --binary --timing -j 4 $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module riscc_cached_bench_tb -GXLEN=$(1) -GVSH=$(if $(findstring vsh,$(3)),1,0) \
-	  -GMULH=$(if $(findstring mulhu,$(3)),1,0) -GADDS=$(if $(findstring adds,$(3)),1,0) \
+	  -GMULLHU=$(if $(findstring mullhu,$(3)),1,0) -GADDS=$(if $(findstring adds,$(3)),1,0) \
 	  -GCACHED=$(if $(filter sram,$(2)),0,1) --Mdir $$(@D) \
 	  -DRISCC_FAST_BLOCK_RF \
 	  rtl/riscc_pipeline_shared.v rtl/riscc_cached.v test/riscc_cached_bench_tb.v
 endef
-$(foreach xlen,16 32,$(foreach memory,sram cache,$(foreach feature,adds mulhu mulhu-adds vsh adds-vsh mulhu-vsh mulhu-adds-vsh, \
+$(foreach xlen,16 32,$(foreach memory,sram cache,$(foreach feature,adds mullhu mullhu-adds vsh adds-vsh mullhu-vsh mullhu-adds-vsh, \
 	$(eval $(call COMPILER_CACHED_EXTENSION_TB,$(xlen),$(memory),$(feature))))))
 
 DHRYSTONE_OPT ?= -O2
@@ -917,7 +917,7 @@ compiler-benchmarks-rtl: $(BENCHMARK_BINS) $(BENCHMARK_RTL_TBS) \
 	  --max-cycles $(BENCHMARK_RTL_MAX_CYCLES) \
 	  --timeout $(BENCHMARK_RTL_TIMEOUT) \
 	  --xlen $(RISCC_XLEN) --profile $(PROFILE) \
-	  $(if $(filter 1,$(BENCHMARK_RTL_MULHU)),--mulhu) \
+	  $(if $(filter 1,$(BENCHMARK_RTL_MULLHU)),--mullhu) \
 	  $(if $(filter 1,$(BENCHMARK_RTL_ADDS)),--adds) \
 	  $(if $(filter 1,$(BENCHMARK_RTL_VSH)),--vsh) \
 	  --output "$(abspath $(COMPILER_BUILD)/benchmarks/rtl-cycles-$(BENCHMARK_CACHED_MEMORY).json)" \
@@ -1167,7 +1167,7 @@ test-isa: check-version check-llvm-mc-encodings check-nano-mc-encodings \
 	$(foreach extension,$(EXTENSIONS),build/bin/full-$(extension).bin) \
 	$(RC32_SYS_ISS_BIN) $(ISA_IRQ_BIN) $(ISA_IRQ_MDU_BIN) \
 	$(RC32_ISA_IRQ_BIN) $(RC32_FULL_ISA_IRQ_BIN) $(RC32_MDU_BIN) \
-	build/bin/rc32-mulh.bin test/compiler/test_mulhu_sim.py \
+	build/bin/rc32-mullhu.bin test/compiler/test_mullhu_sim.py \
 	test/compiler/test_adds_sim.py \
 	$(ISA_IRQ_RC16_TBS) $(ISA_IRQ_PIPELINE_TBS) \
 	$(ISA_IRQ_RC32_SYS_TBS) $(ISA_IRQ_RC32_FULL_TBS) \
@@ -1176,7 +1176,7 @@ test-isa: check-version check-llvm-mc-encodings check-nano-mc-encodings \
 	  build/bin/full-$(extension).bin --full --mdu --max-insns 5000 || exit;)
 	$(RISCC_SIM) $(RC32_SYS_ISS_BIN) --rc32-sys --max-insns 5000
 	$(RISCC_SIM) $(RC32_MDU_BIN) --rc32-full --mdu --max-insns 5000
-	$(PYTHON) test/compiler/test_mulhu_sim.py --cpp $(RISCC_SIM)
+	$(PYTHON) test/compiler/test_mullhu_sim.py --cpp $(RISCC_SIM)
 	$(PYTHON) test/compiler/test_adds_sim.py --cpp $(RISCC_SIM)
 	@for tb in $(ISA_IRQ_RC16_TBS) $(ISA_IRQ_PIPELINE_TBS); do \
 	  $(PYTHON) tools/test_irq_cycles.py --tb $$tb --image $(ISA_IRQ_BIN) \

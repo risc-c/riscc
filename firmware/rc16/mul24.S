@@ -19,19 +19,19 @@
         .hidden __riscc_umul24x24
         .type __riscc_umul24x24,@function
 __riscc_umul24x24:
-#ifdef __RISCC_MULHU__
+#ifdef __RISCC_MULLHU__
         /* A = a1:a0, B = b1:b0. Fold each cross product into the
          * middle word as soon as its low half is available. The upper
          * eight-bit limbs make a1*b1 fit in one word. */
         MOV     r0, r1
-        MULHU   r5, r1, r3              /* a0*b0 */
-        MULHU   r6, r0, r4              /* a0*b1 */
+        MULLHU  r5, r1, r3              /* a0*b0 */
+        MULLHU  r6, r0, r4              /* a0*b1 */
         ADD     r1, r1, r6
         SLTU    r6, r1, r6
         ADD     r0, r0, r6
 
         MUL     r4, r2, r4              /* a1*b1 */
-        MULHU   r6, r2, r3              /* a1*b0 */
+        MULLHU  r6, r2, r3              /* a1*b0 */
         ADD     r3, r0, r2
         ADD     r2, r1, r6
         SLTU    r1, r2, r6

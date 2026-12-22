@@ -1,5 +1,5 @@
 # Shared by the runtime build and application Makefiles. ISA extensions and
-# scheduling are independent: neither Full nor MULHU implies branch folding.
+# scheduling are independent: neither Full nor MULLHU implies branch folding.
 RISCC_TARGET_FEATURES ?=
 RISCC_FEATURE_FLAGS := $(addprefix -m,$(RISCC_TARGET_FEATURES))
 RISCC_FEATURE_EMPTY :=

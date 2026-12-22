@@ -1,6 +1,6 @@
 /* The double-word ABI is identical on RC16 and RC32 apart from stride.
- * Accumulate the two truncated cross terms before MULHU replaces r1. */
-#ifdef __RISCC_MULHU__
+ * Accumulate the two truncated cross terms before MULLHU replaces r1. */
+#ifdef __RISCC_MULLHU__
         .macro RISCC_DOUBLE_PRODUCT name, stride
         .section .text.\name,"ax",@progbits
         .p2align 1
@@ -13,7 +13,7 @@
         MUL     r0, r1, r0
         MUL     r2, r2, r3
         ADD     r2, r2, r0
-        MULHU   r0, r1, r3
+        MULLHU  r0, r1, r3
         ADD     r2, r2, r1
         MOV     r1, r0
         RET     S3
@@ -45,7 +45,7 @@
         .if \signed
         MOV     r0, r1
         .if \square
-        MULHU   r1, r2, r1
+        MULLHU  r1, r2, r1
         BGEZ    .Ldone\@
         ADD     r0, r0, r0
         SUB     r2, r2, r0
@@ -58,12 +58,12 @@
         BGEZ    .Lproduct\@
         ADD     r3, r3, r1
 .Lproduct\@:
-        MULHU   r1, r2, r1
+        MULLHU  r1, r2, r1
         SUB     r2, r2, r3
         .endif
 .Ldone\@:
         .else
-        MULHU   r1, r2, r1
+        MULLHU  r1, r2, r1
         .endif
         RET     S3
         .size \name, . - \name

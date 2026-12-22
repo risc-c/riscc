@@ -146,7 +146,7 @@ PROGRAMS = {
         bnez fail
         ldi r1, 0
         addi r1, -1
-        mulhu r3, r1, r2
+        mullhu r3, r1, r2
         cmpi r1, 1
         bnez fail
         .word 0xda8a    ; SLL r3, r2
@@ -325,7 +325,7 @@ def build_rtl(verilator: str, rtl: Path, build: Path, model: str) -> Path:
     if shutil.which("ccache"):
         env["OBJCACHE"] = "ccache"
     run([verilator, "--binary", "--timing", "-j", "4", "--top-module", TOP,
-         "--Mdir", str(obj), "-DRISCC_FAST_BLOCK_RF", "-GCACHED=0", "-GMULH=1",
+         "--Mdir", str(obj), "-DRISCC_FAST_BLOCK_RF", "-GCACHED=0", "-GMULLHU=1",
          *(["-DRISCC_TRACE_PREFOLD"] if model == "prefold" else []),
          "-GADDS=1", "-GVSH=1", "rtl/riscc_pipeline_shared.v", str(rtl),
          "test/riscc_coremark_tb.v", "test/riscc_cached_model_trace.v"], env=env)
@@ -385,7 +385,7 @@ def compare(rtl: Path, iss: Path, terminal: int, limit: int) -> str:
 
 
 def check_observers(iss: Path, image: Path) -> None:
-    command = [str(iss), str(image), "--rc32-full", "--mulhu", "--adds", "--vsh", "--require-result"]
+    command = [str(iss), str(image), "--rc32-full", "--mullhu", "--adds", "--vsh", "--require-result"]
     names = ("prefold", "base", "biaspc", "bimodal:64+guard+taken", "gselect:256:4+guard+taken+early")
 
     def observe(models):
@@ -505,7 +505,7 @@ def main() -> int:
             iss = build / f"{image.stem}.iss.trace"
             terminal = run_rtl(binary, image, rtl, args.limit)
             iss.unlink(missing_ok=True)
-            run([str(ROOT / args.iss), str(image), "--rc32-full", "--mulhu", "--adds",
+            run([str(ROOT / args.iss), str(image), "--rc32-full", "--mullhu", "--adds",
                  "--vsh", "--require-result", "--max-insns", "200000000",
                  "--cached-model", args.model, "--cached-btb", "32", "--cached-trace", str(iss),
                  "--cached-trace-limit", str(args.limit)])

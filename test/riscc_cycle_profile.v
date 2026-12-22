@@ -3,7 +3,7 @@
 `default_nettype none
 module riscc_cycle_profile (
     input wire clk, rst, valid, finish, load_wait, redirect, fold_miss,
-    input wire multiply, mulh, vshift, conditional, pair, predict, collision,
+    input wire multiply, mullhu, vshift, conditional, pair, predict, collision,
     input wire marker, terminal, allocate, blocked, update, shortcut, expire,
     input wire [4:0] row, verify_row,
     input wire [3:0] kind,
@@ -12,7 +12,7 @@ module riscc_cycle_profile (
     // Keys are (event, source byte PC, destination byte PC). The first
     // eight events partition time; the others describe overlapping activity.
     typedef enum logic [7:0] {
-        ISSUE, LOAD_USE, MUL, MULHU, VSH, REDIRECT, RECOVERY, STARTUP,
+        ISSUE, LOAD_USE, MUL, MULLHU, VSH, REDIRECT, RECOVERY, STARTUP,
         TAKEN_FOLD, FALL_FOLD, CHAIN_FOLD, JUMP_FOLD, UNPAIRED, COLLISION,
         BLOCKED, EVICT, TARGET_MISS, WRONG_TAKEN, WRONG_FALL, WRONG_CHAIN
     } event_t;
@@ -70,7 +70,7 @@ module riscc_cycle_profile (
                 if (update && !shortcut && occupied[row] && owner[row] != key)
                     count(EVICT, owner[row], key);
             end else if (valid && load_wait) count(LOAD_USE, last_pc, pc);
-            else if (valid && multiply) count(vshift ? VSH : mulh ? MULHU : MUL, pc, pc);
+            else if (valid && multiply) count(vshift ? VSH : mullhu ? MULLHU : MUL, pc, pc);
             else $fatal(1, "unclassified SRAM cycle at %h", pc);
         end
         if (!rst) begin
@@ -99,7 +99,7 @@ endmodule
 bind riscc_cached_pipe riscc_cycle_profile cycle_profile (
     .clk(clk), .rst(rst), .valid(x_valid_q), .finish(x_finish),
     .load_wait(x_load_wait_q), .redirect(redirect), .fold_miss(fold_miss),
-    .multiply(x_multiply_q), .mulh(x_mulh_q), .vshift(x_vshift_q),
+    .multiply(x_multiply_q), .mullhu(x_mullhu_q), .vshift(x_vshift_q),
     .conditional(g_btb.conditional), .pair(prev_pair_q), .predict(x_predict_q),
     .collision(x_collision_q || (g_btb.fold && prev_collision_q)),
     .marker(data_accept && ((!dmem_we && dmem_addr == 30'h3ffffff4) ||

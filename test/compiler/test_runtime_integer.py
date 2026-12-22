@@ -25,7 +25,7 @@ def vectors(bits):
     mask = 2 * sign - 1
     edge = [0, 1, 2, 3, sign - 1, sign, sign + 1, mask - 1, mask]
     pairs = list(itertools.product(edge, repeat=2))
-    # Straddle quotient transitions, carry/borrow chains and DIVU's high-word bound.
+    # Straddle quotient transitions, carry/borrow chains and DIVREMU's high-word bound.
     for k in range(16, bits, 16):
         limb = 1 << k
         for d in (limb - 1, limb, limb + 1):
@@ -199,7 +199,7 @@ def main():
     os.environ.update(CCACHE_DIR=str(ROOT / "build/ccache"), TMPDIR=str(BUILD))
     total = failures = 0
     for width, opt in itertools.product((16, 32), ("O2", "Oz")):
-        profiles = ["min", "sys", "full", "full mulhu", "full mdu", "full vsh", "full mdu vsh"]
+        profiles = ["min", "sys", "full", "full mullhu", "full mdu", "full vsh", "full mdu vsh"]
         if width == 16:
             profiles.insert(0, "nano")
         for config in profiles:

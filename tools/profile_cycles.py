@@ -20,10 +20,10 @@ import run_embench
 
 ROOT = Path(__file__).resolve().parents[1]
 # In the order of event_t in the passive RTL monitor. Only these eight are clocks.
-CLOCKS = 'issue load_use mul mulhu vsh redirect recovery startup'.split()
+CLOCKS = 'issue load_use mul mullhu vsh redirect recovery startup'.split()
 EVENTS = CLOCKS + ('taken_fold fall_fold chain_fold jump_fold unpaired collision '
                    'blocked evict target_miss wrong_taken wrong_fall wrong_chain').split()
-FLAGS = ['--mcpu=full', '--mattr=+rc32,+mulhu,+adds,+vsh']
+FLAGS = ['--mcpu=full', '--mattr=+rc32,+mullhu,+adds,+vsh']
 
 
 def build(out, local, jobs, verilator='verilator'):
@@ -34,7 +34,7 @@ def build(out, local, jobs, verilator='verilator'):
         env['OBJCACHE'] = 'ccache'
     subprocess.run([verilator, '--binary', '--timing', '-j', str(jobs),
                     '-MAKEFLAGS', 'OPT_FAST=-O3 OPT_GLOBAL=-O2', '--top-module', top,
-                    '--Mdir', obj, '-DRISCC_FAST_BLOCK_RF', '-GCACHED=0', '-GMULH=1',
+                    '--Mdir', obj, '-DRISCC_FAST_BLOCK_RF', '-GCACHED=0', '-GMULLHU=1',
                     '-GADDS=1', '-GVSH=1', 'rtl/riscc_pipeline_shared.v',
                     'rtl/riscc_cached.v', f'test/{top}.v', 'test/riscc_cycle_profile.v'],
                    cwd=ROOT, env=env, check=True, timeout=300)
@@ -66,13 +66,13 @@ def measured(name, text, iterations):
     if name in IN_HOUSE or name == 'dhrystone':
         runs = NATIVE_PASS_RE.findall(text)
         if (len(runs) != 1 or 'PASS XLEN=32 CACHED=0' not in text or
-                'BENCHMARK_FEATURES mulhu=1 adds=1 vsh=1' not in text):
+                'BENCHMARK_FEATURES mullhu=1 adds=1 vsh=1' not in text):
             raise ValueError(f'{name}: missing RC32 Full direct SRAM PASS')
         if name == 'dhrystone':
             start, end = MARKER_RE.findall(text)
             return int(end[0]) - int(start[0])
         return int(re.search(r'cycles=(\d+)', runs[0])[1])
-    features = dict(mulhu=True, adds=True, vsh=True)
+    features = dict(mullhu=True, adds=True, vsh=True)
     if name in ('performance', 'validation'):
         return run_coremark.parse_rtl_output(text, name, iterations, 100000000, False,
                                              **features)['timed_cycles']
@@ -180,7 +180,7 @@ def detail(out, row):
              f'Unpaired conditionals: {row["unpaired"]:,}; target misses: {row["target_miss"]:,}; '
              f'evictions: {row["evict"]:,}; blocked allocations: {row["blocked"]:,}.', '',
              '| Event | Count | Byte PC and instruction | Destination symbol |', '|---|---:|---|---|']
-    for event in ('load_use', 'mul', 'mulhu', 'vsh', 'redirect', 'recovery', 'unpaired',
+    for event in ('load_use', 'mul', 'mullhu', 'vsh', 'redirect', 'recovery', 'unpaired',
                   'target_miss', 'evict', 'blocked', 'issue'):
         for e in [e for e in edges if e['event'] == event][:2]:
             path = f'`{e["dst"]} {e["dst_asm"]}`'

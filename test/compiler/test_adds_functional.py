@@ -29,14 +29,14 @@ def run(command: list[str], *, capture: bool = False) -> str:
 
 def target_flags(xlen: int) -> list[str]:
     return ["--target=riscc-none-elf", "-mcpu=full"] + \
-        (["-mrc32"] if xlen == 32 else []) + ["-mmulhu", "-madds"]
+        (["-mrc32"] if xlen == 32 else []) + ["-mmullhu", "-madds"]
 
 
 def firmware(xlen: int, build: Path, llvm_bin: Path, jobs: int) -> Path:
     path = build / "firmware" / ("rc%d-full" % xlen)
     run(["make", "-j%d" % jobs, "RISCC_TOOLCHAIN_READY=1",
          "RISCC_XLEN=%d" % xlen, "PROFILE=full",
-         "RISCC_TARGET_FEATURES=mulhu adds",
+         "RISCC_TARGET_FEATURES=mullhu adds",
          "RISCC_BUILD_JOBS=%d" % jobs,
          "LLVM_BIN=%s" % llvm_bin,
          "RISCC_CLANG=%s" % (llvm_bin / "clang"),
@@ -69,7 +69,7 @@ def compile_functional(xlen: int, opt: str, build: Path, fw: Path,
          *(str(lib) for lib in libraries), "-o", str(elf)])
     run([str(objcopy), "-O", "binary", str(elf), str(image)])
     sim_flags = ["--rc32-full"] if xlen == 32 else ["--full"]
-    output = run([str(sim), str(image), *sim_flags, "--mulhu", "--adds",
+    output = run([str(sim), str(image), *sim_flags, "--mullhu", "--adds",
                   "--max-insns", "1000000"], capture=True)
     if "result=0x600D: PASS" not in output:
         raise RuntimeError("functional ISS check did not pass:\n%s" % output)
@@ -102,7 +102,7 @@ def run_existing_iss(xlen: int, build: Path, fw: Path, llvm_bin: Path,
     arch = "rc%d" % xlen
     common = ["make", "-j%d" % jobs, "RISCC_TOOLCHAIN_READY=1",
               "RISCC_XLEN=%d" % xlen, "PROFILE=full",
-              "RISCC_TARGET_FEATURES=mulhu adds",
+              "RISCC_TARGET_FEATURES=mullhu adds",
               "RISCC_BUILD_JOBS=%d" % jobs,
               "LLVM_BIN=%s" % llvm_bin,
               "RISCC_CLANG=%s" % (llvm_bin / "clang"),

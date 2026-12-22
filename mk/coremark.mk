@@ -11,11 +11,11 @@ COREMARK_CYCLE_BASE ?= 0
 COREMARK_SOURCE := external/coremark
 COREMARK_PORT := test/compiler/coremark
 COREMARK_RTL_FEATURES := $(strip $(RISCC_TARGET_FEATURES))
-COREMARK_RTL_MULH := $(if $(filter mulhu mdu,$(COREMARK_RTL_FEATURES)),1,0)
+COREMARK_RTL_MULLHU := $(if $(filter mullhu mdu,$(COREMARK_RTL_FEATURES)),1,0)
 COREMARK_RTL_ADDS := $(if $(filter adds,$(COREMARK_RTL_FEATURES)),1,0)
 COREMARK_RTL_VSH := $(if $(filter vsh,$(COREMARK_RTL_FEATURES)),1,0)
 COREMARK_RTL_FEATURE_TAG := $(subst $(RISCC_FEATURE_SPACE),-,$(strip \
-	$(if $(filter 1,$(COREMARK_RTL_MULH)),mulhu) \
+	$(if $(filter 1,$(COREMARK_RTL_MULLHU)),mullhu) \
 	$(if $(filter 1,$(COREMARK_RTL_ADDS)),adds) \
 	$(if $(filter 1,$(COREMARK_RTL_VSH)),vsh)))
 COREMARK_BUILD := build/coremark/rc32/$(patsubst -%,%,$(COREMARK_OPT))$(if $(filter 1,$(COREMARK_RTL_VSH)),/$(COREMARK_RTL_FEATURE_TAG))/$(COREMARK_ITERATIONS)-$(COREMARK_CLOCK_HZ)
@@ -24,7 +24,7 @@ COREMARK_RTL_DIR := build/coremark/rtl/btb32$(if $(COREMARK_RTL_FEATURE_TAG),/$(
 COREMARK_RTL_TBS := $(foreach cached,0 1,$(COREMARK_RTL_DIR)/$(cached)/Vriscc_coremark_tb)
 COREMARK_FULL32_BUILD ?= build/coremark/full32/$(patsubst -%,%,$(COREMARK_OPT))/$(COREMARK_ITERATIONS)-$(COREMARK_CLOCK_HZ)
 FULL32_BENCHMARK_TB := build/benchmark/full32/tb
-COREMARK_FEATURE_ARGS := $(if $(filter mulhu mdu,$(COREMARK_RTL_FEATURES)),--mulhu,) \
+COREMARK_FEATURE_ARGS := $(if $(filter mullhu mdu,$(COREMARK_RTL_FEATURES)),--mullhu,) \
 	$(if $(filter adds,$(COREMARK_RTL_FEATURES)),--adds,) \
 	$(if $(filter vsh,$(COREMARK_RTL_FEATURES)),--vsh,)
 COREMARK_MODULES := core_main core_list_join core_matrix core_state core_util core_portme
@@ -50,7 +50,7 @@ COREMARK_RUN_ARGS := --build-dir $(COREMARK_BUILD) \
 COREMARK_BENCHMARK_GOALS := coremark-build32 coremark-iss32 coremark-rtl32
 ifneq ($(filter $(COREMARK_BENCHMARK_GOALS),$(MAKECMDGOALS)),)
 ifneq ($(filter mdu,$(RISCC_TARGET_FEATURES)),)
-$(error CoreMark benchmark targets do not accept mdu; select RISCC_TARGET_FEATURES=mulhu)
+$(error CoreMark benchmark targets do not accept mdu; select RISCC_TARGET_FEATURES=mullhu)
 endif
 endif
 
@@ -138,14 +138,14 @@ $(COREMARK_RTL_BASE_DIR)$(if $(2),/$(2))/$(1)/Vriscc_coremark_tb: test/riscc_cor
 	@mkdir -p $$(@D)
 	$$(VERILATOR) --binary --timing -j 4 $$(VERILATOR_MAKEFLAGS_ARG) \
 	  --top-module riscc_coremark_tb -GCACHED=$(1) \
-	  -GMULH=$(if $(findstring mulhu,$(2)),1,0) \
+	  -GMULLHU=$(if $(findstring mullhu,$(2)),1,0) \
 	  -GADDS=$(if $(findstring adds,$(2)),1,0) -GVSH=$(if $(findstring vsh,$(2)),1,0) --Mdir $$(@D) \
 	  -DRISCC_FAST_BLOCK_RF \
 	  rtl/riscc_pipeline_shared.v rtl/riscc_cached.v test/riscc_coremark_tb.v
 endef
 $(foreach cached,0 1, \
 	$(eval $(call coremark_rtl_tb,$(cached),)) \
-	$(foreach features,mulhu adds mulhu-adds vsh mulhu-vsh adds-vsh mulhu-adds-vsh, \
+	$(foreach features,mullhu adds mullhu-adds vsh mullhu-vsh adds-vsh mullhu-adds-vsh, \
 		$(eval $(call coremark_rtl_tb,$(cached),$(features)))))
 
 .PHONY: coremark-full32 coremark-full32-rtl32 test-benchmark-fixture

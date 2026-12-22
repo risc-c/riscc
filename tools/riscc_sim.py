@@ -12,15 +12,15 @@ Profile model mirrors the three RTL builds:
     --min           SLT/LDBS, count-one and funnel shifts, no sys profile
     sys (default)   min + IRQ/RETI + JALL/JMPL
     --full          sys + variable shifts + MUL
-    --mulhu         paired MULHU instruction (requires --full)
-    --mdu           paired MULHU and DIVU instructions (requires --full)
+    --mullhu        paired MULLHU instruction (requires --full)
+    --mdu           paired MULLHU and DIVREMU instructions (requires --full)
     --iflush        enable IFLUSH (requires sys/full profile)
     --nano          nano ABI: no S-bank/sys profile/CMPI/JALL, JALR links to rd
 In min and sys, SRLI/SRAI shift by exactly 1 and FSL1/FSR1 are defined.
 SLLI and MUL are undefined outside Full; JALL requires Sys or Full.
 JALZ links to r7 on Nano and S7 on all mainline profiles.
 
-Usage: riscc_sim.py image.bin [--min] [--full] [--mulhu] [--mdu] [--iflush]
+Usage: riscc_sim.py image.bin [--min] [--full] [--mullhu] [--mdu] [--iflush]
                        [--nano]
                        [--max-insns N] [--trace] [--dump ADDR LEN] [--dump-written]
                        [--uart] [--uart-in FILE] [--uart-in-text TEXT]
@@ -160,7 +160,7 @@ class FramebufferWindow:
 class Sim:
     def __init__(self, image, sys_tier=True, full=False, mdu=False, nano=False,
                  trace=False, uart=False, uart_in=b"", iflush=False,
-                 mulhu=False):
+                 mullhu=False):
         self.mem = [0] * 32768
         for i in range(0, min(len(image), 65536), 2):
             hi = image[i + 1] if i + 1 < len(image) else 0
@@ -176,7 +176,7 @@ class Sim:
         self.long_jall = sys_tier and not nano
         self.full = full and not nano
         self.mdu = mdu and self.full
-        self.mulhu = (mulhu or mdu) and self.full
+        self.mullhu = (mullhu or mdu) and self.full
         self.iflush = iflush and self.sys_tier
         self.insns = 0
         self.trace = trace
@@ -387,23 +387,23 @@ class Sim:
                 if self.nano or not self.shifts:
                     raise Undefined("SLLI is only in the full profile")
                 self.r[ddd] = (self.r[aaa] << (bbb + 1)) & 0xFFFF
-            elif f5 in (0x10, 0x14):                    # DIVU / MULHU
+            elif f5 in (0x10, 0x14):                    # DIVREMU / MULLHU
                 if f5 == 0x14:
-                    if not self.mulhu:
-                        raise Undefined("MULHU instruction without the mulhu extension")
+                    if not self.mullhu:
+                        raise Undefined("MULLHU instruction without the mullhu extension")
                     if ddd == aaa:
-                        raise Undefined("MULHU requires distinct low/high registers")
+                        raise Undefined("MULLHU requires distinct low/high registers")
                     product = self.r[aaa] * self.r[bbb]
                     self.r[ddd] = product & 0xFFFF
                     self.r[aaa] = (product >> 16) & 0xFFFF
                 else:
                     if not self.mdu:
-                        raise Undefined("DIVU instruction without the mdu extension")
+                        raise Undefined("DIVREMU instruction without the mdu extension")
                     if len({ddd, aaa, bbb}) != 3:
-                        raise Undefined("DIVU requires distinct registers")
+                        raise Undefined("DIVREMU requires distinct registers")
                     remainder, quotient, divisor = self.r[ddd], self.r[aaa], self.r[bbb]
                     if divisor == 0 or remainder >= divisor:
-                        raise Undefined("DIVU operand precondition failed")
+                        raise Undefined("DIVREMU operand precondition failed")
                     dividend = (remainder << 16) | quotient
                     self.r[aaa] = dividend // divisor
                     self.r[ddd] = dividend % divisor
@@ -490,9 +490,9 @@ def main():
     ap.add_argument("--min", action="store_true", help="min profile (no interrupt support)")
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--mdu", action="store_true",
-                    help="enable the paired MULHU/DIVU extension (requires --full)")
-    ap.add_argument("--mulhu", action="store_true",
-                    help="enable the paired MULHU instruction (requires --full)")
+                    help="enable the paired MULLHU/DIVREMU extension (requires --full)")
+    ap.add_argument("--mullhu", action="store_true",
+                    help="enable the paired MULLHU instruction (requires --full)")
     ap.add_argument("--iflush", action="store_true",
                     help="enable IFLUSH (requires a sys/full profile)")
     ap.add_argument("--nano", action="store_true",
@@ -527,8 +527,8 @@ def main():
         ap.error("--nano cannot be combined with an RC16 profile")
     if args.mdu and not args.full:
         ap.error("--mdu requires --full")
-    if args.mulhu and not args.full:
-        ap.error("--mulhu requires --full")
+    if args.mullhu and not args.full:
+        ap.error("--mullhu requires --full")
     if args.iflush and (args.min or args.nano):
         ap.error("--iflush requires a sys/full profile")
 
@@ -541,7 +541,7 @@ def main():
     if args.uart_in_text is not None:
         uart_in.extend(args.uart_in_text.encode("latin1"))
     sim = Sim(image, sys_tier=not args.min, full=args.full, mdu=args.mdu,
-              mulhu=args.mulhu,
+              mullhu=args.mullhu,
               iflush=args.iflush,
               nano=args.nano, trace=args.trace,
               uart=args.uart or args.uart_in or args.uart_in_text is not None or

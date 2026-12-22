@@ -270,7 +270,7 @@ def make_full_corpus() -> Corpus:
 
 def make_mdu_corpus() -> Corpus:
     corpus = Corpus("mdu", "full", "+rc32,+mdu")
-    for mnemonic, func in (("divu", 0x10), ("mulhu", 0x14)):
+    for mnemonic, func in (("divremu", 0x10), ("mullhu", 0x14)):
         for first in range(8):
             for second in range(8):
                 for source in range(8):

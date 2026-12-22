@@ -72,7 +72,7 @@ __udivsi3:
         MOV     r0, r2
         BEQZ    .Ludiv_return_zero
         LDI     r3, 0
-        DIVU    r3, r1, r2
+        DIVREMU r3, r1, r2
         RET     s3
 #else
         // Quotient-only entries need no mode or sign bookkeeping here.
@@ -182,7 +182,7 @@ __udivmodsi4:
         MOV     r0, r2
         BEQZ    .Ludiv_quotient_zero
         LDI     r0, 0
-        DIVU    r0, r1, r2
+        DIVREMU r0, r1, r2
         MOV     r2, r0
         JMP8    .Ludiv_finish
 #else
